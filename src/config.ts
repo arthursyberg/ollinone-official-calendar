@@ -18,6 +18,13 @@ export interface Config {
   };
   /** Standard base64 of the Hub's raw 32-byte Ed25519 Notice key. */
   noticeKey: string;
+  /**
+   * Test builds only: treat the Hub's access tokens as running out after
+   * this many seconds, so seam 2 (test/seam2) sees Restriction end a
+   * session within a test. Baked into a test image at build time (Dockerfile
+   * build arg `CALENDAR_TEST_ACCESS_TOKEN_SECONDS`); never a manifest setting.
+   */
+  testAccessTokenSeconds?: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -32,5 +39,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       discoveryUrl: env.OLLINONE_OIDC_DISCOVERY_URL ?? "",
     },
     noticeKey: env.OLLINONE_NOTICE_KEY ?? "",
+    testAccessTokenSeconds: positiveNumber(env.CALENDAR_TEST_ACCESS_TOKEN_SECONDS),
   };
+}
+
+function positiveNumber(value: string | undefined): number | undefined {
+  const n = Number(value);
+  return value && Number.isFinite(n) && n > 0 ? n : undefined;
 }
