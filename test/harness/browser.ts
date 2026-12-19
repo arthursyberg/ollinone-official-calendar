@@ -48,6 +48,22 @@ export class Browser {
     );
   }
 
+  /**
+   * Calls a JSON API the way the browser app does (`fetch` with the
+   * browser's cookies, a JSON body if given, no redirects followed).
+   */
+  json(method: string, url: string, body?: unknown): Promise<Page> {
+    return this.#navigate(
+      url,
+      {
+        method,
+        headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      false,
+    );
+  }
+
   /** The value of a cookie this browser holds for `origin`, if any. */
   cookie(origin: string, name: string): string | undefined {
     const cookie = this.#cookies.get(new URL(origin).origin)?.get(name);
