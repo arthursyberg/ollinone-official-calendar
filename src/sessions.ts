@@ -26,7 +26,11 @@ export interface Sessions {
   lastIdToken(cookie: string | undefined): Promise<string | null>;
   /** Ends a session. */
   end(cookie: string | undefined): Promise<void>;
-  /** Erases the User's People record and every session (User Deletion). */
+  /**
+   * Erases the User (User Deletion): their People record, every session, and
+   * through ON DELETE CASCADE their calendars with all events. Events they
+   * created in others' calendars stay, with `created_by` null.
+   */
   eraseUser(sub: string): Promise<void>;
 }
 
@@ -114,7 +118,9 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn)
     },
 
     async eraseUser(sub) {
-      // Sessions go with the User (ON DELETE CASCADE).
+      // Sessions and calendars go with the User (ON DELETE CASCADE), all in
+      // this one statement. Sharing will need rules here (see the spec's
+      // User Deletion rules): shared calendars must not simply cascade.
       await db.delete(users).where(eq(users.sub, sub));
     },
   };

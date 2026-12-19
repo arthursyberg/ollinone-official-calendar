@@ -7,14 +7,15 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && vite build",
     "start": "node dist/main.js",
     "dev": "node src/main.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "vitest run",
     "test:image": "vitest run --config vitest.image.config.ts",
     "check:package": "scripts/check-package.sh",
-    "db:generate": "drizzle-kit generate"
+    "db:generate": "drizzle-kit generate",
+    "build:web": "vite build"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
