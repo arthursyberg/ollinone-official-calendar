@@ -1,5 +1,6 @@
 import { startServer, type RunningServer } from "../../src/server.ts";
 import type { Config } from "../../src/config.ts";
+import { Browser } from "./browser.ts";
 import { TestClock } from "./clock.ts";
 import { manifest } from "./manifest.ts";
 import type { StandInHub } from "./stand-in-hub.ts";
@@ -18,15 +19,19 @@ export interface StartCalendarOptions {
 export interface RunningCalendar extends RunningServer {
   clock: TestClock;
   config: Config;
+  /** A fresh browser that reaches Calendar at its public address, `config.appUrl`. */
+  browser(): Browser;
 }
 
 /**
  * Starts Calendar in this process, on a free port, wired to a stand-in Hub
- * and a test database the way the Hub would wire a real install.
+ * and a test database the way the Hub would wire a real install (which
+ * includes registering it as the Hub's OIDC client).
  */
 export async function startCalendar(options: StartCalendarOptions): Promise<RunningCalendar> {
-  const clock = options.clock ?? new TestClock();
   const hub = options.hub === "unreachable" ? null : options.hub;
+  // Calendar and the Hub share one clock, as they share real time.
+  const clock = options.clock ?? hub?.clock ?? new TestClock();
   const config: Config = {
     port: 0,
     appUrl: "https://calendar.hub.test",
@@ -43,6 +48,7 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
     noticeKey: hub?.noticeKey ?? Buffer.alloc(32).toString("base64"),
     ...options.config,
   };
+  hub?.registerApp({ clientId: config.oidc.clientId, clientSecret: config.oidc.clientSecret, appUrl: config.appUrl });
   const server = await startServer(config, { clock, log: () => {} });
-  return { ...server, clock, config };
+  return { ...server, clock, config, browser: () => new Browser({ [config.appUrl]: server.url }) };
 }
