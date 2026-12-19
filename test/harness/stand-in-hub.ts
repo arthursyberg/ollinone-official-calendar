@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
 import { Hono } from "hono";
+import { manifest } from "./manifest.ts";
 
 /**
  * A stand-in for the OllinOne Hub, following the App Package contract
@@ -57,8 +58,6 @@ export interface SendNoticeOptions {
   rawBody?: string;
 }
 
-/** Where the manifest's `notices.endpoint` points. */
-export const NOTICE_PATH = "/ollinone/notices";
 
 export async function startStandInHub(): Promise<StandInHub> {
   const noticeKeys = generateKeyPairSync("ed25519");
@@ -123,7 +122,7 @@ export async function startStandInHub(): Promise<StandInHub> {
 
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (signature !== null) headers["ollinone-signature"] = signature;
-      return fetch(`${app.url}${NOTICE_PATH}`, { method: "POST", headers, body: sent });
+      return fetch(`${app.url}${manifest.notices.endpoint}`, { method: "POST", headers, body: sent });
     },
 
     async stop() {

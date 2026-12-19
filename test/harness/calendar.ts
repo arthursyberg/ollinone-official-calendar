@@ -1,6 +1,7 @@
 import { startServer, type RunningServer } from "../../src/server.ts";
 import type { Config } from "../../src/config.ts";
 import { TestClock } from "./clock.ts";
+import { manifest } from "./manifest.ts";
 import type { StandInHub } from "./stand-in-hub.ts";
 
 // Nothing listens on port 1, so connections are refused straight away.
@@ -34,7 +35,7 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
         ? "postgres://calendar:calendar@127.0.0.1:1/calendar?sslmode=disable"
         : options.database,
     oidc: {
-      clientId: "fyi.ollinone.calendar",
+      clientId: manifest.id,
       clientSecret: "test-client-secret",
       issuer: hub?.issuer ?? "https://hub.hub.test/oidc",
       discoveryUrl: hub?.discoveryUrl ?? `${UNREACHABLE}/oidc/.well-known/openid-configuration`,
