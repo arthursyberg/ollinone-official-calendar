@@ -18,6 +18,8 @@ export interface Calendars {
   create(user: User, input: NewCalendar): Promise<CalendarView>;
   /** Applies `changes`; "not-found" if the User can't see the calendar or may not make them. */
   update(user: User, calendarId: string, changes: CalendarChanges): Promise<CalendarView | "not-found">;
+  /** Puts the User's calendars in this order; false unless `ids` names each of them exactly once. */
+  reorder(user: User, ids: string[]): Promise<boolean>;
   /** Deletes a calendar the User owns, with its events. The default can't go ("default"): make another the default first. */
   remove(user: User, calendarId: string): Promise<"deleted" | "default" | "not-found">;
   /** The User's default calendar, where new events land. */
@@ -231,6 +233,17 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
           .where(eq(calendars.id, calendarId));
         // Deleted meanwhile.
         return row ? view(row.calendar, row.hidden) : "not-found";
+      });
+    },
+
+    async reorder(user, ids) {
+      return db.transaction(async (tx) => {
+        await lockOwner(tx, user);
+        const current = (await owned(user, tx)).map((r) => r.calendar.id);
+        const named = new Set(ids);
+        if (named.size !== ids.length || ids.length !== current.length || !current.every((id) => named.has(id))) return false;
+        await writeOrder(tx, user, ids);
+        return true;
       });
     },
 
