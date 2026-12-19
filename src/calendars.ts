@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Clock } from "./clock.ts";
 import { calendarPreferences, calendars } from "./db/schema.ts";
@@ -69,6 +69,8 @@ export interface CalendarChanges {
   description?: string;
   /** The User's own preference; anyone who can see the calendar may set it. */
   hidden?: boolean;
+  /** Only `true`: the default moves here from the old one. */
+  isDefault?: true;
 }
 
 /** Reads the fields a calendar edit may set; unknown fields are ignored. */
@@ -95,6 +97,10 @@ export function parseCalendarChanges(body: unknown): Parsed<CalendarChanges> {
   if (b.hidden !== undefined) {
     if (typeof b.hidden !== "boolean") return { ok: false };
     changes.hidden = b.hidden;
+  }
+  if (b.isDefault !== undefined) {
+    if (b.isDefault !== true) return { ok: false };
+    changes.isDefault = true;
   }
   return { ok: true, value: changes };
 }
@@ -189,11 +195,28 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
 
     async update(user, calendarId, changes) {
       const role = await access(user, calendarId);
-      const { hidden, ...details } = changes;
-      if (!role || (Object.keys(details).length > 0 && role !== "owner")) return "not-found";
+      const { hidden, isDefault, ...details } = changes;
+      // Sharing: the default is the User's own calendar; details are owner-only.
+      const ownerOnly = isDefault || Object.keys(details).length > 0;
+      if (!role || (ownerOnly && role !== "owner")) return "not-found";
       return db.transaction(async (tx) => {
+        if (isDefault) {
+          await lockOwner(tx, user);
+          const [exists] = await tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.id, calendarId));
+          if (!exists) return "not-found";
+        }
         if (Object.keys(details).length > 0) {
           await tx.update(calendars).set(details).where(eq(calendars.id, calendarId));
+        }
+        if (isDefault) {
+          // Two statements, since the one-default index is checked row by
+          // row; the lock (taken first) keeps concurrent moves from
+          // colliding on it, and a concurrent delete from leaving no default.
+          await tx
+            .update(calendars)
+            .set({ isDefault: false })
+            .where(and(eq(calendars.ownerSub, user.sub), eq(calendars.isDefault, true), ne(calendars.id, calendarId)));
+          await tx.update(calendars).set({ isDefault: true }).where(eq(calendars.id, calendarId));
         }
         if (hidden !== undefined) {
           await tx

@@ -165,6 +165,35 @@ test("the default calendar can't be deleted until another is the default", async
   expect(await calendars(browser)).toHaveLength(1);
 });
 
+test("a User sets another calendar as the default, and new events land there", async () => {
+  const { browser } = await signedIn("ana");
+  const [main] = await calendars(browser);
+  const work = await createCalendar(browser, { name: "Work" });
+
+  const res = await api(browser, "PATCH", `/calendars/${work.id}`, { isDefault: true });
+
+  expect(res.status).toBe(200);
+  expect(JSON.parse(res.body)).toMatchObject({ id: work.id, isDefault: true });
+  expect((await calendars(browser)).map((c) => [c.name, c.isDefault])).toEqual([
+    ["ana", false],
+    ["Work", true],
+  ]);
+  expect((await createEvent(browser, "Review")).calendarId).toBe(work.id);
+  // Now the old default can go; there's no "not default" to set, only another default.
+  expect((await api(browser, "PATCH", `/calendars/${work.id}`, { isDefault: false })).status).toBe(400);
+  expect((await api(browser, "DELETE", `/calendars/${main!.id}`)).status).toBe(204);
+});
+
+test("making calendars the default at the same time leaves exactly one default", async () => {
+  const { browser } = await signedIn("ana");
+  const made = await Promise.all(["A", "B", "C", "D"].map((name) => createCalendar(browser, { name })));
+
+  const results = await Promise.all(made.map((c) => api(browser, "PATCH", `/calendars/${c.id}`, { isDefault: true })));
+
+  expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+  expect((await calendars(browser)).filter((c) => c.isDefault)).toHaveLength(1);
+});
+
 test("a User can't see or change someone else's calendar", async () => {
   const { browser: ana } = await signedIn("ana");
   const { browser: ben } = await signedIn("ben");
