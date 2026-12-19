@@ -74,3 +74,23 @@ func TestAUserSignsInThroughTheHubAndSeesTheirUsername(t *testing.T) {
 	time.Sleep(pastAccessToken)
 	wantStatus(t, "bo's /api/me after renewal", me(browser), http.StatusOK)
 }
+
+func TestRestrictingAUserEndsTheirCalendarSessionAtTheNextRenewal(t *testing.T) {
+	t.Parallel()
+	hub, admin := calendarHub(t)
+	wantStatus(t, "installing Calendar", installCalendar(t, admin), http.StatusCreated)
+	bo := inviteUser(t, hub, admin, "bo")
+	signInToCalendar(t, bo)
+
+	wantStatus(t, "restricting Calendar to ana", admin.Do(http.MethodPut, "/api/v1/apps/"+calendarID+"/restriction",
+		map[string]any{"restricted": true, "users": []string{"ana"}}), http.StatusOK)
+
+	time.Sleep(pastAccessToken)
+	r := me(bo)
+	if r.StatusCode != http.StatusUnauthorized || !strings.Contains(string(r.Body), `"sign_in_required"`) {
+		t.Fatalf("restricted bo's /api/me after renewal: %s %s, want 401 sign_in_required", r.Status, r.Body)
+	}
+	// Opening Calendar again sends bo to the Hub, which refuses.
+	wantError(t, "restricted bo signing in again", appSignIn(bo, openCalendar(t, bo, "/")),
+		http.StatusForbidden, "app_not_allowed")
+}
