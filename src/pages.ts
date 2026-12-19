@@ -21,7 +21,7 @@ function layout(title: string, body: Html): Html {
     </html>`;
 }
 
-/** Stand-in home page until the browser app arrives: who is signed in, and Sign out. */
+/** Fallback home page when the browser app (web/dist/) isn't built: who is signed in, and Sign out. */
 export function homePage(username: string): Html {
   return layout(
     "Calendar",
