@@ -1,7 +1,8 @@
 // Drizzle table definitions. After changing them, run `npm run db:generate`
 // to write a new migration into drizzle/, and raise `dataVersion` in
 // apps/calendar/ollinone.yaml if the data's shape changed.
-import { index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /** Hub Users who have opened Calendar, keyed by the Hub's `sub` (never the username). */
 export const users = pgTable("users", {
@@ -46,3 +47,56 @@ export const signIns = pgTable("sign_ins", {
   returnTo: text("return_to").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });
+
+/**
+ * Calendars. For now each belongs to one User; sharing comes later. One
+ * calendar per owner is the default, where new events land.
+ */
+export const calendars = pgTable(
+  "calendars",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerSub: text("owner_sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    /** `#rrggbb`. */
+    color: text("color").notNull(),
+    description: text("description").notNull().default(""),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index("calendars_owner_idx").on(t.ownerSub),
+    uniqueIndex("calendars_one_default_idx").on(t.ownerSub).where(sql`${t.isDefault}`),
+  ],
+);
+
+/**
+ * Events. Times are instants; `timeZone` is the IANA zone the event was
+ * written in, which recurrence and display need.
+ */
+export const events = pgTable(
+  "events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    calendarId: uuid("calendar_id")
+      .notNull()
+      .references(() => calendars.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    timeZone: text("time_zone").notNull(),
+    location: text("location").notNull().default(""),
+    description: text("description").notNull().default(""),
+    /** `busy` or `free`: whether the event blocks time in free/busy. */
+    showAs: text("show_as").notNull().default("busy"),
+    /** `default`, `public` or `private`. */
+    visibility: text("visibility").notNull().default("default"),
+    /** Who created it; null once that User is erased ("deleted user"). */
+    createdBy: text("created_by").references(() => users.sub, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("events_calendar_starts_idx").on(t.calendarId, t.startsAt)],
+);

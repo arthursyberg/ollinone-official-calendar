@@ -28,6 +28,8 @@ export interface AuthDeps {
   hub: HubSignIn;
   sessions: Sessions;
   log: (message: string) => void;
+  /** Runs after every successful sign-in, before the browser returns (e.g. to set up a new User). */
+  onSignIn?: (user: User) => Promise<void>;
 }
 
 /**
@@ -86,7 +88,9 @@ export function authRoutes(deps: AuthDeps): Hono {
       return c.html(hubUnavailablePage(), 503);
     }
 
-    setCookie(c, SESSION_COOKIE, await sessions.create(tokens), { ...cookies, maxAge: SESSION_COOKIE_SECONDS });
+    const session = await sessions.create(tokens);
+    await deps.onSignIn?.({ sub: tokens.sub, username: tokens.username });
+    setCookie(c, SESSION_COOKIE, session, { ...cookies, maxAge: SESSION_COOKIE_SECONDS });
     deleteCookie(c, SIGNED_OUT_COOKIE, cookies);
     return c.redirect(pending.returnTo, 302);
   });
