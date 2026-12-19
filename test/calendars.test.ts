@@ -101,3 +101,83 @@ test("a User creates more calendars with a name, a color and a description", asy
   expect(gym.color).toMatch(/^#[0-9a-f]{6}$/);
   expect(gym.description).toBe("");
 });
+
+test("a User renames, recolors, describes, hides and shows their calendar", async () => {
+  const { browser } = await signedIn("ana");
+  const work = await createCalendar(browser, { name: "Work" });
+
+  const res = await api(browser, "PATCH", `/calendars/${work.id}`, { name: "Office", color: "#D50000", description: "9 to 5", hidden: true });
+
+  expect(res.status).toBe(200);
+  const expected = { id: work.id, name: "Office", color: "#d50000", description: "9 to 5", hidden: true, isDefault: false };
+  expect(JSON.parse(res.body)).toMatchObject(expected);
+  expect((await calendars(browser))[1]).toMatchObject(expected);
+
+  await api(browser, "PATCH", `/calendars/${work.id}`, { hidden: false });
+  expect((await calendars(browser))[1]).toMatchObject({ name: "Office", hidden: false });
+
+  expect((await api(browser, "PATCH", `/calendars/${work.id}`, { name: "" })).status).toBe(400);
+  expect((await api(browser, "PATCH", `/calendars/${work.id}`, { hidden: "yes" })).status).toBe(400);
+});
+
+const WEEK = new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-22T00:00:00Z", timeZone: "UTC" });
+
+async function createEvent(browser: Browser, title: string, calendarId?: string) {
+  const res = await api(browser, "POST", "/events", {
+    title,
+    start: "2026-06-16T09:00:00Z",
+    end: "2026-06-16T10:00:00Z",
+    timeZone: "UTC",
+    ...(calendarId ? { calendarId } : {}),
+  });
+  expect(res.status).toBe(201);
+  return JSON.parse(res.body) as { id: string; calendarId: string };
+}
+
+async function titles(browser: Browser) {
+  const res = await api(browser, "GET", `/occurrences?${WEEK}`);
+  return (JSON.parse(res.body).occurrences as { title: string }[]).map((o) => o.title).sort();
+}
+
+test("deleting a calendar deletes its events", async () => {
+  const { browser } = await signedIn("ana");
+  const work = await createCalendar(browser, { name: "Work" });
+  const review = await createEvent(browser, "Review", work.id);
+  await createEvent(browser, "Dentist");
+
+  const res = await api(browser, "DELETE", `/calendars/${work.id}`);
+
+  expect(res.status).toBe(204);
+  expect((await calendars(browser)).map((c) => c.name)).toEqual(["ana"]);
+  expect(await titles(browser)).toEqual(["Dentist"]);
+  expect((await api(browser, "GET", `/events/${review.id}`)).status).toBe(404);
+  expect((await api(browser, "DELETE", `/calendars/${work.id}`)).status).toBe(404);
+});
+
+test("the default calendar can't be deleted until another is the default", async () => {
+  const { browser } = await signedIn("ana");
+  const [main] = await calendars(browser);
+
+  const res = await api(browser, "DELETE", `/calendars/${main!.id}`);
+
+  expect(res.status).toBe(409);
+  expect(JSON.parse(res.body)).toEqual({ error: "default_calendar" });
+  expect(await calendars(browser)).toHaveLength(1);
+});
+
+test("a User can't see or change someone else's calendar", async () => {
+  const { browser: ana } = await signedIn("ana");
+  const { browser: ben } = await signedIn("ben");
+  const work = await createCalendar(ana, { name: "Work" });
+
+  for (const [method, path, body] of [
+    ["PATCH", `/calendars/${work.id}`, { name: "Mine" }],
+    ["DELETE", `/calendars/${work.id}`, undefined],
+    ["PATCH", "/calendars/not-a-uuid", { name: "Mine" }],
+  ] as const) {
+    const res = await api(ben, method, path, body);
+    expect(res.status).toBe(404);
+    expect(JSON.parse(res.body)).toEqual({ error: "not_found" });
+  }
+  expect((await calendars(ana))[1]).toMatchObject({ name: "Work" });
+});

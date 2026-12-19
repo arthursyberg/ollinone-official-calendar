@@ -16,6 +16,10 @@ export interface Calendars {
   list(user: User): Promise<CalendarView[]>;
   /** A new calendar owned by the User, last in their order. */
   create(user: User, input: NewCalendar): Promise<CalendarView>;
+  /** Applies `changes`; "not-found" if the User can't see the calendar or may not make them. */
+  update(user: User, calendarId: string, changes: CalendarChanges): Promise<CalendarView | "not-found">;
+  /** Deletes a calendar the User owns, with its events. The default can't go ("default"): make another the default first. */
+  remove(user: User, calendarId: string): Promise<"deleted" | "default" | "not-found">;
   /** The User's default calendar, where new events land. */
   defaultFor(user: User): Promise<CalendarView | null>;
   /** The User's role on a calendar, or null if they can't see it (answer 404, not 403). */
@@ -63,6 +67,8 @@ export interface CalendarChanges {
   name?: string;
   color?: string;
   description?: string;
+  /** The User's own preference; anyone who can see the calendar may set it. */
+  hidden?: boolean;
 }
 
 /** Reads the fields a calendar edit may set; unknown fields are ignored. */
@@ -85,6 +91,10 @@ export function parseCalendarChanges(body: unknown): Parsed<CalendarChanges> {
   if (b.description !== undefined) {
     if (typeof b.description !== "string" || b.description.length > MAX.description) return { ok: false };
     changes.description = b.description;
+  }
+  if (b.hidden !== undefined) {
+    if (typeof b.hidden !== "boolean") return { ok: false };
+    changes.hidden = b.hidden;
   }
   return { ok: true, value: changes };
 }
@@ -137,6 +147,12 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
     };
   }
 
+  async function access(user: User, calendarId: string): Promise<Role | null> {
+    if (!isUuid(calendarId)) return null;
+    const [row] = await db.select({ ownerSub: calendars.ownerSub }).from(calendars).where(eq(calendars.id, calendarId));
+    return row?.ownerSub === user.sub ? "owner" : null;
+  }
+
   return {
     async ensureDefault(user) {
       // The partial unique index allows one default per owner, so a second
@@ -171,6 +187,44 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
       });
     },
 
+    async update(user, calendarId, changes) {
+      const role = await access(user, calendarId);
+      const { hidden, ...details } = changes;
+      if (!role || (Object.keys(details).length > 0 && role !== "owner")) return "not-found";
+      return db.transaction(async (tx) => {
+        if (Object.keys(details).length > 0) {
+          await tx.update(calendars).set(details).where(eq(calendars.id, calendarId));
+        }
+        if (hidden !== undefined) {
+          await tx
+            .insert(calendarPreferences)
+            .values({ sub: user.sub, calendarId, hidden })
+            .onConflictDoUpdate({ target: [calendarPreferences.sub, calendarPreferences.calendarId], set: { hidden } });
+        }
+        const [row] = await tx
+          .select({ calendar: calendars, hidden: calendarPreferences.hidden })
+          .from(calendars)
+          .leftJoin(calendarPreferences, and(eq(calendarPreferences.calendarId, calendars.id), eq(calendarPreferences.sub, user.sub)))
+          .where(eq(calendars.id, calendarId));
+        // Deleted meanwhile.
+        return row ? view(row.calendar, row.hidden) : "not-found";
+      });
+    },
+
+    async remove(user, calendarId) {
+      if ((await access(user, calendarId)) !== "owner") return "not-found";
+      return db.transaction(async (tx) => {
+        // Under the owner's lock, so a concurrent "make this the default" can't slip in.
+        await lockOwner(tx, user);
+        const [row] = await tx.select({ isDefault: calendars.isDefault }).from(calendars).where(eq(calendars.id, calendarId));
+        if (!row) return "not-found";
+        if (row.isDefault) return "default";
+        // Its events and everyone's preferences go with it (ON DELETE CASCADE).
+        await tx.delete(calendars).where(eq(calendars.id, calendarId));
+        return "deleted";
+      });
+    },
+
     async defaultFor(user) {
       const [row] = await db
         .select()
@@ -179,14 +233,7 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
       return row ? view(row, null) : null;
     },
 
-    async access(user, calendarId) {
-      if (!isUuid(calendarId)) return null;
-      const [row] = await db
-        .select({ ownerSub: calendars.ownerSub })
-        .from(calendars)
-        .where(eq(calendars.id, calendarId));
-      return row?.ownerSub === user.sub ? "owner" : null;
-    },
+    access,
 
     async visibleIds(user) {
       return (await owned(user)).map((r) => r.calendar.id);
