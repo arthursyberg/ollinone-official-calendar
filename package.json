@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:image": "vitest run --config vitest.image.config.ts",
     "check:package": "scripts/check-package.sh",
+    "test:seam2": "scripts/seam2.sh",
     "db:generate": "drizzle-kit generate",
     "build:web": "vite build"
   },

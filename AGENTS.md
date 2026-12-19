@@ -15,6 +15,7 @@ TypeScript App for OllinOne Hubs: Node 24, Hono, Drizzle on PostgreSQL. The cont
 | New migration | edit `src/db/schema.ts`, then `npm run db:generate` | |
 | Package check | `npm run check:package` (add `-- -previous DIR` to check an update) | Go 1.24+ |
 | Image tests | `docker build --platform linux/amd64 -t ollinone-calendar:test . && npm run test:image` | Docker |
+| Seam 2 (real Hub) | `npm run test:seam2` (add `-- -run TestName` for one; ~30 s a test) | Docker with Compose v2, Go 1.24+, Node.js; clones OllinOne into `~/.cache` (`OLLINONE_DIR` to choose) |
 
 CI (`.github/workflows/ci.yml`) runs all of the above.
 
@@ -37,6 +38,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above.
 - `src/clock.ts`: read time through `Clock`, never `new Date()` in domain code, so tests can control it.
 - `apps/calendar/`: the App Package. `image: "{{IMAGE}}"` is a template filled in at release.
 - `test/`: seam 1 tests (Calendar's HTTP surface). `test/image/`: checks the built image under the Hub's sandbox flags.
+- `test/seam2/`: seam 2 contract checks, a small Go module using OllinOne's integration harness (`test/integration/harness`) through a go.work that `scripts/seam2.sh` generates. Each test installs `apps/calendar` from a Community Source on a fresh real Hub. The test image is built with `CALENDAR_TEST_ACCESS_TOKEN_SECONDS=3` (Dockerfile build arg, `testAccessTokenSeconds` in `src/config.ts`) so renewal happens within a test; release images leave it empty. On Docker Desktop the push to the throwaway registry fails and the local image's digest is used (needs the containerd image store). Bump the OllinOne commit in `scripts/seam2.sh`, `scripts/check-package.sh` and `test/seam2/go.mod` together.
 - `test/harness/`: `launchChromium` and `openPage` (`real-browser.ts`: a Playwright page carrying a harness browser's session, reaching Calendar at `config.appUrl`), `startCalendar` (in-process Calendar on a free port), `startStandInHub` (OIDC Provider whose discovery URL is on a different origin from the issuer, with Users, Restriction, deletion (and `restoreUser`, to check an erased User left nothing), refresh failures and recorded requests; Notice signer with a test Ed25519 key; its `clock` is shared with Calendar), `calendar.browser()` (a cookie-keeping `Browser` that reaches Calendar at `config.appUrl`; `browser.json(method, url, body)` calls the API), `signIn` (open a page and sign in at the Hub), `createTestDatabase` (fresh real Postgres database per test), `TestClock`, `startDatabaseProxy` (a database that is unreachable until told otherwise), `manifest` (the parsed package, so tests use its paths).
 
 ## Rules for tests

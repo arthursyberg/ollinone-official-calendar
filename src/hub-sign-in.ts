@@ -79,7 +79,9 @@ export function createHubSignIn(config: Config, clock: Clock): HubSignIn {
   }
 
   function accessExpiresAt(result: oauth.TokenEndpointResponse): Date {
-    return new Date(clock.now().getTime() + (result.expires_in ?? 0) * 1000);
+    let seconds = result.expires_in ?? 0;
+    if (config.testAccessTokenSeconds !== undefined) seconds = Math.min(seconds, config.testAccessTokenSeconds);
+    return new Date(clock.now().getTime() + seconds * 1000);
   }
 
   return {
