@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type CalendarInfo, type EventInput, type Occurrence } from "./api.ts";
+import { api, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence } from "./api.ts";
+import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
+import { CalendarList } from "./CalendarList.tsx";
 import { addDays, browserTimeZone, isoDate, parseIsoDate, startOfWeek } from "./dates.ts";
 import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
 import { WeekView } from "./WeekView.tsx";
@@ -16,13 +18,22 @@ function dateFromUrl(): Date {
 export function App({ boot }: { boot: Boot }) {
   const timeZone = useMemo(browserTimeZone, []);
   const [weekStart, setWeekStart] = useState(() => startOfWeek(dateFromUrl()));
-  const [calendars, setCalendars] = useState<Map<string, CalendarInfo>>(new Map());
+  /** The User's calendars, in their order. */
+  const [calendarList, setCalendarList] = useState<CalendarInfo[]>([]);
+  const calendars = useMemo(() => new Map(calendarList.map((c) => [c.id, c])), [calendarList]);
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
+  const [calendarDialog, setCalendarDialog] = useState<CalendarDialogTarget | null>(null);
+
+  const reloadCalendars = useCallback(async () => setCalendarList(await api.calendars()), []);
 
   useEffect(() => {
-    api.calendars().then((list) => setCalendars(new Map(list.map((c) => [c.id, c]))));
-  }, []);
+    reloadCalendars();
+  }, [reloadCalendars]);
+
+  // Hidden calendars' events stay loaded and are filtered out here, so
+  // showing a calendar again needs no request.
+  const shown = useMemo(() => occurrences.filter((o) => calendars.get(o.calendarId)?.hidden === false), [occurrences, calendars]);
 
   const reload = useCallback(async () => {
     setOccurrences(await api.occurrences(weekStart, addDays(weekStart, 7), timeZone));
@@ -64,6 +75,44 @@ export function App({ boot }: { boot: Boot }) {
     await reload();
   }
 
+  async function toggleCalendar(calendar: CalendarInfo, show: boolean) {
+    setCalendarList((list) => list.map((c) => (c.id === calendar.id ? { ...c, hidden: !show } : c)));
+    try {
+      await api.updateCalendar(calendar.id, { hidden: !show });
+    } finally {
+      await reloadCalendars();
+    }
+  }
+
+  async function moveCalendar(calendar: CalendarInfo, by: -1 | 1) {
+    const ids = calendarList.map((c) => c.id);
+    const from = ids.indexOf(calendar.id);
+    const to = from + by;
+    if (from < 0 || to < 0 || to >= ids.length) return;
+    [ids[from], ids[to]] = [ids[to]!, ids[from]!];
+    setCalendarList(ids.map((id) => calendars.get(id)!));
+    try {
+      await api.reorderCalendars(ids);
+    } finally {
+      await reloadCalendars();
+    }
+  }
+
+  async function saveCalendar(fields: CalendarInput & { name: string }) {
+    if (!calendarDialog) return;
+    if (calendarDialog.kind === "new") await api.createCalendar(fields);
+    else await api.updateCalendar(calendarDialog.calendar.id, fields);
+    setCalendarDialog(null);
+    await reloadCalendars();
+  }
+
+  async function deleteCalendar() {
+    if (calendarDialog?.kind !== "edit") return;
+    await api.deleteCalendar(calendarDialog.calendar.id);
+    setCalendarDialog(null);
+    await Promise.all([reloadCalendars(), reload()]);
+  }
+
   const monthLabel = addDays(weekStart, 3).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
   return (
@@ -88,15 +137,33 @@ export function App({ boot }: { boot: Boot }) {
           </form>
         </div>
       </header>
-      <main>
-        <WeekView
-          weekStart={weekStart}
-          occurrences={occurrences}
-          calendars={calendars}
-          onCreate={(start, end) => setDialog({ kind: "new", start, end })}
-          onOpen={open}
+      <div className="body">
+        <CalendarList
+          calendars={calendarList}
+          onToggle={toggleCalendar}
+          onMove={moveCalendar}
+          onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
+          onNew={() => setCalendarDialog({ kind: "new" })}
         />
-      </main>
+        <main>
+          <WeekView
+            weekStart={weekStart}
+            occurrences={shown}
+            calendars={calendars}
+            onCreate={(start, end) => setDialog({ kind: "new", start, end })}
+            onOpen={open}
+          />
+        </main>
+      </div>
+      {calendarDialog && (
+        <CalendarDialog
+          key={calendarDialog.kind === "edit" ? calendarDialog.calendar.id : "new"}
+          target={calendarDialog}
+          onSave={saveCalendar}
+          onDelete={calendarDialog.kind === "edit" ? deleteCalendar : undefined}
+          onClose={() => setCalendarDialog(null)}
+        />
+      )}
       {dialog && (
         <EventDialog
           key={dialog.kind === "edit" ? dialog.event.id : "new"}
