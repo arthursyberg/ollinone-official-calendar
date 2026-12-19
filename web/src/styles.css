@@ -240,3 +240,185 @@ main {
   margin: 0;
   color: var(--danger);
 }
+
+/* The sidebar beside the view. */
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.body > main {
+  flex: 1;
+  min-width: 0;
+}
+
+.calendar-list {
+  width: 240px;
+  flex-shrink: 0;
+  padding: 12px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.calendar-list h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+
+.calendar-list ul {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+
+.calendar-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.calendar-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.calendar-toggle .swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.calendar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-actions {
+  display: flex;
+  opacity: 0;
+}
+
+.calendar-list li:hover .calendar-actions,
+.calendar-actions:focus-within {
+  opacity: 1;
+}
+
+button.icon {
+  border: none;
+  padding: 2px 6px;
+  color: var(--muted);
+}
+
+button.icon:disabled {
+  visibility: hidden;
+}
+
+button.danger-fill {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+
+.calendar-dialog {
+  border: none;
+  border-radius: 12px;
+  padding: 20px;
+  width: min(420px, 95vw);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+}
+
+.calendar-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.calendar-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.calendar-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.calendar-dialog label.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+}
+
+.calendar-dialog input:not([type]),
+.calendar-dialog textarea {
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  width: 100%;
+}
+
+.calendar-dialog .colors {
+  display: flex;
+  gap: 8px;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.calendar-dialog .colors legend {
+  color: var(--muted);
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.calendar-dialog .colors input {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.calendar-dialog .colors input:checked {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.calendar-dialog .hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.calendar-dialog .actions {
+  display: flex;
+  gap: 8px;
+}
+
+.calendar-dialog .spacer {
+  flex: 1;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
