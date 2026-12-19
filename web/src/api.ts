@@ -10,8 +10,21 @@ export interface CalendarInfo {
   color: string;
   description: string;
   isDefault: boolean;
+  /** Hidden from this User's views. */
+  hidden: boolean;
   role: "owner";
 }
+
+export interface CalendarInput {
+  name?: string;
+  color?: string;
+  description?: string;
+  hidden?: boolean;
+  isDefault?: true;
+}
+
+/** Colors offered for calendars (the server's CALENDAR_COLORS). */
+export const CALENDAR_COLORS = ["#4f6bed", "#0b8043", "#d50000", "#f4511e", "#8e24aa", "#039be5", "#e67c73", "#616161"];
 
 export type ShowAs = "busy" | "free";
 export type Visibility = "default" | "public" | "private";
@@ -73,6 +86,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   calendars: () => call<{ calendars: CalendarInfo[] }>("GET", "/calendars").then((r) => r.calendars),
+  createCalendar: (input: CalendarInput & { name: string }) => call<CalendarInfo>("POST", "/calendars", input),
+  updateCalendar: (id: string, changes: CalendarInput) => call<CalendarInfo>("PATCH", `/calendars/${encodeURIComponent(id)}`, changes),
+  reorderCalendars: (ids: string[]) => call<void>("PUT", "/calendars/order", { ids }),
+  deleteCalendar: (id: string) => call<void>("DELETE", `/calendars/${encodeURIComponent(id)}`),
   occurrences: (start: Date, end: Date, timeZone: string) =>
     call<{ occurrences: Occurrence[] }>(
       "GET",
