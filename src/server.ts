@@ -1,19 +1,34 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createAdaptorServer } from "@hono/node-server";
+import pg from "pg";
 import { createApp, type AppDeps } from "./app.ts";
 import type { Config } from "./config.ts";
+import { migrateWhenReachable } from "./db/migrate.ts";
 
-export type ServerDeps = AppDeps;
+export type ServerDeps = Omit<AppDeps, "db">;
 
 export interface RunningServer {
   url: string;
+  /** Resolves once the database is migrated. Never rejects. */
+  ready: Promise<void>;
+  /** Stops accepting requests, ends open connections and closes the database pool. */
   stop(): Promise<void>;
 }
 
-/** Starts listening. Never fails because the Hub or the database is down. */
+const STOP_GRACE_MS = 3000;
+
+/**
+ * Starts listening at once, then migrates the database in the background.
+ * Never fails because the Hub or the database is down: the Hub fails an
+ * install whose container exits before its first health check.
+ */
 export async function startServer(config: Config, deps: ServerDeps): Promise<RunningServer> {
-  const app = createApp(config, deps);
+  const pool = new pg.Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000 });
+  // An idle client losing its connection must not crash the process.
+  pool.on("error", (error) => deps.log(`database connection lost: ${error.message}`));
+
+  const app = createApp(config, { ...deps, db: pool });
   const server = createAdaptorServer({ fetch: app.fetch }) as Server;
 
   await new Promise<void>((resolve, reject) => {
@@ -25,15 +40,24 @@ export async function startServer(config: Config, deps: ServerDeps): Promise<Run
   });
   const { port } = server.address() as AddressInfo;
 
+  const stopping = new AbortController();
+  const ready = migrateWhenReachable(pool, { signal: stopping.signal, log: deps.log });
+
+  let stopped: Promise<void> | undefined;
+  async function stop() {
+    stopping.abort();
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    server.closeIdleConnections();
+    // Long-lived streams don't get to hold up a stop past the grace period.
+    const force = setTimeout(() => server.closeAllConnections(), STOP_GRACE_MS);
+    await closed;
+    clearTimeout(force);
+    await pool.end();
+  }
+
   return {
     url: `http://127.0.0.1:${port}`,
-    async stop() {
-      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-      server.closeIdleConnections();
-      // Open streams don't get to hold up a stop.
-      const force = setTimeout(() => server.closeAllConnections(), 2000);
-      await closed;
-      clearTimeout(force);
-    },
+    ready,
+    stop: () => (stopped ??= stop()),
   };
 }

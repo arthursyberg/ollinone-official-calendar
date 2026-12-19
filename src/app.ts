@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type pg from "pg";
 import type { Config } from "./config.ts";
 import type { Clock } from "./clock.ts";
 import { noticeRoutes } from "./notices.ts";
@@ -6,6 +7,7 @@ import { noticeRoutes } from "./notices.ts";
 export interface AppDeps {
   clock: Clock;
   log: (message: string) => void;
+  db: pg.Pool;
 }
 
 /** Calendar's HTTP surface. */
