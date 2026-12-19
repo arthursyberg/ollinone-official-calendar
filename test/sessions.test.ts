@@ -156,3 +156,28 @@ test("a repeated User Deletion Notice, or one for a User Calendar never saw, is 
 
   expect([first.status, again.status, unknown.status]).toEqual([204, 204, 204]);
 });
+
+// Seam 2 (test/seam2) builds a test image that treats access tokens as
+// running out after a few seconds, so Restriction shows within a test.
+test("a test build with a short access-token lifetime renews after it, not after the Hub's", async () => {
+  await calendar.stop();
+  calendar = await startCalendar({
+    hub,
+    database: await createTestDatabase(),
+    config: { testAccessTokenSeconds: 3 },
+  });
+  await calendar.ready;
+  const { sub, browser } = await signedIn();
+
+  calendar.clock.advance(2 * 1000);
+  expect((await me(browser)).status).toBe(200);
+  expect(refreshes()).toBe(0);
+
+  calendar.clock.advance(2 * 1000);
+  expect((await me(browser)).status).toBe(200);
+  expect(refreshes()).toBe(1);
+
+  hub.restrict(sub);
+  calendar.clock.advance(4 * 1000);
+  expect((await me(browser)).status).toBe(401);
+});
