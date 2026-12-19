@@ -60,7 +60,7 @@ func TestAUserSignsInThroughTheHubAndSeesTheirUsername(t *testing.T) {
 	if r.StatusCode != http.StatusOK || at.String() != calendarURL+"/?view=week" {
 		t.Fatalf("signing in ended at %s with %s, want %s/?view=week", at, r.Status, calendarURL)
 	}
-	if !strings.Contains(string(r.Body), "<strong data-username>bo</strong>") {
+	if !strings.Contains(string(r.Body), `"username":"bo"`) { // the browser app's boot data
 		t.Fatalf("Calendar's page doesn't show bo as signed in:\n%s", r.Body)
 	}
 	var who struct {

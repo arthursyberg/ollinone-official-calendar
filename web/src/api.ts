@@ -1,0 +1,85 @@
+/**
+ * The JSON API under /api/ (see src/api/ on the server). Every call goes
+ * through `call`, which sends the browser back through sign-in when the
+ * session has ended.
+ */
+
+export interface CalendarInfo {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  isDefault: boolean;
+  role: "owner";
+}
+
+export type ShowAs = "busy" | "free";
+export type Visibility = "default" | "public" | "private";
+
+export interface CalendarEvent {
+  id: string;
+  calendarId: string;
+  title: string;
+  start: string;
+  end: string;
+  timeZone: string;
+  location: string;
+  description: string;
+  showAs: ShowAs;
+  visibility: Visibility;
+}
+
+export interface Occurrence {
+  eventId: string;
+  calendarId: string;
+  title: string;
+  start: string;
+  end: string;
+  timeZone: string;
+  location: string;
+  showAs: ShowAs;
+  visibility: Visibility;
+}
+
+export type EventInput = Partial<Omit<CalendarEvent, "id">>;
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string) {
+    super(code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method,
+    headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: "same-origin",
+  });
+  if (res.status === 401) {
+    // The session ended: reloading sends the browser through sign-in.
+    window.location.reload();
+    throw new ApiError(401, "sign_in_required");
+  }
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string }).error ?? "error");
+  return data as T;
+}
+
+export const api = {
+  calendars: () => call<{ calendars: CalendarInfo[] }>("GET", "/calendars").then((r) => r.calendars),
+  occurrences: (start: Date, end: Date, timeZone: string) =>
+    call<{ occurrences: Occurrence[] }>(
+      "GET",
+      `/occurrences?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), timeZone })}`,
+    ).then((r) => r.occurrences),
+  event: (id: string) => call<CalendarEvent>("GET", `/events/${encodeURIComponent(id)}`),
+  createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
+  updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
+  deleteEvent: (id: string) => call<void>("DELETE", `/events/${encodeURIComponent(id)}`),
+};

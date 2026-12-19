@@ -1,0 +1,242 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --fg: #1f1f1f;
+  --muted: #5f6368;
+  --line: #e0e0e0;
+  --accent: #4f6bed;
+  --danger: #c5221f;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 14px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1f1f1f;
+    --fg: #e8eaed;
+    --muted: #9aa0a6;
+    --line: #3c4043;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+button.danger {
+  color: var(--danger);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.nav,
+.account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.account form {
+  margin: 0;
+}
+
+.top h1 {
+  font-size: 20px;
+  font-weight: 500;
+  margin: 0 0 0 8px;
+}
+
+main {
+  flex: 1;
+  min-height: 0;
+}
+
+.week {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.week-head,
+.week-grid {
+  display: grid;
+  grid-template-columns: 56px repeat(7, 1fr);
+}
+
+.week-head {
+  border-bottom: 1px solid var(--line);
+  /* Same gutter as the scrolling body, so the columns line up. */
+  overflow-y: hidden;
+  scrollbar-gutter: stable;
+}
+
+.day-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 0;
+  color: var(--muted);
+}
+
+.day-head .date {
+  font-size: 22px;
+  color: var(--fg);
+}
+
+.week-body {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.week-grid {
+  position: relative;
+}
+
+.gutter {
+  position: relative;
+}
+
+.hour-label {
+  position: absolute;
+  right: 6px;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.day {
+  position: relative;
+  height: 100%;
+  border-left: 1px solid var(--line);
+  background-image: linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 100% calc(100% / 24);
+  touch-action: none;
+  user-select: none;
+}
+
+.event {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  overflow: hidden;
+  padding: 2px 6px;
+  border: 1px solid var(--bg);
+  border-radius: 4px;
+  color: #fff;
+  font-size: 12px;
+  text-align: left;
+}
+
+.event-title {
+  font-weight: 600;
+}
+
+.draft {
+  position: absolute;
+  left: 0;
+  right: 2px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 70%, transparent);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.event-dialog {
+  border: none;
+  border-radius: 12px;
+  padding: 20px;
+  width: min(480px, 95vw);
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+}
+
+.event-dialog form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.event-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.event-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  color: var(--muted);
+}
+
+.event-dialog input,
+.event-dialog textarea,
+.event-dialog select {
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.event-dialog .row {
+  display: flex;
+  gap: 12px;
+}
+
+.event-dialog .actions {
+  display: flex;
+  gap: 8px;
+}
+
+.event-dialog .spacer {
+  flex: 1;
+}
+
+.error {
+  margin: 0;
+  color: var(--danger);
+}
