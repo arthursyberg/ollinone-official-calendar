@@ -2,7 +2,7 @@
 // to write a new migration into drizzle/, and raise `dataVersion` in
 // apps/calendar/ollinone.yaml if the data's shape changed.
 import { sql } from "drizzle-orm";
-import { boolean, index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /** Hub Users who have opened Calendar, keyed by the Hub's `sub` (never the username). */
 export const users = pgTable("users", {
@@ -70,6 +70,27 @@ export const calendars = pgTable(
     index("calendars_owner_idx").on(t.ownerSub),
     uniqueIndex("calendars_one_default_idx").on(t.ownerSub).where(sql`${t.isDefault}`),
   ],
+);
+
+/**
+ * How one User sees one calendar: its place in their sidebar and whether
+ * it's hidden from their views. Per User, not per calendar, so each person
+ * a calendar is shared with keeps their own. No row means "not hidden,
+ * after the calendars that have a position, oldest first".
+ */
+export const calendarPreferences = pgTable(
+  "calendar_preferences",
+  {
+    sub: text("sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    calendarId: uuid("calendar_id")
+      .notNull()
+      .references(() => calendars.id, { onDelete: "cascade" }),
+    position: integer("position"),
+    hidden: boolean("hidden").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.sub, t.calendarId] }), index("calendar_preferences_calendar_idx").on(t.calendarId)],
 );
 
 /**
