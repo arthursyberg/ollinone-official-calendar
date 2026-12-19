@@ -54,6 +54,12 @@ export interface StandInHub {
   /** Deletes the User, which deletes all their tokens at once. (The Notice comes later.) */
   deleteUser(sub: string): void;
   /**
+   * Brings a deleted User back with the same `sub`, as restoring a Hub
+   * backup would. Lets a test sign in as an erased User and see that
+   * Calendar kept nothing of theirs.
+   */
+  restoreUser(sub: string, username: string): void;
+  /**
    * Makes refresh-token grants fail without `invalid_grant`: `server_error`
    * answers 500 `{"error":"server_error"}`, `no_answer` drops the connection.
    * `null` puts things back.
@@ -204,6 +210,9 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     deleteUser(sub) {
       users.delete(sub);
       deleteTokens((t) => t.sub === sub);
+    },
+    restoreUser(sub, username) {
+      users.set(sub, { sub, username, restricted: false });
     },
     failRefresh(mode) {
       refreshFailure = mode;
