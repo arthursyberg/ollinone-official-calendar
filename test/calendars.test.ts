@@ -194,6 +194,59 @@ test("making calendars the default at the same time leaves exactly one default",
   expect((await calendars(browser)).filter((c) => c.isDefault)).toHaveLength(1);
 });
 
+test("a User reorders their calendars", async () => {
+  const { browser } = await signedIn("ana");
+  const [main] = await calendars(browser);
+  const work = await createCalendar(browser, { name: "Work" });
+  const gym = await createCalendar(browser, { name: "Gym" });
+
+  const res = await api(browser, "PUT", "/calendars/order", { ids: [gym.id, main!.id, work.id] });
+
+  expect(res.status).toBe(204);
+  expect((await calendars(browser)).map((c) => c.name)).toEqual(["Gym", "ana", "Work"]);
+  // A new calendar goes last.
+  await createCalendar(browser, { name: "Family" });
+  expect((await calendars(browser)).map((c) => c.name)).toEqual(["Gym", "ana", "Work", "Family"]);
+});
+
+test("an order must name each of the User's calendars once", async () => {
+  const { browser } = await signedIn("ana");
+  const { browser: ben } = await signedIn("ben");
+  const [main] = await calendars(browser);
+  const [bens] = await calendars(ben);
+  const work = await createCalendar(browser, { name: "Work" });
+
+  for (const ids of [[work.id], [work.id, work.id], [work.id, main!.id, bens!.id], [work.id, "x"], "nope"]) {
+    const res = await api(browser, "PUT", "/calendars/order", { ids });
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.body)).toEqual({ error: "invalid_order" });
+  }
+  expect((await calendars(browser)).map((c) => c.name)).toEqual(["ana", "Work"]);
+});
+
+test("User Deletion erases the User's calendars and their settings", async () => {
+  const { sub, browser } = await signedIn("ana");
+  const { browser: ben } = await signedIn("ben");
+  const [main] = await calendars(browser);
+  const work = await createCalendar(browser, { name: "Work", description: "Office" });
+  await api(browser, "PATCH", `/calendars/${work.id}`, { isDefault: true });
+  await api(browser, "PATCH", `/calendars/${main!.id}`, { hidden: true });
+  await api(browser, "PUT", "/calendars/order", { ids: [work.id, main!.id] });
+  await createCalendar(ben, { name: "Ben's work" });
+
+  hub.deleteUser(sub);
+  expect((await hub.sendNotice(calendar, { type: "user.deleted", subject: sub })).status).toBe(204);
+
+  // Signing in again with the same sub (a restored Hub backup) starts afresh.
+  hub.restoreUser(sub, "ana");
+  const again = calendar.browser();
+  await signIn(calendar, hub, again, "ana");
+  const list = await calendars(again);
+  expect(list).toMatchObject([{ name: "ana", isDefault: true, hidden: false, description: "" }]);
+  expect([main!.id, work.id]).not.toContain(list[0]!.id);
+  expect((await calendars(ben)).map((c) => c.name)).toEqual(["ben", "Ben's work"]);
+});
+
 test("a User can't see or change someone else's calendar", async () => {
   const { browser: ana } = await signedIn("ana");
   const { browser: ben } = await signedIn("ben");

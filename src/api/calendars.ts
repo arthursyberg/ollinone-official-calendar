@@ -11,7 +11,13 @@ const NOT_FOUND = { error: "not_found" } as const;
  *
  * Calendar JSON: `{ id, name, color, description, isDefault, hidden, role }`,
  * `color` as `#rrggbb`. `GET /` lists them in the User's order.
- * `POST /` takes `{ name, color?, description? }` and answers 201.
+ * `POST /` takes `{ name, color?, description? }` and answers 201 (the new
+ * calendar goes last). `PATCH /:id` takes any of `{ name, color,
+ * description, hidden, isDefault: true }` (`hidden` is the User's own
+ * preference; the rest are owner-only). `PUT /order` takes `{ ids }`, every
+ * one of the User's calendars once (else 400 `invalid_order`), and answers
+ * 204. `DELETE /:id` deletes the calendar and its events (204); the
+ * default answers 409 `default_calendar` until another is made the default.
  */
 export function calendarRoutes(deps: { calendars: Calendars }): Hono<AuthEnv> {
   const { calendars } = deps;
@@ -23,6 +29,14 @@ export function calendarRoutes(deps: { calendars: Calendars }): Hono<AuthEnv> {
     const parsed = parseNewCalendar(await jsonBody(c));
     if (!parsed.ok) return c.json(INVALID, 400);
     return c.json(await calendars.create(c.get("user"), parsed.value), 201);
+  });
+
+  routes.put("/order", async (c) => {
+    const body = (await jsonBody(c)) as { ids?: unknown } | undefined;
+    const ids = body?.ids;
+    const valid = Array.isArray(ids) && ids.every((id) => typeof id === "string");
+    if (!valid || !(await calendars.reorder(c.get("user"), ids))) return c.json({ error: "invalid_order" }, 400);
+    return c.body(null, 204);
   });
 
   routes.patch("/:id", async (c) => {
