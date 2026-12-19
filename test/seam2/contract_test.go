@@ -160,3 +160,64 @@ func TestCalendarVerifiesAndConfirmsARealUserDeletionNotice(t *testing.T) {
 
 	wantStatus(t, "deleted bo's /api/me", me(bo), http.StatusUnauthorized)
 }
+
+// TODO(#5): once Users can create events, have bo create one before the
+// Uninstall and find it after the reinstall. Until then Calendar's data is
+// only its People records and sessions, which nobody sees through HTTP, so
+// this checks what the Hub reports and that Calendar starts on the kept data.
+func TestUninstallAndReinstallKeepTheUsersData(t *testing.T) {
+	t.Parallel()
+	hub, admin := calendarHub(t)
+	wantStatus(t, "installing Calendar", installCalendar(t, admin), http.StatusCreated)
+	bo := inviteUser(t, hub, admin, "bo")
+	signInToCalendar(t, bo)
+
+	wantStatus(t, "uninstalling Calendar", uninstallCalendar(t, admin), http.StatusNoContent)
+
+	kept := keptData(t, admin)
+	if len(kept) != 1 || kept[0].AppID != calendarID || kept[0].Bytes == nil || *kept[0].Bytes <= 0 || kept[0].UninstalledAt == nil {
+		t.Fatalf("kept App Data after Uninstall = %+v, want Calendar's", kept)
+	}
+
+	// Calendar starts on the kept data: its migrations run again on it.
+	wantStatus(t, "reinstalling Calendar", installCalendar(t, admin), http.StatusCreated)
+	if kept := keptData(t, admin); len(kept) != 0 {
+		t.Fatalf("kept App Data listed after reinstalling: %+v", kept)
+	}
+	// The Uninstall took the Hub's tokens for bo's session with it: the
+	// session ends at its renewal (not stuck on "Hub unavailable"), and bo
+	// signs in again.
+	time.Sleep(pastAccessToken)
+	wantStatus(t, "bo's old session after reinstalling", me(bo), http.StatusUnauthorized)
+	again := hub.Client(t)
+	wantStatus(t, "bo signing in to the Hub", again.Post("/api/v1/session", map[string]string{
+		"username": "bo", "password": "bo's long password",
+	}), http.StatusOK)
+	signInToCalendar(t, again)
+	var who struct {
+		Username string `json:"username"`
+	}
+	r := me(again)
+	wantStatus(t, "bo's /api/me after reinstalling", r, http.StatusOK)
+	r.JSON(t, &who)
+	if who.Username != "bo" {
+		t.Fatalf("/api/me says %+v, want bo", who)
+	}
+}
+
+type keptApp struct {
+	AppID         string     `json:"appId"`
+	UninstalledAt *time.Time `json:"uninstalledAt"`
+	Bytes         *int64     `json:"bytes"`
+}
+
+func keptData(t *testing.T, admin *harness.Client) []keptApp {
+	t.Helper()
+	r := admin.Get("/api/v1/kept-data")
+	wantStatus(t, "listing kept App Data", r, http.StatusOK)
+	var out struct {
+		KeptData []keptApp `json:"keptData"`
+	}
+	r.JSON(t, &out)
+	return out.KeptData
+}
