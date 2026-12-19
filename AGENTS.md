@@ -22,13 +22,16 @@ CI (`.github/workflows/ci.yml`) runs all of the above.
 
 - `src/main.ts`: entry point; handles SIGTERM (must exit within 10 s).
 - `src/server.ts`: listens first, then migrates in the background (`ready`). Never exits because the Hub or the database is down: the Hub fails an install whose container exits.
-- `src/app.ts`: the HTTP surface (Hono). Add routes here.
+- `src/app.ts`: the HTTP surface (Hono). Add routes here. Routes registered after `requireSession` need a session; read the User with `c.get("user")`. The JSON API lives under `/api/` (401 `{"error":"sign_in_required"}` without a session).
+- `src/hub-sign-in.ts`: the OIDC client for the Hub (oauth4webapi); lazy discovery, PKCE, renewal, end-session URL.
+- `src/sessions.ts`: server-side sessions tied to Hub tokens; `currentUser` renews under a row lock; `eraseUser` for User Deletion.
+- `src/auth.ts`: `/auth/sign-in`, `/auth/callback`, `/auth/sign-out` and the `requireSession` middleware. `src/pages.ts`: server-rendered pages (signed-out page and friends).
 - `src/notices.ts`: the verified Notice endpoint. Register per-type handlers via `handlers`.
 - `src/db/`: Drizzle schema and migration runner; SQL migrations live in `drizzle/`.
 - `src/clock.ts`: read time through `Clock`, never `new Date()` in domain code, so tests can control it.
 - `apps/calendar/`: the App Package. `image: "{{IMAGE}}"` is a template filled in at release.
 - `test/`: seam 1 tests (Calendar's HTTP surface). `test/image/`: checks the built image under the Hub's sandbox flags.
-- `test/harness/`: `startCalendar` (in-process Calendar on a free port), `startStandInHub` (OIDC issuer whose discovery URL is on a different origin, Notice signer with a test Ed25519 key), `createTestDatabase` (fresh real Postgres database per test), `TestClock`, `startDatabaseProxy` (a database that is unreachable until told otherwise), `manifest` (the parsed package, so tests use its paths).
+- `test/harness/`: `startCalendar` (in-process Calendar on a free port), `startStandInHub` (OIDC Provider whose discovery URL is on a different origin from the issuer, with Users, Restriction, deletion, refresh failures and recorded requests; Notice signer with a test Ed25519 key; its `clock` is shared with Calendar), `calendar.browser()` (a cookie-keeping `Browser` that reaches Calendar at `config.appUrl`), `signIn` (open a page and sign in at the Hub), `createTestDatabase` (fresh real Postgres database per test), `TestClock`, `startDatabaseProxy` (a database that is unreachable until told otherwise), `manifest` (the parsed package, so tests use its paths).
 
 ## Rules for tests
 
