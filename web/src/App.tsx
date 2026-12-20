@@ -2,22 +2,28 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
-import { addDays, browserTimeZone, isoDate, parseIsoDate, startOfWeek } from "./dates.ts";
-import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
+import { addDays, formatDate, isoDate, parseIsoDate, setTimeZone, startOfWeek, timeZones } from "./dates.ts";
+import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { WeekView } from "./WeekView.tsx";
 
 export interface Boot {
-  user: { sub: string; username: string };
+  user: { sub: string; username: string; timeZone: string };
 }
 
-/** The date shown, from `?date=YYYY-MM-DD` (today without one). */
-function dateFromUrl(): Date {
-  return parseIsoDate(new URLSearchParams(window.location.search).get("date")) ?? new Date();
+/** The date shown, from `?date=YYYY-MM-DD` (today, in the User's zone, without one). */
+function dateFromUrl(): string {
+  const date = new URLSearchParams(window.location.search).get("date");
+  return date && parseIsoDate(date) ? date : isoDate(new Date());
 }
 
 export function App({ boot }: { boot: Boot }) {
-  const timeZone = useMemo(browserTimeZone, []);
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(dateFromUrl()));
+  // Everything shows in the User's zone; the date helpers read it, so it
+  // is set before any child renders.
+  const [timeZone, setZone] = useState(boot.user.timeZone);
+  setTimeZone(timeZone);
+  const zones = useMemo(() => timeZones(timeZone), [timeZone]);
+  const [date, setDate] = useState(dateFromUrl);
+  const weekStart = useMemo(() => startOfWeek(parseIsoDate(date)!), [date, timeZone]);
   /** The User's calendars, in their order. */
   const [calendarList, setCalendarList] = useState<CalendarInfo[]>([]);
   const calendars = useMemo(() => new Map(calendarList.map((c) => [c.id, c])), [calendarList]);
@@ -44,7 +50,7 @@ export function App({ boot }: { boot: Boot }) {
   }, [reload]);
 
   useEffect(() => {
-    const onPop = () => setWeekStart(startOfWeek(dateFromUrl()));
+    const onPop = () => setDate(dateFromUrl());
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -53,7 +59,7 @@ export function App({ boot }: { boot: Boot }) {
     const url = new URL(window.location.href);
     url.searchParams.set("date", isoDate(date));
     window.history.pushState(null, "", url);
-    setWeekStart(startOfWeek(date));
+    setDate(isoDate(date));
   }
 
   async function open(occurrence: Occurrence) {
@@ -62,7 +68,7 @@ export function App({ boot }: { boot: Boot }) {
 
   async function save(fields: EventInput) {
     if (!dialog) return;
-    if (dialog.kind === "new") await api.createEvent({ ...fields, timeZone });
+    if (dialog.kind === "new") await api.createEvent(fields);
     else await api.updateEvent(dialog.event.id, fields);
     setDialog(null);
     await reload();
@@ -113,7 +119,12 @@ export function App({ boot }: { boot: Boot }) {
     await Promise.all([reloadCalendars(), reload()]);
   }
 
-  const monthLabel = addDays(weekStart, 3).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  async function changeTimeZone(zone: string) {
+    const me = await api.updateMe({ timeZone: zone });
+    setZone(me.timeZone);
+  }
+
+  const monthLabel = formatDate(addDays(weekStart, 3), { month: "long", year: "numeric" });
 
   return (
     <div className="app">
@@ -131,6 +142,7 @@ export function App({ boot }: { boot: Boot }) {
           <h1>{monthLabel}</h1>
         </div>
         <div className="account">
+          <ZoneSelect label="Time zone" zones={zones} value={timeZone} onChange={changeTimeZone} />
           <span className="username">{boot.user.username}</span>
           <form method="post" action="/auth/sign-out">
             <button type="submit">Sign out</button>
@@ -168,6 +180,7 @@ export function App({ boot }: { boot: Boot }) {
         <EventDialog
           key={dialog.kind === "edit" ? dialog.event.id : "new"}
           target={dialog}
+          timeZone={timeZone}
           onSave={save}
           onDelete={dialog.kind === "edit" ? remove : undefined}
           onClose={() => setDialog(null)}
