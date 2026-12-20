@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CALENDAR_COLORS, personName, type CalendarInfo } from "./api.ts";
 import { SavedReminders } from "./Reminders.tsx";
-import { ROLE_LABELS } from "./SharingSection.tsx";
+import { t } from "./i18n.ts";
+import type { SharedRole } from "./api.ts";
 
 interface Props {
   /** A calendar shared with the User (not their own). */
@@ -41,7 +42,7 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
     try {
       await onSave(color);
     } catch {
-      setError("Couldn't save. Try again.");
+      setError(t("dialog.saveFailed"));
       setBusy(false);
     }
   }
@@ -52,7 +53,7 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
       await onLeave();
     } catch {
       setConfirming(false);
-      setError("Couldn't leave. Try again.");
+      setError(t("sharedCalendar.leaveFailed"));
       setBusy(false);
     }
   }
@@ -62,29 +63,29 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
   return (
     <dialog ref={dialog} className="calendar-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
-        <h2 id={titleId}>Calendar settings</h2>
+        <h2 id={titleId}>{t("calendarDialog.settings")}</h2>
         <p className="shared-calendar">
           <strong>{calendar.name}</strong>
           <br />
-          Shared with you by {personName(calendar.owner)}. You can {ROLE_LABELS[calendar.role as keyof typeof ROLE_LABELS].toLowerCase()}.
+          {t("sharedCalendar.sharedBy", { owner: personName(calendar.owner), role: t(`roleLower.${calendar.role as SharedRole}`) })}
         </p>
         {calendar.description && <p className="hint">{calendar.description}</p>}
         <fieldset className="colors">
-          <legend>Your color</legend>
+          <legend>{t("calendarDialog.yourColor")}</legend>
           {colors.map((c) => (
             <input
               key={c}
               type="radio"
               name="color"
               value={c}
-              aria-label={c}
+              aria-label={t("color.name", { color: c })}
               checked={color === c}
               onChange={() => setColor(c)}
               style={{ background: c }}
             />
           ))}
         </fieldset>
-        {calendar.role !== "freebusy" && <SavedReminders calendarId={calendar.id} label="Default reminders" />}
+        {calendar.role !== "freebusy" && <SavedReminders calendarId={calendar.id} label={t("reminders.defaults")} />}
         {error && (
           <p className="error" role="alert">
             {error}
@@ -92,14 +93,14 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
         )}
         <div className="actions">
           <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy}>
-            Leave
+            {t("sharedCalendar.leave")}
           </button>
           <span className="spacer" />
           <button type="button" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("dialog.cancel")}
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            Save
+            {t("dialog.save")}
           </button>
         </div>
       </form>
@@ -115,18 +116,18 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
           }}
           onClose={(e) => e.stopPropagation()}
         >
-          <h2 id={confirmId}>Leave {calendar.name}?</h2>
+          <h2 id={confirmId}>{t("sharedCalendar.confirmLeave", { name: calendar.name })}</h2>
           <p>
-            It disappears from your calendars.{" "}
-            {calendar.owner ? `Only ${calendar.owner.username} can share it with you again.` : "Nobody can share it with you again."}
+            {t("sharedCalendar.disappears")}{" "}
+            {calendar.owner ? t("sharedCalendar.onlyOwner", { owner: calendar.owner.username }) : t("sharedCalendar.nobody")}
           </p>
           <div className="actions">
             <span className="spacer" />
             <button type="button" onClick={() => setConfirming(false)} disabled={busy} autoFocus>
-              Cancel
+              {t("dialog.cancel")}
             </button>
             <button type="button" className="primary danger-fill" onClick={leave} disabled={busy}>
-              Leave calendar
+              {t("sharedCalendar.leaveCalendar")}
             </button>
           </div>
         </dialog>

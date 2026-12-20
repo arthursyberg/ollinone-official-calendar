@@ -77,7 +77,7 @@ test("a User adds reminders to an event in its dialog", async () => {
 
   // Removing one and going back to the calendar's defaults.
   await main().getByRole("button", { name: /Dentist/ }).click();
-  await reminders.getByRole("button", { name: "Remove reminder 10 minutes before" }).click();
+  await reminders.getByRole("button", { name: "Remove reminder (10 minutes before)" }).click();
   await dialog.getByRole("button", { name: "Use the calendar's default reminders" }).click();
   await dialog.getByRole("button", { name: "Save" }).click();
   await dialog.waitFor({ state: "hidden" });

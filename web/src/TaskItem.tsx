@@ -1,5 +1,6 @@
 import type { Task } from "./api.ts";
 import { atMinutes, formatTime, parseIsoDate } from "./dates.ts";
+import { t } from "./i18n.ts";
 
 /** What every view needs to show tasks: the tasks it may show, and what ticking or clicking one does. */
 export interface TaskProps {
@@ -26,7 +27,7 @@ export function dueTimeText(task: Task): string {
  * it, and the title to open it. Completed tasks fade.
  */
 export function TaskItem({ task, onToggle, onOpen, className }: { task: Task; className?: string } & Omit<TaskProps, "tasks">) {
-  const title = task.title || "(No title)";
+  const title = task.title || t("event.noTitle");
   const time = dueTimeText(task);
   return (
     <div className={["task", task.completed && "done", className].filter(Boolean).join(" ")} data-task>

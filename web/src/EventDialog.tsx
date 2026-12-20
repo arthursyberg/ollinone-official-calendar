@@ -1,11 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
+import { t } from "./i18n.ts";
 import { repeatFromRule, ruleFromRepeat } from "./recurrence.ts";
 import { EventReminderFields } from "./Reminders.tsx";
 import { RepeatFields } from "./RepeatFields.tsx";
 
-export type DialogTarget = { kind: "new"; start: Date; end: Date } | { kind: "edit"; event: CalendarEvent };
+/**
+ * A new event runs `start`-`end` (all day: midnights of its first and last
+ * dates) with `draft`'s other fields (quick add), or an event is edited.
+ */
+export type DialogTarget = { kind: "new"; start: Date; end: Date; draft?: EventInput } | { kind: "edit"; event: CalendarEvent };
 
 interface Props {
   target: DialogTarget;
@@ -37,8 +42,9 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const initial = target.kind === "edit" ? target.event : null;
-  const [title, setTitle] = useState(initial?.title ?? "");
-  const [allDay, setAllDay] = useState(initial?.allDay ?? false);
+  const draft = target.kind === "new" ? target.draft : undefined;
+  const [title, setTitle] = useState(initial?.title ?? draft?.title ?? "");
+  const [allDay, setAllDay] = useState(initial?.allDay ?? draft?.allDay ?? false);
   const [startZone, setStartZone] = useState(initial?.timeZone ?? timeZone);
   const [endZone, setEndZone] = useState(initial?.endTimeZone ?? timeZone);
   const [start, setStart] = useState(() => {
@@ -50,11 +56,11 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     return initial.allDay ? `${addDaysToIso(initial.end, -1)}T10:00` : toLocalInput(new Date(initial.end), initial.endTimeZone);
   });
   const [calendarId, setCalendarId] = useState(initial?.calendarId ?? calendars.find((c) => c.isDefault)?.id ?? calendars[0]?.id ?? "");
-  const [location, setLocation] = useState(initial?.location ?? "");
+  const [location, setLocation] = useState(initial?.location ?? draft?.location ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [showAs, setShowAs] = useState<ShowAs>(initial?.showAs ?? "busy");
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? "default");
-  const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? null, start.slice(0, 10)));
+  const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? draft?.rrule ?? null, start.slice(0, 10)));
   // An untouched rule is sent back as it came, so an edit doesn't rewrite it.
   const [repeatTouched, setRepeatTouched] = useState(false);
   // The User's own reminders: undefined while untouched, null for the calendar's defaults.
@@ -73,14 +79,14 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     if (allDay) {
       const first = start.slice(0, 10);
       const last = end.slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(first) || !/^\d{4}-\d{2}-\d{2}$/.test(last)) return "Enter a start and an end.";
-      if (last < first) return "The event must end after it starts.";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(first) || !/^\d{4}-\d{2}-\d{2}$/.test(last)) return t("eventDialog.needTimes");
+      if (last < first) return t("eventDialog.endBeforeStart");
       return { allDay: true, start: first, end: addDaysToIso(last, 1), timeZone: startZone, endTimeZone: endZone };
     }
     const startAt = fromLocalInput(start, startZone);
     const endAt = fromLocalInput(end, endZone);
-    if (!startAt || !endAt) return "Enter a start and an end.";
-    if (endAt <= startAt) return "The event must end after it starts.";
+    if (!startAt || !endAt) return t("eventDialog.needTimes");
+    if (endAt <= startAt) return t("eventDialog.endBeforeStart");
     return { allDay: false, start: startAt.toISOString(), end: endAt.toISOString(), timeZone: startZone, endTimeZone: endZone };
   }
 
@@ -95,9 +101,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
       const saved = await onSave({ title, ...when, ...(calendarId ? { calendarId } : {}), location, description, showAs, visibility, rrule });
       if (saved && reminders !== undefined) await api.setEventReminders(saved, reminders).catch(() => {});
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.code === "invalid_event" ? "Check the event's details and how it repeats." : "Couldn't save. Try again.",
-      );
+      setError(err instanceof ApiError && err.code === "invalid_event" ? t("eventDialog.invalid") : t("dialog.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -110,7 +114,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
       // Resolves without closing the dialog when the User cancels (which occurrences?).
       await onDelete();
     } catch {
-      setError("Couldn't delete. Try again.");
+      setError(t("dialog.deleteFailed"));
     } finally {
       setBusy(false);
     }
@@ -122,7 +126,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     try {
       await onDuplicate();
     } catch {
-      setError("Couldn't duplicate. Try again.");
+      setError(t("eventDialog.duplicateFailed"));
       setBusy(false);
     }
   }
@@ -134,23 +138,23 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   return (
     <dialog ref={dialog} className="event-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
-        <h2 id={titleId}>{target.kind === "new" ? "New event" : "Edit event"}</h2>
+        <h2 id={titleId}>{target.kind === "new" ? t("eventDialog.new") : t("eventDialog.edit")}</h2>
         <label>
-          Title
-          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder="(No title)" />
+          {t("dialog.title")}
+          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder={t("event.noTitle")} />
         </label>
         <label className="check">
           <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
-          All day
+          {t("eventDialog.allDay")}
         </label>
         {allDay ? (
           <div className="row">
             <label>
-              Start
+              {t("eventDialog.start")}
               <input type="date" value={dateOf(start)} onChange={(e) => setStart(withDate(start, e.target.value))} required />
             </label>
             <label>
-              End
+              {t("eventDialog.end")}
               <input type="date" value={dateOf(end)} onChange={(e) => setEnd(withDate(end, e.target.value))} required />
             </label>
           </div>
@@ -158,12 +162,12 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
           <>
             <div className="row">
               <label>
-                Start
+                {t("eventDialog.start")}
                 <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
               </label>
               <div className="field">
-                <span aria-hidden>Time zone</span>
-                <ZoneSelect label="Time zone" zones={zones} value={startZone} onChange={(zone) => {
+                <span aria-hidden>{t("eventDialog.timeZone")}</span>
+                <ZoneSelect label={t("eventDialog.timeZone")} zones={zones} value={startZone} onChange={(zone) => {
                   // Moving the start's zone moves the end's along, unless the end has its own.
                   if (endZone === startZone) setEndZone(zone);
                   setStartZone(zone);
@@ -172,12 +176,12 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
             </div>
             <div className="row">
               <label>
-                End
+                {t("eventDialog.end")}
                 <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
               </label>
               <div className="field">
-                <span aria-hidden>End time zone</span>
-                <ZoneSelect label="End time zone" zones={zones} value={endZone} onChange={setEndZone} />
+                <span aria-hidden>{t("eventDialog.endTimeZone")}</span>
+                <ZoneSelect label={t("eventDialog.endTimeZone")} zones={zones} value={endZone} onChange={setEndZone} />
               </div>
             </div>
           </>
@@ -191,7 +195,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
           }}
         />
         <label>
-          Calendar
+          {t("eventDialog.calendar")}
           <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>
             {calendars.map((c) => (
               <option key={c.id} value={c.id}>
@@ -202,31 +206,31 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
         </label>
         <EventReminderFields eventId={initial?.id} calendarId={calendarId} onChange={setReminders} />
         <label>
-          Location
+          {t("eventDialog.location")}
           <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={1000} />
         </label>
         <label>
-          Description
+          {t("dialog.description")}
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={20000} rows={4} />
         </label>
         <div className="row">
           <label>
-            Show as
+            {t("eventDialog.showAs")}
             <select value={showAs} onChange={(e) => setShowAs(e.target.value as ShowAs)}>
-              <option value="busy">Busy</option>
-              <option value="free">Free</option>
+              <option value="busy">{t("eventDialog.busy")}</option>
+              <option value="free">{t("eventDialog.free")}</option>
             </select>
           </label>
           <label>
-            Visibility
+            {t("eventDialog.visibility")}
             <select value={visibility} onChange={(e) => setVisibility(e.target.value as Visibility)}>
-              <option value="default">Default</option>
-              <option value="public">Public</option>
-              <option value="private">Private</option>
+              <option value="default">{t("eventDialog.visibilityDefault")}</option>
+              <option value="public">{t("eventDialog.visibilityPublic")}</option>
+              <option value="private">{t("eventDialog.visibilityPrivate")}</option>
             </select>
           </label>
         </div>
-        {initial && initial.createdBy?.sub !== me && <p className="hint">Created by {personName(initial.createdBy)}</p>}
+        {initial && initial.createdBy?.sub !== me && <p className="hint">{t("dialog.createdBy", { name: personName(initial.createdBy) })}</p>}
         {error && (
           <p className="error" role="alert">
             {error}
@@ -235,20 +239,20 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
         <div className="actions">
           {onDelete && (
             <button type="button" className="danger" onClick={remove} disabled={busy}>
-              Delete
+              {t("dialog.delete")}
             </button>
           )}
           {onDuplicate && (
             <button type="button" onClick={duplicate} disabled={busy}>
-              Duplicate
+              {t("eventDialog.duplicate")}
             </button>
           )}
           <span className="spacer" />
           <button type="button" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("dialog.cancel")}
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            Save
+            {t("dialog.save")}
           </button>
         </div>
       </form>

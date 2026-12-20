@@ -3,7 +3,8 @@
  * and previous move it. Pure functions over local dates (in the User's zone, see dates.ts).
  */
 import type { ViewSettings } from "./api.ts";
-import { addDays, addMonths, currentTimeZone, dateOn, formatDate, isWeekend, startOfDay, startOfMonth, startOfWeek, yearOf } from "./dates.ts";
+import { addDays, addMonths, currentTimeZone, dateOn, formatDate, formatYear, isWeekend, startOfDay, startOfMonth, startOfWeek, yearOf } from "./dates.ts";
+import { t } from "./i18n.ts";
 
 export const VIEWS = ["day", "week", "month", "year", "agenda", "custom"] as const;
 export type ViewKind = (typeof VIEWS)[number];
@@ -77,15 +78,15 @@ export function step(view: ViewKind, date: Date, by: 1 | -1, settings: ViewSetti
 
 /** What next and previous move by: "week", "4 days". */
 export function periodName(view: ViewKind, settings: ViewSettings): string {
-  if (view === "custom") return `${settings.customDays} days`;
-  if (view === "agenda") return `${AGENDA_DAYS} days`;
-  return view;
+  if (view === "custom") return t("period.days", { count: settings.customDays });
+  if (view === "agenda") return t("period.days", { count: AGENDA_DAYS });
+  return t(`period.${view}`);
 }
 
 /** The view switcher's name for a view. */
 export function viewName(view: ViewKind, settings: ViewSettings): string {
-  if (view === "custom") return `${settings.customDays} days`;
-  return view[0]!.toUpperCase() + view.slice(1);
+  if (view === "custom") return t("view.days", { count: settings.customDays });
+  return t(`view.${view}`);
 }
 
 /** The heading over the view: "June 2026", "Tuesday 16 June 2026", "2026". */
@@ -96,7 +97,7 @@ export function viewTitle(view: ViewKind, date: Date, range: ViewRange): string 
     case "month":
       return formatDate(date, { month: "long", year: "numeric" });
     case "year":
-      return String(yearOf(date));
+      return formatYear(date);
     case "agenda":
       return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric", timeZone: currentTimeZone() }).formatRange(
         range.start,

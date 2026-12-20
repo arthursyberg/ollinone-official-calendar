@@ -19,9 +19,10 @@ export interface ViewSettings {
 }
 
 export interface Settings {
-  get(user: User): Promise<ViewSettings>;
+  /** `locale` (a BCP 47 tag, the browser's language) picks the default week start until the User sets one. */
+  get(user: User, locale?: string | null): Promise<ViewSettings>;
   /** Applies `changes` on top of the User's current settings. */
-  update(user: User, changes: Partial<ViewSettings>): Promise<ViewSettings>;
+  update(user: User, changes: Partial<ViewSettings>, locale?: string | null): Promise<ViewSettings>;
 }
 
 export const DEFAULT_SETTINGS: ViewSettings = {
@@ -31,6 +32,39 @@ export const DEFAULT_SETTINGS: ViewSettings = {
   secondTimeZone: null,
   customDays: 4,
 };
+
+/**
+ * The defaults for a User whose browser speaks `locale`: weeks start on
+ * the locale's first day (Sunday in the US, Monday in most of Europe).
+ * Without a usable locale, Monday.
+ */
+export function defaultSettings(locale?: string | null): ViewSettings {
+  const weekStart = localeWeekStart(locale);
+  return weekStart === null ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, weekStart };
+}
+
+/** The first day of the week (0 is Sunday) in a locale, or null. */
+function localeWeekStart(locale?: string | null): number | null {
+  if (!locale) return null;
+  try {
+    const l = new Intl.Locale(locale) as Intl.Locale & { getWeekInfo?(): { firstDay: number }; weekInfo?: { firstDay: number } };
+    const firstDay = (l.getWeekInfo?.() ?? l.weekInfo)?.firstDay;
+    return typeof firstDay === "number" ? firstDay % 7 : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The browser's preferred language from an `Accept-Language` header (`en-US,en;q=0.9` → `en-US`), or null. */
+export function preferredLocale(acceptLanguage: string | undefined): string | null {
+  const first = acceptLanguage?.split(",")[0]?.split(";")[0]?.trim();
+  if (!first || first === "*") return null;
+  try {
+    return Intl.getCanonicalLocales(first)[0] ?? null;
+  } catch {
+    return null;
+  }
+}
 
 const CUSTOM_DAYS = { min: 2, max: 14 };
 const HH_MM = /^([01]\d|2[0-4]):([0-5]\d)$/;
@@ -76,9 +110,9 @@ export function parseSettingsChanges(body: unknown): Parsed<Partial<ViewSettings
 }
 
 export function createSettings(db: NodePgDatabase): Settings {
-  async function get(user: User): Promise<ViewSettings> {
+  async function get(user: User, locale?: string | null): Promise<ViewSettings> {
     const [row] = await db.select().from(viewSettings).where(eq(viewSettings.sub, user.sub));
-    if (!row) return DEFAULT_SETTINGS;
+    if (!row) return defaultSettings(locale);
     return {
       weekStart: row.weekStart,
       showWeekends: row.showWeekends,
@@ -90,10 +124,10 @@ export function createSettings(db: NodePgDatabase): Settings {
 
   return {
     get,
-    async update(user, changes) {
+    async update(user, changes, locale) {
       // Each field is valid on its own (parseSettingsChanges), and no rule
       // spans fields, so last write wins per request without a lock.
-      const next = { ...(await get(user)), ...changes };
+      const next = { ...(await get(user, locale)), ...changes };
       const row = {
         weekStart: next.weekStart,
         showWeekends: next.showWeekends,

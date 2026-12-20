@@ -1,4 +1,4 @@
-import { chromium, type Browser as Chromium, type BrowserContext, type Page } from "playwright";
+import { chromium, type Browser as Chromium, type BrowserContext, type BrowserContextOptions, type Page } from "playwright";
 import type { Browser } from "./browser.ts";
 import type { RunningCalendar } from "./calendar.ts";
 
@@ -24,6 +24,8 @@ export interface RealBrowserOptions {
   /** The browser's time zone (an IANA name). */
   timezoneId?: string;
   locale?: string;
+  /** Anything else for the context (a phone's viewport and touch, a color scheme); wins over the defaults above. */
+  context?: BrowserContextOptions;
 }
 
 // Not forwarded: the real server sees its own Host and plain bodies.
@@ -45,6 +47,7 @@ export async function openPage(
     timezoneId: options.timezoneId ?? "UTC",
     locale: options.locale ?? "en-GB",
     viewport: { width: 1280, height: 900 },
+    ...options.context,
   });
   const session = options.signedIn.cookie(appUrl.origin, "calendar_session");
   if (!session) throw new Error("the harness browser isn't signed in to Calendar");

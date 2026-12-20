@@ -3,6 +3,7 @@
  * through `call`, which sends the browser back through sign-in when the
  * session has ended.
  */
+import { t } from "./i18n.ts";
 
 export interface CalendarInfo {
   id: string;
@@ -19,7 +20,7 @@ export interface CalendarInfo {
 
 /** What to show for someone who may have been erased (User Deletion). */
 export function personName(person: Person | null | undefined): string {
-  return person ? person.username : "deleted user";
+  return person ? person.username : t("person.deleted");
 }
 
 export type SharedRole = "editor" | "viewer" | "freebusy";
@@ -117,6 +118,26 @@ export interface Occurrence {
 }
 
 export type EventInput = Partial<Omit<CalendarEvent, "id">>;
+
+/** A guest quick add read: as typed, and the User Calendar knows by that username (null: nobody). */
+export interface QuickAddGuest {
+  name: string;
+  sub: string | null;
+  username: string | null;
+}
+
+/** Quick add's reading of a line of text (`src/api/quick-add.ts`): event fields ready to create, plus guests. */
+export interface QuickAddDraft {
+  title: string;
+  allDay: boolean;
+  start: string;
+  end: string;
+  timeZone: string;
+  endTimeZone: string;
+  location: string;
+  rrule: string | null;
+  guests: QuickAddGuest[];
+}
 
 export interface Me {
   sub: string;
@@ -220,11 +241,13 @@ export const api = {
       `/occurrences?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), timeZone })}`,
     ).then((r) =>
       // Busy blocks come without id or title: give them a key and a label every view can show.
-      r.occurrences.map((o, i) => (o.busyOnly ? { ...o, eventId: `busy-${i}`, title: "Busy" } : o)),
+      r.occurrences.map((o, i) => (o.busyOnly ? { ...o, eventId: `busy-${i}`, title: t("event.busy") } : o)),
     ),
   /** An event, or with `occurrence` one occurrence of a repeating event. */
   event: (id: string, occurrence?: string) => call<CalendarEvent>("GET", eventPath(id, occurrence ? { occurrence } : undefined)),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
+  /** Reads plain language into a draft event; saves nothing. */
+  quickAdd: (text: string) => call<QuickAddDraft>("POST", "/quick-add", { text }),
   /** With a target, changes that occurrence of a repeating event, it and the following ones, or all. */
   updateEvent: (id: string, changes: EventInput, target?: OccurrenceTarget) =>
     call<CalendarEvent>("PATCH", eventPath(id, target && { ...target }), changes),
@@ -243,6 +266,8 @@ export const api = {
   unshare: (calendarId: string, sub: string) =>
     call<void>("DELETE", `/calendars/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(sub)}`),
   people: (q: string) => call<{ people: Person[] }>("GET", `/people?${new URLSearchParams({ q })}`).then((r) => r.people),
+  /** Events matching `q` across every calendar the User can see, one occurrence each (a repeating event's next), upcoming first. */
+  search: (q: string) => call<{ results: Occurrence[] }>("GET", `/search?${new URLSearchParams({ q })}`).then((r) => r.results),
   settings: () => call<ViewSettings>("GET", "/settings"),
   updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
   /** Every task, or with `from`/`to` (`YYYY-MM-DD`, half-open) only those due then. */

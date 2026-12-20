@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { api } from "./api.ts";
+import { t } from "./i18n.ts";
 
 /** Reminder choices offered, in minutes before the start. Anything else (set elsewhere) is shown too. */
 const PRESETS = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10080];
@@ -8,20 +9,16 @@ const MAX_REMINDERS = 5;
 
 /** "10 minutes before", "1 day before", "At start". */
 export function reminderLabel(minutes: number): string {
-  if (minutes === 0) return "At start";
-  const units: [number, string][] = [
-    [10080, "week"],
-    [1440, "day"],
-    [60, "hour"],
-    [1, "minute"],
-  ];
-  for (const [size, name] of units) {
-    if (minutes % size === 0) {
-      const n = minutes / size;
-      return `${n} ${name}${n === 1 ? "" : "s"} before`;
-    }
+  if (minutes === 0) return t("reminders.atStart");
+  const units = [
+    [10080, "reminders.weeksBefore"],
+    [1440, "reminders.daysBefore"],
+    [60, "reminders.hoursBefore"],
+  ] as const;
+  for (const [size, key] of units) {
+    if (minutes % size === 0) return t(key, { count: minutes / size });
   }
-  return `${minutes} minutes before`;
+  return t("reminders.minutesBefore", { count: minutes });
 }
 
 interface ListProps {
@@ -33,18 +30,18 @@ interface ListProps {
 }
 
 /** Edits a list of reminders: a choice per reminder, Remove, and Add reminder. */
-export function ReminderList({ value, onChange, label = "Reminders", disabled }: ListProps) {
+export function ReminderList({ value, onChange, label = t("reminders.label"), disabled }: ListProps) {
   const legendId = useId();
   const tidy = (list: number[]) => [...new Set(list)].sort((a, b) => a - b);
   const next = PRESETS.find((m) => !value.includes(m) && m >= 10) ?? PRESETS.find((m) => !value.includes(m));
   return (
     <fieldset className="reminders" aria-labelledby={legendId} disabled={disabled}>
       <legend id={legendId}>{label}</legend>
-      {value.length === 0 && <p className="hint">No reminders</p>}
+      {value.length === 0 && <p className="hint">{t("reminders.none")}</p>}
       {value.map((minutes, i) => (
         <div className="reminder" key={minutes}>
           <select
-            aria-label={`Reminder ${i + 1}`}
+            aria-label={t("reminders.item", { n: i + 1 })}
             value={minutes}
             onChange={(e) => onChange(tidy(value.map((m) => (m === minutes ? Number(e.target.value) : m))))}
           >
@@ -54,14 +51,14 @@ export function ReminderList({ value, onChange, label = "Reminders", disabled }:
               </option>
             ))}
           </select>
-          <button type="button" aria-label={`Remove reminder ${reminderLabel(minutes).toLowerCase()}`} onClick={() => onChange(value.filter((m) => m !== minutes))}>
+          <button type="button" aria-label={t("reminders.remove", { when: reminderLabel(minutes) })} onClick={() => onChange(value.filter((m) => m !== minutes))}>
             ×
           </button>
         </div>
       ))}
       {value.length < MAX_REMINDERS && next !== undefined && (
         <button type="button" onClick={() => onChange(tidy([...value, next]))}>
-          Add reminder
+          {t("reminders.add")}
         </button>
       )}
     </fieldset>
@@ -123,7 +120,7 @@ export function EventReminderFields({
         }}
       />
       {state.useDefault ? (
-        <p className="hint">The calendar's default reminders</p>
+        <p className="hint">{t("reminders.usingDefaults")}</p>
       ) : (
         <button
           type="button"
@@ -135,7 +132,7 @@ export function EventReminderFields({
             api.calendarReminders(calendarId).then((reminders) => setState({ reminders, useDefault: true })).catch(() => {});
           }}
         >
-          Use the calendar's default reminders
+          {t("reminders.useDefaults")}
         </button>
       )}
     </div>
@@ -168,16 +165,16 @@ export function SavedReminders(props: { eventId: string } | { calendarId: string
       const saved =
         "eventId" in props ? (await api.setEventReminders(props.eventId, next)).reminders : await api.setCalendarReminders(props.calendarId, next);
       setValue(saved);
-      setStatus("Saved");
+      setStatus(t("reminders.saved"));
     } catch {
-      setStatus("Couldn't save the reminders. Try again.");
+      setStatus(t("reminders.saveFailed"));
     }
   }
 
   if (value === null) return null;
   return (
     <div className="saved-reminders">
-      <ReminderList value={value} onChange={change} label={"label" in props && props.label ? props.label : "Reminders"} />
+      <ReminderList value={value} onChange={change} label={"label" in props && props.label ? props.label : t("reminders.label")} />
       {status && (
         <p className="hint" role="status">
           {status}
