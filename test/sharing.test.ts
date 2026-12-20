@@ -194,3 +194,100 @@ test("a private event shows only as busy to viewers, in full to editors", async 
   expect((await occurrences(cy.browser)).map((o) => [o.title, o.location, o.busyOnly])).toEqual([["Doctor", "Room 4", undefined]]);
   expect((await api(cy.browser, "GET", `/events/${secret.id}`)).status).toBe(200);
 });
+
+test("the owner lists, changes and removes access", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const cy = await signedIn("cy");
+  const work = await createCalendar(ana.browser, { name: "Work" });
+  await createEvent(ana.browser, work.id);
+  await share(ana.browser, work.id, "ben", "viewer");
+  await share(ana.browser, work.id, "cy", "freebusy");
+
+  // Sharing again with the same person changes their role; so does PUT.
+  await share(ana.browser, work.id, "ben", "editor");
+  const changed = await api(ana.browser, "PUT", `/calendars/${work.id}/shares/${cy.sub}`, { role: "viewer" });
+  expect(changed.status).toBe(200);
+  expect(JSON.parse(changed.body)).toEqual({ sub: cy.sub, username: "cy", role: "viewer" });
+  const listed = await api(ana.browser, "GET", `/calendars/${work.id}/shares`);
+  expect(JSON.parse(listed.body)).toEqual({
+    shares: [
+      { sub: ben.sub, username: "ben", role: "editor" },
+      { sub: cy.sub, username: "cy", role: "viewer" },
+    ],
+  });
+  expect((await occurrences(cy.browser)).map((o) => o.title)).toEqual(["Review"]);
+
+  expect((await api(ana.browser, "DELETE", `/calendars/${work.id}/shares/${cy.sub}`)).status).toBe(204);
+
+  expect((await calendars(cy.browser)).map((c) => c.name)).toEqual(["cy"]);
+  expect(await occurrences(cy.browser)).toEqual([]);
+  expect((await api(cy.browser, "PATCH", `/calendars/${work.id}`, { hidden: true })).status).toBe(404);
+  expect((await api(ana.browser, "DELETE", `/calendars/${work.id}/shares/${cy.sub}`)).status).toBe(404);
+  expect((await api(ana.browser, "PUT", `/calendars/${work.id}/shares/${cy.sub}`, { role: "viewer" })).status).toBe(404);
+  // Bad input.
+  for (const body of [{ username: "ben", role: "owner" }, { username: "", role: "viewer" }, { role: "viewer" }, { username: "ana", role: "viewer" }]) {
+    const res = await api(ana.browser, "POST", `/calendars/${work.id}/shares`, body);
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.body)).toEqual({ error: "invalid_share" });
+  }
+});
+
+test("sharing with a username Calendar has never seen says so", async () => {
+  const ana = await signedIn("ana");
+  hub.addUser("dora"); // on the Hub, but has never opened Calendar
+  const work = await createCalendar(ana.browser, { name: "Work" });
+
+  const res = await api(ana.browser, "POST", `/calendars/${work.id}/shares`, { username: "dora", role: "viewer" });
+
+  expect(res.status).toBe(404);
+  expect(JSON.parse(res.body)).toEqual({ error: "unknown_user" });
+});
+
+test("a recipient picks their own color, hides, reorders and leaves a shared calendar", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const work = await createCalendar(ana.browser, { name: "Work", color: "#0b8043" });
+  await createEvent(ana.browser, work.id);
+  await share(ana.browser, work.id, "ben", "editor");
+  const [bens] = await calendars(ben.browser);
+
+  const res = await api(ben.browser, "PATCH", `/calendars/${work.id}`, { color: "#D50000", hidden: true });
+  expect(res.status).toBe(200);
+  expect(JSON.parse(res.body)).toMatchObject({ color: "#d50000", hidden: true, name: "Work" });
+  expect((await api(ben.browser, "PUT", "/calendars/order", { ids: [work.id, bens!.id] })).status).toBe(204);
+  expect((await calendars(ben.browser)).map((c) => [c.name, c.color])).toEqual([
+    ["Work", "#d50000"],
+    ["ben", bens!.color],
+  ]);
+  // The owner's color stays theirs.
+  expect((await calendars(ana.browser))[1]).toMatchObject({ color: "#0b8043", hidden: false });
+
+  const leave = await api(ben.browser, "DELETE", `/calendars/${work.id}/shares/${ben.sub}`);
+
+  expect(leave.status).toBe(204);
+  expect((await calendars(ben.browser)).map((c) => c.name)).toEqual(["ben"]);
+  expect(await occurrences(ben.browser)).toEqual([]);
+  expect(JSON.parse((await api(ana.browser, "GET", `/calendars/${work.id}/shares`)).body)).toEqual({ shares: [] });
+  // Shared again, Ben starts afresh.
+  await share(ana.browser, work.id, "ben", "viewer");
+  expect((await calendars(ben.browser))[1]).toMatchObject({ name: "Work", color: "#0b8043", hidden: false });
+});
+
+test("autocomplete finds Users known to Calendar by the start of their username", async () => {
+  const ana = await signedIn("ana");
+  await signedIn("ben");
+  await signedIn("benedikt");
+  await signedIn("Bea");
+  hub.addUser("bernard"); // never opened Calendar
+
+  const res = await api(ana.browser, "GET", "/people?q=be");
+
+  expect(res.status).toBe(200);
+  expect(JSON.parse(res.body).people.map((p: { username: string }) => p.username)).toEqual(["Bea", "ben", "benedikt"]);
+  expect(JSON.parse(res.body).people[0]).toEqual({ sub: expect.any(String), username: "Bea" });
+  // Not themself; nothing for an empty query; % and _ are literal.
+  expect(JSON.parse((await api(ana.browser, "GET", "/people?q=an")).body).people).toEqual([]);
+  expect(JSON.parse((await api(ana.browser, "GET", "/people?q=")).body).people).toEqual([]);
+  expect(JSON.parse((await api(ana.browser, "GET", "/people?q=%25")).body).people).toEqual([]);
+});
