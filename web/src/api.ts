@@ -71,6 +71,16 @@ export interface Occurrence {
 
 export type EventInput = Partial<Omit<CalendarEvent, "id">>;
 
+/** The User's view settings (src/settings.ts on the server). Days count from Sunday (0). */
+export interface ViewSettings {
+  weekStart: number;
+  showWeekends: boolean;
+  /** `HH:MM`; `end` may be `24:00`. */
+  workingHours: { start: string; end: string; days: number[] };
+  secondTimeZone: string | null;
+  customDays: number;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -109,7 +119,10 @@ export const api = {
     call<{ occurrences: Occurrence[] }>(
       "GET",
       `/occurrences?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), timeZone })}`,
-    ).then((r) => r.occurrences),
+    ).then((r) =>
+      // Busy blocks come without id or title: give them a key and a label every view can show.
+      r.occurrences.map((o, i) => (o.busyOnly ? { ...o, eventId: `busy-${i}`, title: "Busy" } : o)),
+    ),
   event: (id: string) => call<CalendarEvent>("GET", `/events/${encodeURIComponent(id)}`),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
   updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
@@ -125,4 +138,6 @@ export const api = {
   unshare: (calendarId: string, sub: string) =>
     call<void>("DELETE", `/calendars/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(sub)}`),
   people: (q: string) => call<{ people: Person[] }>("GET", `/people?${new URLSearchParams({ q })}`).then((r) => r.people),
+  settings: () => call<ViewSettings>("GET", "/settings"),
+  updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
 };
