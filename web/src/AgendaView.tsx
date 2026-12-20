@@ -1,4 +1,4 @@
-import { occurrenceKey, type CalendarInfo, type Occurrence, type Task } from "./api.ts";
+import { invitationNote, occurrenceKey, type CalendarInfo, type Occurrence, type Task } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { addDays, formatDate, formatTime, isoDate } from "./dates.ts";
 import { tasksOn, TaskItem, type TaskProps } from "./TaskItem.tsx";
@@ -42,7 +42,13 @@ export function AgendaView({ start, end, occurrences, calendars, onOpen, taskPro
               const time = o.allDay ? "All day" : `${formatTime(new Date(o.start))} – ${formatTime(new Date(o.end))}`;
               return (
                 <li key={occurrenceKey(o)}>
-                  <button type="button" className="agenda-event" aria-label={[title, time, o.location].filter(Boolean).join(", ")} onClick={() => onOpen(o)}>
+                  <button
+                    type="button"
+                    className="agenda-event"
+                    data-response={o.invitation?.response}
+                    aria-label={[title, time, o.location, invitationNote(o)].filter(Boolean).join(", ")}
+                    onClick={() => onOpen(o)}
+                  >
                     <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
                     <span className="agenda-time">{time}</span>
                     <span className="agenda-title">{title}</span>

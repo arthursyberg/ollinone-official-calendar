@@ -3,6 +3,7 @@ import { AgendaView } from "./AgendaView.tsx";
 import {
   api,
   canEditEvents,
+  canEditOccurrence,
   offlineState,
   type CalendarEvent,
   type CalendarInfo,
@@ -213,8 +214,12 @@ export function App({ boot }: { boot: Boot }) {
   async function open(occurrence: Occurrence) {
     if (occurrence.busyOnly) return;
     const event = await api.event(occurrence.eventId, occurrence.originalStart);
-    // Viewers of a shared calendar read events; only owners and editors change them.
-    if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
+    // Viewers of a shared calendar read events, and guests answer them;
+    // owners and editors change them (and guests the organizer lets).
+    if (event.invitation) {
+      if (event.guestPermissions.modify) setDialog({ kind: "edit", event });
+      else setDetails(event);
+    } else if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
     else setDialog({ kind: "edit", event });
   }
 
@@ -409,7 +414,7 @@ export function App({ boot }: { boot: Boot }) {
   const taskProps: TaskProps = { tasks: rangeTasks, onToggle: toggleTask, onOpen: openTask };
   const openDay = (day: Date) => goTo(day, "day");
   const startDrag: typeof drag.onEventPointerDown = (e, occurrence) => {
-    if (canEditEvents(calendars.get(occurrence.calendarId))) drag.onEventPointerDown(e, occurrence);
+    if (canEditOccurrence(occurrence, calendars)) drag.onEventPointerDown(e, occurrence);
   };
   const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
   const period = settings ? periodName(view, settings) : "";
@@ -517,7 +522,16 @@ export function App({ boot }: { boot: Boot }) {
           onClose={() => setCalendarDialog(null)}
         />
       )}
-      {details && <EventDetails key={details.id} event={details} calendar={calendars.get(details.calendarId)} onClose={() => setDetails(null)} />}
+      {details && (
+        <EventDetails
+          key={details.id}
+          event={details}
+          calendar={calendars.get(details.calendarId)}
+          me={boot.user.sub}
+          onChanged={() => reload()}
+          onClose={() => setDetails(null)}
+        />
+      )}
       {calendarDialog && (calendarDialog.kind === "new" || calendarDialog.calendar.role === "owner") && (
         <CalendarDialog
           key={calendarDialog.kind === "edit" ? calendarDialog.calendar.id : "new"}
@@ -543,10 +557,17 @@ export function App({ boot }: { boot: Boot }) {
           timeZone={timeZone}
           calendars={calendarList.filter(canEditEvents)}
           onSave={save}
-          onDelete={dialog.kind === "edit" ? remove : undefined}
+          onDelete={dialog.kind === "edit" && !dialog.event.invitation ? remove : undefined}
           onDuplicate={dialog.kind === "edit" ? duplicate : undefined}
           onClose={() => setDialog(null)}
           me={boot.user.sub}
+          guestMode={dialog.kind === "edit" && Boolean(dialog.event.invitation)}
+          onEventMoved={() => {
+            // The dialog's times are stale now.
+            setDialog(null);
+            setStatus("Proposed time accepted");
+            reload();
+          }}
         />
       )}
       {scopeQuestion && (

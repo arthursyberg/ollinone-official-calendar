@@ -295,7 +295,9 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       organizer: await organizerOf(tx, row.calendarId),
       guestPermissions,
       guests: await guestsFor(tx, row.id, user.sub, level, guestPermissions),
-      ...(guest ? { invitation: { response: guest.response as Invitation["response"], hidden: guest.hidden } } : {}),
+      // Only for the guest's view: an editor of the calendar who is also
+      // invited sees the event as the calendar has it.
+      ...(guest && level === "guest" ? { invitation: { response: guest.response as Invitation["response"], hidden: guest.hidden } } : {}),
     };
   }
 
