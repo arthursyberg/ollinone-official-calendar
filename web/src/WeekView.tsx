@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { canEditEvents, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditOccurrence, invitationNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { allDayBars, isBanner } from "./all-day.ts";
 import {
   addDays,
@@ -151,7 +151,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
               type="button"
               data-event
               className="all-day-event"
-              aria-label={[title, when, o.location].filter(Boolean).join(", ")}
+              data-response={o.invitation?.response}
+              aria-label={[title, when, o.location, invitationNote(o)].filter(Boolean).join(", ")}
               style={place}
               onClick={() => onOpen(o)}
             >
@@ -226,7 +227,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                       type="button"
                       data-event
                       className="event"
-                      aria-label={[title, time, o.location].filter(Boolean).join(", ")}
+                      data-response={o.invitation?.response}
+                      aria-label={[title, time, o.location, invitationNote(o)].filter(Boolean).join(", ")}
                       style={{
                         top: pct(item.top),
                         height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),
@@ -239,7 +241,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                     >
                       <span className="event-title">{title}</span>
                       <span className="event-time">{time}</span>
-                      {item.end <= addDays(day, 1) && canEditEvents(calendars.get(o.calendarId)) && (
+                      {item.end <= addDays(day, 1) && canEditOccurrence(o, calendars) && (
                         <span className="resize-handle" data-resize aria-hidden="true" />
                       )}
                     </button>

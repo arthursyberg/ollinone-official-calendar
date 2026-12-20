@@ -78,6 +78,61 @@ export interface CalendarEvent {
    * occurrence). Sent back unchanged, they put the series back as it was.
    */
   exceptions?: { originalStart: string; cancelled: boolean; changes: Record<string, unknown> }[];
+  /** The owner of the event's calendar; null for "deleted user". */
+  organizer: Person | null;
+  guestPermissions: GuestPermissions;
+  /** The guests the User may see (src/api/invitations.ts on the server). */
+  guests: Guest[];
+  /** Set when the User is a guest. */
+  invitation?: { response: GuestResponse; hidden: boolean };
+}
+
+/** A guest's answer; `needsAction` is unanswered, `tentative` maybe. */
+export type GuestResponse = "needsAction" | "accepted" | "declined" | "tentative";
+
+export interface GuestPermissions {
+  seeGuests: boolean;
+  invite: boolean;
+  modify: boolean;
+}
+
+/** A proposed new time; for a repeating event `occurrence` names the occurrence (its original start). */
+export interface Proposal {
+  start: string;
+  end: string;
+  occurrence?: string;
+}
+
+export interface Guest extends Person {
+  response: GuestResponse;
+  /** Shown to the organizer's side and the guest who proposed it. */
+  proposal: Proposal | null;
+}
+
+export const RESPONSE_NAMES: Record<GuestResponse, string> = {
+  needsAction: "Not answered",
+  accepted: "Yes",
+  declined: "No",
+  tentative: "Maybe",
+};
+
+/** What a view says about an invitation besides its title (nothing once accepted). */
+export function invitationNote(o: Occurrence): string | undefined {
+  switch (o.invitation?.response) {
+    case "needsAction":
+      return "invitation, not answered";
+    case "declined":
+      return "declined";
+    case "tentative":
+      return "maybe";
+    default:
+      return undefined;
+  }
+}
+
+/** Whether the User may drag or resize this occurrence: an editable calendar's, and not an invitation. */
+export function canEditOccurrence(o: Occurrence, calendars: Map<string, CalendarInfo>): boolean {
+  return !o.invitation && canEditEvents(calendars.get(o.calendarId));
 }
 
 /** Which occurrences of a repeating event an edit or delete means. */
@@ -114,9 +169,15 @@ export interface Occurrence {
   originalStart?: string;
   /** The User may see only that this time is busy: no title, location or eventId. */
   busyOnly?: true;
+  /** The User is invited: shown on their default calendar, with their answer. */
+  invitation?: { response: GuestResponse };
 }
 
-export type EventInput = Partial<Omit<CalendarEvent, "id">>;
+export type EventInput = Partial<Omit<CalendarEvent, "id" | "organizer" | "guests" | "invitation" | "guestPermissions">> & {
+  guestPermissions?: Partial<GuestPermissions>;
+  /** For a new event: usernames to invite. */
+  guests?: string[];
+};
 
 export interface Me {
   sub: string;
@@ -231,6 +292,17 @@ export const api = {
   /** Copies the event (a repeating one whole). */
   duplicateEvent: (id: string) => call<CalendarEvent>("POST", `${eventPath(id)}/duplicate`, {}),
   deleteEvent: (id: string, target?: OccurrenceTarget) => call<void>("DELETE", eventPath(id, target && { ...target })),
+  /** Invites `username`; rejects with `unknown_user` if they never opened Calendar. */
+  invite: (eventId: string, username: string) => call<Guest>("POST", `${eventPath(eventId)}/guests`, { username }),
+  uninvite: (eventId: string, sub: string) => call<void>("DELETE", `${eventPath(eventId)}/guests/${encodeURIComponent(sub)}`),
+  /** The User's answer to an invitation; `hidden` (declined only) removes it from their views. */
+  respond: (eventId: string, answer: { response?: Exclude<GuestResponse, "needsAction">; hidden?: boolean }) =>
+    call<{ response: GuestResponse; hidden: boolean }>("PATCH", `${eventPath(eventId)}/invitation`, answer),
+  propose: (eventId: string, proposal: Proposal) => call<Guest>("PUT", `${eventPath(eventId)}/proposal`, proposal),
+  withdrawProposal: (eventId: string) => call<void>("DELETE", `${eventPath(eventId)}/proposal`),
+  /** The organizer's side accepts (the event moves) or declines a guest's proposal. */
+  decideProposal: (eventId: string, sub: string, accept: boolean) =>
+    call<CalendarEvent>("POST", `${eventPath(eventId)}/guests/${encodeURIComponent(sub)}/proposal`, { accept }),
   updateMe: (changes: { timeZone: string }) => call<Me>("PATCH", "/me", changes),
   shares: (calendarId: string) =>
     call<{ shares: Share[] }>("GET", `/calendars/${encodeURIComponent(calendarId)}/shares`).then((r) => r.shares),

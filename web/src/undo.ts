@@ -15,10 +15,14 @@ export interface Change {
   revert(): Promise<void>;
 }
 
-/** The fields that put an event back as it was, calendar, rule and exceptions included. */
+/**
+ * The fields that put an event back as it was, calendar, rule, exceptions
+ * and guest permissions included. Guests count only when a deleted event is
+ * recreated: they are invited again, unanswered.
+ */
 function stored(event: CalendarEvent): EventInput {
-  const { id: _id, createdBy: _createdBy, originalStart: _originalStart, ...fields } = event;
-  return fields;
+  const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, invitation: _invitation, guests, ...fields } = event;
+  return { ...fields, guests: guests.map((g) => g.username) };
 }
 
 export const undoable = {
