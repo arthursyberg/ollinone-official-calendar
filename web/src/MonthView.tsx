@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
+import { occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { atMinutes, dayOfMonth, dayOfWeek, formatDate, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
 import { hhmmMinutes } from "./WeekView.tsx";
@@ -72,7 +72,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                   const when = o.allDay ? "all day" : `${formatTime(start)} – ${formatTime(new Date(o.end))}`;
                   return (
                     <button
-                      key={o.eventId}
+                      key={occurrenceKey(o)}
                       type="button"
                       className="chip"
                       aria-label={[title, when, o.location].filter(Boolean).join(", ")}
