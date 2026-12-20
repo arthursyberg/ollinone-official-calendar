@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, lt } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { isUuid, type Calendars } from "./calendars.ts";
+import { isUuid, type Calendars, type Role } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { events } from "./db/schema.ts";
 import { expandOccurrences, type EventRecord, type Occurrence, type OccurrenceRange } from "./occurrences.ts";
@@ -15,8 +15,13 @@ import { canonicalTimeZone, parseInstant } from "./time.ts";
 export interface Events {
   create(user: User, input: NewEvent): Promise<Event | "not-found">;
   get(user: User, id: string): Promise<Event | null>;
-  /** Applies `changes`; "invalid" if the result would end before it starts. */
+  /**
+   * Applies `changes`; "invalid" if the result would end before it starts.
+   * A `calendarId` moves the event, which needs edit access to both calendars.
+   */
   update(user: User, id: string, changes: EventChanges): Promise<Event | "not-found" | "invalid">;
+  /** A new event copying every field of the event, in the same calendar. */
+  duplicate(user: User, id: string): Promise<Event | "not-found">;
   remove(user: User, id: string): Promise<boolean>;
   occurrences(user: User, range: OccurrenceRange): Promise<Occurrence[]>;
 }
@@ -33,7 +38,7 @@ export interface NewEvent extends Omit<Event, "id" | "calendarId"> {
   calendarId?: string;
 }
 
-export type EventChanges = Partial<Omit<Event, "id" | "calendarId">>;
+export type EventChanges = Partial<Omit<Event, "id">>;
 
 const MAX = { title: 1000, location: 1000, description: 20_000 };
 
@@ -61,6 +66,10 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
     if (!zone) return { ok: false };
     changes.timeZone = zone;
   }
+  if (b.calendarId !== undefined) {
+    if (typeof b.calendarId !== "string") return { ok: false };
+    changes.calendarId = b.calendarId;
+  }
   if (b.showAs !== undefined) {
     if (!SHOW_AS.includes(b.showAs as never)) return { ok: false };
     changes.showAs = b.showAs as Event["showAs"];
@@ -76,10 +85,8 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
 export function parseNewEvent(body: unknown): Parsed<NewEvent> {
   const parsed = parseEventChanges(body);
   if (!parsed.ok) return parsed;
-  const { start, end, timeZone, ...rest } = parsed.value;
+  const { start, end, timeZone, calendarId, ...rest } = parsed.value;
   if (!start || !end || !timeZone || end <= start) return { ok: false };
-  const calendarId = (body as Record<string, unknown>).calendarId;
-  if (calendarId !== undefined && typeof calendarId !== "string") return { ok: false };
   return {
     ok: true,
     value: {
@@ -106,7 +113,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     return row;
   }
 
-  return {
+  const self: Events = {
     async create(user, input) {
       const calendarId = input.calendarId ?? (await calendars.defaultFor(user))?.id;
       if (!calendarId || !(await calendars.access(user, calendarId))) return "not-found";
@@ -137,7 +144,11 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     },
 
     async update(user, id, changes) {
-      if (!(await visible(user, id))) return "not-found";
+      const row = await visible(user, id);
+      if (!row) return "not-found";
+      if (changes.calendarId !== undefined && changes.calendarId !== row.calendarId) {
+        if (!canEdit(await calendars.access(user, changes.calendarId))) return "not-found";
+      }
       return db.transaction(async (tx) => {
         const [locked] = await tx.select().from(events).where(eq(events.id, id)).for("update");
         if (!locked) return "not-found";
@@ -147,6 +158,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         const [row] = await tx
           .update(events)
           .set({
+            calendarId: next.calendarId,
             title: next.title,
             startsAt: next.start,
             endsAt: next.end,
@@ -161,6 +173,13 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           .returning();
         return toEvent(row!);
       });
+    },
+
+    async duplicate(user, id) {
+      const row = await visible(user, id);
+      if (!row) return "not-found";
+      const { id: _id, calendarId, ...fields } = toEvent(row);
+      return self.create(user, { ...fields, calendarId });
     },
 
     async remove(user, id) {
@@ -179,6 +198,12 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       return expandOccurrences(rows.map(toEvent), range);
     },
   };
+  return self;
+}
+
+/** Whether a role may change a calendar's events (sharing adds roles that can't). */
+function canEdit(role: Role | null): boolean {
+  return role === "owner";
 }
 
 function toEvent(row: typeof events.$inferSelect): Event {
