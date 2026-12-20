@@ -95,7 +95,8 @@ BEGIN
   IF TG_OP = 'DELETE' THEN c := OLD; ELSE c := NEW; END IF;
   PERFORM pg_notify('calendar_changes', json_build_object(
     'calendar', c.id,
-    'subs', json_build_array(c.owner_sub),
+    -- No owner once a deleted User's calendar was left to its viewers.
+    'subs', CASE WHEN c.owner_sub IS NULL THEN json_build_array() ELSE json_build_array(c.owner_sub) END,
     'members', json_build_object('viewer', true, 'freebusy', true)
   )::text);
   RETURN NULL;
