@@ -1,7 +1,7 @@
 /**
  * Date helpers for the views. For now everything is shown in the browser's
  * own time zone (local `Date` methods); a per-User zone setting replaces
- * this later.
+ * this later. Days of the week count as `Date#getDay` does: 0 is Sunday.
  */
 
 export const MINUTES_PER_DAY = 24 * 60;
@@ -18,10 +18,48 @@ export function addDays(date: Date, days: number): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, date.getHours(), date.getMinutes());
 }
 
-/** Monday 00:00 of the week holding `date`. */
-export function startOfWeek(date: Date): Date {
+/** 00:00 on the first day of the week holding `date`; weeks start on `weekStart` (0 is Sunday, 1 Monday). */
+export function startOfWeek(date: Date, weekStart = 1): Date {
   const day = startOfDay(date);
-  return addDays(day, -((day.getDay() + 6) % 7));
+  return addDays(day, -((day.getDay() - weekStart + 7) % 7));
+}
+
+export function startOfMonth(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), 1);
+}
+
+/** The same day `months` later, clamped to the month's last day (31 January + 1 → 28 February). */
+export function addMonths(date: Date, months: number): Date {
+  const first = new Date(date.getFullYear(), date.getMonth() + months, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  return new Date(first.getFullYear(), first.getMonth(), Math.min(date.getDate(), last));
+}
+
+/** Saturday or Sunday. */
+export function isWeekend(date: Date): boolean {
+  return date.getDay() === 0 || date.getDay() === 6;
+}
+
+/** The name of a day of the week (0 is Sunday), in the browser's language. */
+export function weekdayName(day: number, style: "long" | "short" | "narrow" = "long"): string {
+  // 4 January 2026 is a Sunday.
+  return new Date(2026, 0, 4 + day).toLocaleDateString(undefined, { weekday: style });
+}
+
+/** `16 June 2026`, an accessible name for a day. */
+export function formatDate(date: Date): string {
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+}
+
+/** A time as the clock shows it in another zone. */
+export function formatTimeIn(date: Date, timeZone: string): string {
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone });
+}
+
+/** The zone's short name at `date` (`CEST`, `GMT-4`). */
+export function zoneAbbreviation(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: "short" }).formatToParts(date);
+  return parts.find((p) => p.type === "timeZoneName")?.value ?? timeZone;
 }
 
 /** `YYYY-MM-DD` of a local date. */
