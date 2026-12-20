@@ -1,4 +1,4 @@
-import type { CalendarInfo, Occurrence } from "./api.ts";
+import { occurrenceKey, type CalendarInfo, type Occurrence } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { addDays, formatDate, formatTime, isoDate } from "./dates.ts";
 
@@ -31,7 +31,7 @@ export function AgendaView({ start, end, occurrences, calendars, onOpen }: Props
               const title = o.title || "(No title)";
               const time = o.allDay ? "All day" : `${formatTime(new Date(o.start))} – ${formatTime(new Date(o.end))}`;
               return (
-                <li key={o.eventId}>
+                <li key={occurrenceKey(o)}>
                   <button type="button" className="agenda-event" aria-label={[title, time, o.location].filter(Boolean).join(", ")} onClick={() => onOpen(o)}>
                     <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
                     <span className="agenda-time">{time}</span>
