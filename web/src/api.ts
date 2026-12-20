@@ -244,6 +244,8 @@ export const api = {
   unshare: (calendarId: string, sub: string) =>
     call<void>("DELETE", `/calendars/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(sub)}`),
   people: (q: string) => call<{ people: Person[] }>("GET", `/people?${new URLSearchParams({ q })}`).then((r) => r.people),
+  /** Events matching `q` across every calendar the User can see, one occurrence each (a repeating event's next), upcoming first. */
+  search: (q: string) => call<{ results: Occurrence[] }>("GET", `/search?${new URLSearchParams({ q })}`).then((r) => r.results),
   settings: () => call<ViewSettings>("GET", "/settings"),
   updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
   /** Every task, or with `from`/`to` (`YYYY-MM-DD`, half-open) only those due then. */

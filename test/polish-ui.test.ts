@@ -195,6 +195,21 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
     await d.waitFor({ state: "detached" });
   }
 
+  // Search results, and none found.
+  const search = p.getByRole("searchbox");
+  for (const query of ["Review", "nothing-matches"]) {
+    await search.fill(query);
+    await search.press("Enter");
+    const results = p.getByRole("region", { name: named("Search results") });
+    await results.waitFor();
+    await (query === "Review" ? results.getByRole("button", { name: /^Review,/ }) : results.locator(".empty")).waitFor();
+    await check(`search results for ${query}`);
+    await search.press("Escape");
+    await results.waitFor({ state: "detached" });
+  }
+  await search.fill("");
+  await search.blur();
+
   await dialog("New event", () => p.keyboard.press("c"));
   await dialog("Edit event", () => event("Review").click());
   await dialog("Edit event", () => event("Standup").click(), async (d) => {
