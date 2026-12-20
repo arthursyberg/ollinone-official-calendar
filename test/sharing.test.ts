@@ -159,3 +159,38 @@ test("a viewer reads events but can't create, change or delete them", async () =
   expect(JSON.parse(create.body)).toEqual({ error: "forbidden" });
   expect((await occurrences(ana.browser)).map((o) => o.title)).toEqual(["Review"]);
 });
+
+const BUSY_BLOCK = { eventId: "", title: "", location: "", busyOnly: true, showAs: "busy" };
+
+test("free/busy only shows busy blocks, without details and without events marked free", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const work = await createCalendar(ana.browser, { name: "Work" });
+  const review = await createEvent(ana.browser, work.id);
+  await createEvent(ana.browser, work.id, { title: "Lunch", showAs: "free", start: "2026-06-17T12:00:00Z", end: "2026-06-17T13:00:00Z" });
+  await share(ana.browser, work.id, "ben", "freebusy");
+
+  expect((await calendars(ben.browser))[1]).toMatchObject({ id: work.id, role: "freebusy", name: "Work" });
+  const seen = await occurrences(ben.browser);
+  expect(seen).toEqual([
+    { ...BUSY_BLOCK, calendarId: work.id, start: "2026-06-16T09:00:00.000Z", end: "2026-06-16T10:00:00.000Z", timeZone: "UTC", visibility: "private" },
+  ]);
+  expect((await api(ben.browser, "GET", `/events/${review.id}`)).status).toBe(404);
+  expect((await api(ben.browser, "PATCH", `/events/${review.id}`, { title: "x" })).status).toBe(404);
+  expect((await api(ben.browser, "DELETE", `/events/${review.id}`)).status).toBe(404);
+});
+
+test("a private event shows only as busy to viewers, in full to editors", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const cy = await signedIn("cy");
+  const work = await createCalendar(ana.browser, { name: "Work" });
+  const secret = await createEvent(ana.browser, work.id, { title: "Doctor", visibility: "private" });
+  await share(ana.browser, work.id, "ben", "viewer");
+  await share(ana.browser, work.id, "cy", "editor");
+
+  expect(await occurrences(ben.browser)).toMatchObject([{ ...BUSY_BLOCK, calendarId: work.id }]);
+  expect((await api(ben.browser, "GET", `/events/${secret.id}`)).status).toBe(404);
+  expect((await occurrences(cy.browser)).map((o) => [o.title, o.location, o.busyOnly])).toEqual([["Doctor", "Room 4", undefined]]);
+  expect((await api(cy.browser, "GET", `/events/${secret.id}`)).status).toBe(200);
+});
