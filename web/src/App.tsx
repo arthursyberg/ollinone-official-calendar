@@ -44,7 +44,14 @@ export function App({ boot }: { boot: Boot }) {
   /** An event shown read-only (the User views its shared calendar). */
   const [details, setDetails] = useState<CalendarEvent | null>(null);
 
-  const reloadCalendars = useCallback(async () => setCalendarList(await api.calendars()), []);
+  // Live updates fetch the list at any moment: keep only the newest
+  // request's answer, and drop answers older than a change made here.
+  const calendarsVersion = useRef(0);
+  const reloadCalendars = useCallback(async () => {
+    const version = ++calendarsVersion.current;
+    const list = await api.calendars();
+    if (version === calendarsVersion.current) setCalendarList(list);
+  }, []);
 
   useEffect(() => {
     reloadCalendars();
@@ -140,6 +147,7 @@ export function App({ boot }: { boot: Boot }) {
   }
 
   async function toggleCalendar(calendar: CalendarInfo, show: boolean) {
+    calendarsVersion.current++;
     setCalendarList((list) => list.map((c) => (c.id === calendar.id ? { ...c, hidden: !show } : c)));
     try {
       await api.updateCalendar(calendar.id, { hidden: !show });
@@ -154,6 +162,7 @@ export function App({ boot }: { boot: Boot }) {
     const to = from + by;
     if (from < 0 || to < 0 || to >= ids.length) return;
     [ids[from], ids[to]] = [ids[to]!, ids[from]!];
+    calendarsVersion.current++;
     setCalendarList(ids.map((id) => calendars.get(id)!));
     try {
       await api.reorderCalendars(ids);
