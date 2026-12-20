@@ -47,8 +47,13 @@ export function App({ boot }: { boot: Boot }) {
   // showing a calendar again needs no request.
   const shown = useMemo(() => occurrences.filter((o) => calendars.get(o.calendarId)?.hidden === false), [occurrences, calendars]);
 
+  // Only the newest request's answer is shown: an older one (another week,
+  // or from before a change) can arrive after it.
+  const latestLoad = useRef(0);
   const reload = useCallback(async () => {
-    setOccurrences(await api.occurrences(weekStart, addDays(weekStart, 7), timeZone));
+    const load = ++latestLoad.current;
+    const result = await api.occurrences(weekStart, addDays(weekStart, 7), timeZone);
+    if (load === latestLoad.current) setOccurrences(result);
   }, [weekStart, timeZone]);
 
   useEffect(() => {

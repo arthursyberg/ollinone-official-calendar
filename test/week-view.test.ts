@@ -130,7 +130,7 @@ test("dragging across the grid creates an event for that time", async () => {
   const dialog = page.getByRole("dialog", { name: "New event" });
   await dialog.waitFor();
   expect(await dialog.getByLabel("Start").inputValue()).toBe("2026-06-16T14:00");
-  expect(await dialog.getByLabel("End").inputValue()).toBe("2026-06-16T15:30");
+  expect(await dialog.getByLabel("End", { exact: true }).inputValue()).toBe("2026-06-16T15:30");
   await dialog.getByLabel("Title").fill("Dentist");
   await dialog.getByRole("button", { name: "Save" }).click();
 
@@ -150,7 +150,7 @@ test("the event dialog edits every field", async () => {
   expect(await dialog.getByLabel("Title").inputValue()).toBe("Stand-up");
   await dialog.getByLabel("Title").fill("Planning");
   await dialog.getByLabel("Start").fill("2026-06-18T13:00");
-  await dialog.getByLabel("End").fill("2026-06-18T15:00");
+  await dialog.getByLabel("End", { exact: true }).fill("2026-06-18T15:00");
   await dialog.getByLabel("Location").fill("Room 4");
   await dialog.getByLabel("Description").fill("Bring the roadmap.");
   await dialog.getByLabel("Show as").selectOption("free");
@@ -178,7 +178,7 @@ test("an event whose end is before its start can't be saved, and says why", asyn
 
   await eventBlock("Stand-up").click();
   const dialog = page.getByRole("dialog", { name: "Edit event" });
-  await dialog.getByLabel("End").fill("2026-06-16T08:00");
+  await dialog.getByLabel("End", { exact: true }).fill("2026-06-16T08:00");
   await dialog.getByRole("button", { name: "Save" }).click();
 
   await dialog.getByRole("alert").waitFor();
