@@ -4,7 +4,11 @@ import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.t
 import { repeatFromRule, ruleFromRepeat } from "./recurrence.ts";
 import { RepeatFields } from "./RepeatFields.tsx";
 
-export type DialogTarget = { kind: "new"; start: Date; end: Date } | { kind: "edit"; event: CalendarEvent };
+/**
+ * A new event runs `start`-`end` (all day: midnights of its first and last
+ * dates) with `draft`'s other fields (quick add), or an event is edited.
+ */
+export type DialogTarget = { kind: "new"; start: Date; end: Date; draft?: EventInput } | { kind: "edit"; event: CalendarEvent };
 
 interface Props {
   target: DialogTarget;
@@ -32,8 +36,9 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const initial = target.kind === "edit" ? target.event : null;
-  const [title, setTitle] = useState(initial?.title ?? "");
-  const [allDay, setAllDay] = useState(initial?.allDay ?? false);
+  const draft = target.kind === "new" ? target.draft : undefined;
+  const [title, setTitle] = useState(initial?.title ?? draft?.title ?? "");
+  const [allDay, setAllDay] = useState(initial?.allDay ?? draft?.allDay ?? false);
   const [startZone, setStartZone] = useState(initial?.timeZone ?? timeZone);
   const [endZone, setEndZone] = useState(initial?.endTimeZone ?? timeZone);
   const [start, setStart] = useState(() => {
@@ -45,11 +50,11 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     return initial.allDay ? `${addDaysToIso(initial.end, -1)}T10:00` : toLocalInput(new Date(initial.end), initial.endTimeZone);
   });
   const [calendarId, setCalendarId] = useState(initial?.calendarId ?? calendars.find((c) => c.isDefault)?.id ?? calendars[0]?.id ?? "");
-  const [location, setLocation] = useState(initial?.location ?? "");
+  const [location, setLocation] = useState(initial?.location ?? draft?.location ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [showAs, setShowAs] = useState<ShowAs>(initial?.showAs ?? "busy");
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? "default");
-  const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? null, start.slice(0, 10)));
+  const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? draft?.rrule ?? null, start.slice(0, 10)));
   // An untouched rule is sent back as it came, so an edit doesn't rewrite it.
   const [repeatTouched, setRepeatTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
