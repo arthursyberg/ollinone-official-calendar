@@ -162,6 +162,10 @@ async function seenOnline() {
 /** The pages and API answers kept on this device for Calendar's origin (paths with query). */
 async function savedCopies(): Promise<string[]> {
   return page.evaluate(async () => {
+    // Runs in the page; the tests' TypeScript has no DOM types.
+    const { caches } = globalThis as unknown as {
+      caches: { keys(): Promise<string[]>; open(name: string): Promise<{ keys(): Promise<{ url: string }[]> }> };
+    };
     const paths: string[] = [];
     for (const name of await caches.keys()) {
       for (const request of await (await caches.open(name)).keys()) {
@@ -205,5 +209,7 @@ async function open(query: string) {
 
 /** Waits until the service worker controls the page. */
 async function controlled() {
-  await page.waitForFunction(() => navigator.serviceWorker?.controller !== null);
+  await page.waitForFunction(
+    () => (globalThis as unknown as { navigator: { serviceWorker?: { controller: unknown } } }).navigator.serviceWorker?.controller != null,
+  );
 }
