@@ -6,6 +6,7 @@ import { CalendarList } from "./CalendarList.tsx";
 import { browserTimeZone, isoDate, parseIsoDate, startOfDay } from "./dates.ts";
 import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
+import { useLiveUpdates } from "./live.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
@@ -75,6 +76,12 @@ export function App({ boot }: { boot: Boot }) {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  // Someone (maybe this User elsewhere) changed something this User sees.
+  const live = useLiveUpdates(() => {
+    reloadCalendars();
+    reload();
+  });
 
   useEffect(() => {
     const onPop = () => setPlace(placeFromUrl());
@@ -175,7 +182,7 @@ export function App({ boot }: { boot: Boot }) {
   const period = settings ? periodName(view, settings) : "";
 
   return (
-    <div className="app">
+    <div className="app" data-live={live}>
       <header className="top">
         <div className="nav">
           <button type="button" onClick={() => goTo(new Date())}>
