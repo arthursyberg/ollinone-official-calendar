@@ -223,8 +223,8 @@ test("the event dialog moves an event to another calendar, and undo moves it bac
   await expect.poll(async () => (await readEvent(id))?.calendarId).toBe(work.id);
   // Drawn in the new calendar's color.
   await expect
-    .poll(() => eventBlock("Stand-up").evaluate((el) => getComputedStyle(el).backgroundColor))
-    .toBe("rgb(11, 128, 67)");
+    .poll(() => eventBlock("Stand-up").getAttribute("style"))
+    .toMatch(/background: rgb\(11, 128, 67\)/);
 
   await undoButton().click();
 
