@@ -17,8 +17,15 @@ export interface Events {
   create(user: User, input: NewEvent): Promise<Event | "not-found" | "forbidden">;
   /** Null unless the User may read the event's details. */
   get(user: User, id: string): Promise<Event | null>;
-  /** Applies `changes`; "invalid" if the result would end before it starts, "forbidden" if the User may only read it. */
+  /**
+   * Applies `changes`; "invalid" if the result would end before it starts,
+   * "forbidden" if the User may only read it. A `calendarId` moves the
+   * event, which needs edit access to both calendars ("not-found" if the
+   * User can't see the target, "forbidden" if they may only read it).
+   */
   update(user: User, id: string, changes: EventChanges): Promise<Event | "not-found" | "forbidden" | "invalid">;
+  /** A new event copying every field of the event, in the same calendar (which the User must be able to edit). */
+  duplicate(user: User, id: string): Promise<Event | "not-found" | "forbidden">;
   remove(user: User, id: string): Promise<"deleted" | "not-found" | "forbidden">;
   /** What the User may see in the range; events they may only see as busy come as busy blocks (see `busyBlock`). */
   occurrences(user: User, range: OccurrenceRange): Promise<Occurrence[]>;
@@ -44,7 +51,7 @@ export interface NewEvent extends Omit<Event, "id" | "calendarId" | "createdBy">
  * were written as dates, which must match whether the edited event is
  * all-day (checked by `applyChanges`).
  */
-export type EventChanges = Partial<Omit<Event, "id" | "calendarId" | "createdBy">> & {
+export type EventChanges = Partial<Omit<Event, "id" | "createdBy">> & {
   dates?: { start?: boolean; end?: boolean };
 };
 
@@ -83,6 +90,10 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
   }
   // A new zone without an end zone moves both ends to it.
   if (changes.timeZone && !changes.endTimeZone) changes.endTimeZone = changes.timeZone;
+  if (b.calendarId !== undefined) {
+    if (typeof b.calendarId !== "string") return { ok: false };
+    changes.calendarId = b.calendarId;
+  }
   if (b.showAs !== undefined) {
     if (!SHOW_AS.includes(b.showAs as never)) return { ok: false };
     changes.showAs = b.showAs as Event["showAs"];
@@ -101,11 +112,9 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
 export function parseNewEvent(body: unknown): Parsed<NewEvent> {
   const parsed = parseEventChanges(body);
   if (!parsed.ok) return parsed;
-  const { start, end, timeZone, endTimeZone, dates, allDay = false, ...rest } = parsed.value;
+  const { start, end, timeZone, endTimeZone, dates, allDay = false, calendarId, ...rest } = parsed.value;
   if (!start || !end || !timeZone || !endTimeZone) return { ok: false };
   if (dates?.start !== allDay || dates?.end !== allDay || end <= start) return { ok: false };
-  const calendarId = (body as Record<string, unknown>).calendarId;
-  if (calendarId !== undefined && typeof calendarId !== "string") return { ok: false };
   return {
     ok: true,
     value: {
@@ -160,7 +169,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     return may === "busy" ? null : { row, may };
   }
 
-  return {
+  const self: Events = {
     async create(user, input) {
       const calendarId = input.calendarId ?? (await calendars.defaultFor(user))?.id;
       const role = calendarId && (await calendars.access(user, calendarId));
@@ -198,6 +207,12 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       const found = await visible(user, id);
       if (!found) return "not-found";
       if (found.may !== "edit") return "forbidden";
+      if (changes.calendarId !== undefined && changes.calendarId !== found.row.calendarId) {
+        const target = await calendars.access(user, changes.calendarId);
+        if (!target) return "not-found";
+        const visibility = changes.visibility ?? (found.row.visibility as Event["visibility"]);
+        if (eventAccess(target, visibility) !== "edit") return "forbidden";
+      }
       return db.transaction(async (tx) => {
         const [locked] = await tx.select().from(events).where(eq(events.id, id)).for("update");
         if (!locked) return "not-found";
@@ -206,6 +221,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         const [row] = await tx
           .update(events)
           .set({
+            calendarId: next.calendarId,
             title: next.title,
             allDay: next.allDay,
             startsAt: next.start,
@@ -222,6 +238,14 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           .returning();
         return withCreator(row!, tx);
       });
+    },
+
+    async duplicate(user, id) {
+      const found = await visible(user, id);
+      if (!found) return "not-found";
+      // The copy is the duplicating User's: create records them as its creator.
+      const { id: _id, calendarId, ...fields } = toEvent(found.row);
+      return self.create(user, { ...fields, calendarId });
     },
 
     async remove(user, id) {
@@ -257,6 +281,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       return expandOccurrences(shown, range).map((o) => (busyOnly.has(o.eventId) ? busyBlock(o) : o));
     },
   };
+  return self;
 }
 
 /**

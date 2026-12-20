@@ -30,6 +30,11 @@ const FORBIDDEN = { error: "forbidden" } as const;
  * for events marked free), and is 404 at `/events/:id`. Creating,
  * changing or deleting events needs the owner or editor role: viewers get
  * 403 `forbidden`.
+ *
+ * `PATCH /api/events/:id` with a `calendarId` moves the event to that
+ * calendar (404 if the User can't see it, 403 if they may only read it).
+ * `POST /api/events/:id/duplicate` (body `{}`) copies the event into the
+ * same calendar and answers the copy (201).
  */
 export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
   const { events } = deps;
@@ -70,6 +75,14 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
     return c.json(withTimes(updated));
   });
 
+  routes.post("/events/:id/duplicate", async (c) => {
+    if (!isObject(await jsonBody(c))) return c.json({ error: "invalid_request" }, 400);
+    const copy = await events.duplicate(c.get("user"), c.req.param("id"));
+    if (copy === "not-found") return c.json(NOT_FOUND, 404);
+    if (copy === "forbidden") return c.json(FORBIDDEN, 403);
+    return c.json(copy, 201);
+  });
+
   routes.delete("/events/:id", async (c) => {
     const removed = await events.remove(c.get("user"), c.req.param("id"));
     if (removed === "not-found") return c.json(NOT_FOUND, 404);
@@ -97,4 +110,8 @@ export async function jsonBody(c: Context): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -917,3 +917,46 @@ button:disabled {
 .task-list li {
   min-width: 0;
 }
+
+.event,
+.chip {
+  touch-action: none;
+}
+
+.status-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
+  border-radius: 6px;
+  background: #323232;
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+  z-index: 10;
+}
+
+.status-bar[hidden] {
+  display: none;
+}
+
+.status-bar button {
+  border: none;
+  background: none;
+  color: #8ab4f8;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}
