@@ -16,6 +16,9 @@ import { createDevices } from "./devices.ts";
 import { createEvents } from "./events.ts";
 import { createPush } from "./push.ts";
 import { deviceRoutes } from "./api/devices.ts";
+import { reminderRoutes } from "./api/reminders.ts";
+import { startNotificationWorker } from "./notifications.ts";
+import { createReminders } from "./reminders.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { createLive } from "./live.ts";
 import { noticeRoutes } from "./notices.ts";
@@ -53,6 +56,20 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const tasks = createTasks(db, deps.clock);
   const push = createPush({ appKey: config.appKey, contact: config.appUrl || "https://calendar.invalid", clock: deps.clock, fetch: deps.pushFetch, log: deps.log });
   const devices = createDevices(db, deps.clock);
+  const reminders = createReminders(db, calendars, events);
+  if (deps.ready) {
+    startNotificationWorker({
+      db,
+      clock: deps.clock,
+      push,
+      hub,
+      appUrl: config.appUrl,
+      log: deps.log,
+      intervalMs: deps.workerIntervalMs ?? 10_000,
+      ready: deps.ready,
+      signal: deps.signal,
+    });
+  }
   const web = createWebApp();
   const live = createLive({
     pool: deps.db,
@@ -118,6 +135,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
   app.route("/api/devices", deviceRoutes({ devices, publicKey: push.publicKey }));
+  app.route("/api", reminderRoutes({ reminders }));
   // Live updates (Server-Sent Events); see src/live.ts.
   app.get("/api/updates", (c) => live.stream(c, c.get("user"), c.get("session")));
 

@@ -5,6 +5,7 @@ import type { Clock } from "./clock.ts";
 import { eventExceptions, events, users } from "./db/schema.ts";
 import { expandOccurrences, isStartOf, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
 import { formatRule, parseRule } from "./recurrence.ts";
+import { copyReminders } from "./reminders.ts";
 import {
 
   cancelOccurrence,
@@ -313,7 +314,10 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       if (!found) return "not-found";
       // The copy is the duplicating User's: create records them as its creator.
       const { id: _id, createdBy: _createdBy, originalStart: _originalStart, ...fields } = found;
-      return self.create(user, fields);
+      const copy = await self.create(user, fields);
+      // The copy is theirs: it keeps their own reminders, nobody else's.
+      if (typeof copy === "object") await copyReminders(db, found.id, copy.id, user.sub);
+      return copy;
     },
 
     async update(user, id, changes, target) {
@@ -354,6 +358,8 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
             .values({ calendarId: next.master.calendarId, ...columns(next.master), createdBy: row.createdBy, createdAt: now, updatedAt: now })
             .returning();
           await store(tx, { master: toMaster(created!), exceptions: next.exceptions });
+          // Still the same event to everyone: their reminders carry over.
+          await copyReminders(tx, id, created!.id);
           return withCreator(toMaster(created!), row.createdBy, tx);
         }
         const next = editSeries(stored, changes, target?.occurrence);

@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { passOnSharedCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
-import { sessions, users } from "./db/schema.ts";
+import { pushDevices, sessions, users } from "./db/schema.ts";
 import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
 
 /**
@@ -73,6 +73,7 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
           idToken: tokens.idToken,
           accessExpiresAt: tokens.accessExpiresAt,
           createdAt: now,
+          hubCheckedAt: now,
         });
       });
       return cookie;
@@ -104,6 +105,8 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
         const renewal = await hub.renew(locked.refreshToken);
         if (renewal.outcome === "refused") {
           await tx.delete(sessions).where(eq(sessions.id, id));
+          // The Hub no longer accepts the User: no more pushes to their devices.
+          await tx.delete(pushDevices).where(eq(pushDevices.sub, locked.sub));
           return { status: "sign-in-required" };
         }
         if (renewal.outcome === "unavailable") return { status: "hub-unavailable" };
@@ -113,6 +116,7 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
             refreshToken: renewal.tokens.refreshToken,
             idToken: renewal.tokens.idToken ?? locked.idToken,
             accessExpiresAt: renewal.tokens.accessExpiresAt,
+            hubCheckedAt: clock.now(),
           })
           .where(eq(sessions.id, id));
         return { status: "signed-in", user };
