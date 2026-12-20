@@ -10,6 +10,7 @@ import {
   type EventInput,
   type Occurrence,
   type OccurrenceTarget,
+  type QuickAddDraft,
   type Scope,
   type Task,
   type TaskInput,
@@ -17,13 +18,14 @@ import {
 } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
-import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
+import { addDaysToIso, isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
 import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
 import { useLiveUpdates } from "./live.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
+import { QuickAdd } from "./QuickAdd.tsx";
 import { ScopeDialog } from "./ScopeDialog.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
@@ -299,6 +301,25 @@ export function App({ boot }: { boot: Boot }) {
     await reload();
   }
 
+  /** Creates a quick add draft and shows the day it lands on. */
+  async function quickAdd(draft: QuickAddDraft) {
+    const { guests: _guests, ...fields } = draft;
+    const event = await api.createEvent(fields);
+    // #14 Invitations: invite the draft's guests that name a User (`sub`) to `event` here.
+    record(undoable.created(event));
+    goTo(event.allDay ? parseIsoDate(event.start)! : new Date(event.start));
+    await reload();
+  }
+
+  /** Opens a quick add draft in the event dialog, to change it before saving. */
+  function quickAddMore(draft: QuickAddDraft) {
+    const { guests: _guests, ...fields } = draft;
+    const start = draft.allDay ? parseIsoDate(draft.start)! : new Date(draft.start);
+    const end = draft.allDay ? parseIsoDate(addDaysToIso(draft.end, -1))! : new Date(draft.end);
+    // #14 Invitations: hand the guests to the dialog once it has a guest list.
+    setDialog({ kind: "new", start, end, draft: fields });
+  }
+
   async function changeTimeZone(zone: string) {
     const me = await api.updateMe({ timeZone: zone });
     setZone(me.timeZone);
@@ -438,6 +459,7 @@ export function App({ boot }: { boot: Boot }) {
           </button>
           <h1>{range ? viewTitle(view, date, range) : ""}</h1>
         </div>
+        <QuickAdd onAdd={quickAdd} onMore={quickAddMore} />
         {settings && (
           <div className="views" role="group" aria-label="View">
             {VIEWS.map((v) => (
