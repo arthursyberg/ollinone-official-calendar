@@ -18,6 +18,8 @@ let page: Page;
 let context: BrowserContext;
 
 const ZONE = "Europe/Prague";
+// The Hub's access tokens last 15 minutes.
+const PAST_ACCESS_TOKEN = 16 * 60 * 1000;
 
 beforeAll(async () => {
   chromium = await launchChromium();
@@ -101,6 +103,81 @@ test("recently viewed ranges stay readable offline", async () => {
   await page.getByRole("button", { name: "Next week" }).click();
   await expect.poll(() => eventTitles()).toEqual([]);
 });
+
+test("signing out wipes the offline copy", async () => {
+  await seenOnline();
+
+  await Promise.all([
+    page.waitForResponse(`${calendar.config.appUrl}/auth/sign-out`),
+    page.getByRole("button", { name: "Sign out" }).click(),
+  ]);
+
+  await page.goto(`${calendar.config.appUrl}/`); // the signed-out page
+  expect(await savedCopies()).toEqual([]);
+  await goOffline();
+  await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
+});
+
+test("a session the Hub ends wipes the offline copy at the next API call", async () => {
+  await seenOnline();
+  hub.restrict(anaSub);
+  calendar.clock.advance(PAST_ACCESS_TOKEN);
+
+  // Answered "sign in required"; the app then reloads into sign-in.
+  await Promise.all([
+    page.waitForResponse((res) => res.url().includes("/api/occurrences") && res.status() === 401),
+    page.getByRole("button", { name: "Next week" }).click(),
+  ]);
+
+  await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
+  await goOffline();
+  await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
+});
+
+test("a session the Hub ends wipes the offline copy when Calendar is opened again", async () => {
+  await seenOnline();
+  hub.deleteUser(anaSub);
+  calendar.clock.advance(PAST_ACCESS_TOKEN);
+
+  // Sent to sign in at the Hub.
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+
+  await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
+  await goOffline();
+  await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
+});
+
+/** Ana has seen a week with an event online, so it's in the offline copy. */
+async function seenOnline() {
+  await createEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
+  await open("view=week&date=2026-06-15");
+  await controlled();
+  await open("view=week&date=2026-06-15");
+  await expect.poll(() => eventTitles()).toEqual(["Standup"]);
+  const saved = await savedCopies();
+  expect(saved).toContain("/");
+  expect(saved.some((path) => path.startsWith("/api/occurrences"))).toBe(true);
+}
+
+/** The pages and API answers kept on this device for Calendar's origin (paths with query). */
+async function savedCopies(): Promise<string[]> {
+  return page.evaluate(async () => {
+    const paths: string[] = [];
+    for (const name of await caches.keys()) {
+      for (const request of await (await caches.open(name)).keys()) {
+        const url = new URL(request.url);
+        paths.push(url.pathname + url.search);
+      }
+    }
+    return paths.filter((path) => path === "/" || path.startsWith("/api/"));
+  });
+}
+
+/** `savedCopies`, looked at from `url` (a page on Calendar's origin that needs no session). */
+async function savedCopiesFrom(url: string): Promise<string[]> {
+  await page.goto(url);
+  return savedCopies();
+}
 
 async function createEvent(title: string, start: string, end: string) {
   const res = await ana.json("POST", `${calendar.config.appUrl}/api/events`, { title, start, end, timeZone: ZONE });
