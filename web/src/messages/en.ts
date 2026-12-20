@@ -6,6 +6,8 @@
 export type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
 
 export const en = {
+  "app.title": "Calendar",
+
   // Header and navigation
   "nav.today": "Today",
   "nav.previous": "Previous {period}",

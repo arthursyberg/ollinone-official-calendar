@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, type Boot } from "./App.tsx";
+import { t } from "./i18n.ts";
 import { applyTheme, savedTheme } from "./theme.ts";
 import "./styles.css";
 import "./phone.css";
@@ -16,6 +17,7 @@ if ("serviceWorker" in navigator) {
 
 // Before the first paint, so a chosen theme doesn't flash.
 applyTheme(savedTheme());
+document.title = t("app.title");
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

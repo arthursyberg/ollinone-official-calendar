@@ -126,7 +126,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
         ))}
       </div>
       <div className="all-day" role="row" aria-label={t("week.allDayRow")} style={{ ...columns, gridTemplateRows: `repeat(${lines}, 22px)` }}>
-        <div className="gutter all-day-label" style={{ gridColumn: `1 / ${gutters + 1}`, gridRow: `1 / ${lines + 1}` }}>
+        <div className="gutter all-day-label" role="rowheader" style={{ gridColumn: `1 / ${gutters + 1}`, gridRow: `1 / ${lines + 1}` }}>
           {t("week.allDayLabel")}
         </div>
         {bars.map(({ occurrence: o, first, last, line, from, until }) => {
@@ -138,37 +138,35 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 end: `${formatDate(new Date(o.end), { month: "short", day: "numeric" })} ${formatTime(new Date(o.end))}`,
               });
           const editable = canEditEvents(calendars.get(o.calendarId));
-          const place = {
-            gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`,
-            gridRow: line + 1,
-            background: calendars.get(o.calendarId)?.color ?? "#4f6bed",
-          };
-          if (o.busyOnly) {
-            return (
-              <div key={o.eventId} data-event role="img" className="all-day-event busy" aria-label={t("event.busyAt", { when })} style={place}>
-                {t("event.busy")}
-              </div>
-            );
-          }
+          // Each bar is a cell of the row, holding the event.
+          const place = { gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`, gridRow: line + 1 };
+          const color = { background: calendars.get(o.calendarId)?.color ?? "#4f6bed" };
           return (
-            <button
-              key={o.eventId}
-              type="button"
-              data-event
-              data-event-id={editable ? o.eventId : undefined}
-              aria-describedby={editable ? "event-keys-help" : undefined}
-              className="all-day-event"
-              aria-label={[title, when, o.location].filter(Boolean).join(", ")}
-              style={place}
-              onClick={() => onOpen(o)}
-              onPointerDown={(e) => onEventPointerDown(e, o)}
-            >
-              {title}
-            </button>
+            <div key={o.eventId} role="gridcell" className="all-day-cell" style={place}>
+              {o.busyOnly ? (
+                <div data-event role="img" className="all-day-event busy" aria-label={t("event.busyAt", { when })} style={color}>
+                  {t("event.busy")}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-event
+                  data-event-id={editable ? o.eventId : undefined}
+                  aria-describedby={editable ? "event-keys-help" : undefined}
+                  className="all-day-event"
+                  aria-label={[title, when, o.location].filter(Boolean).join(", ")}
+                  style={color}
+                  onClick={() => onOpen(o)}
+                  onPointerDown={(e) => onEventPointerDown(e, o)}
+                >
+                  {title}
+                </button>
+              )}
+            </div>
           );
         })}
       </div>
-      <div className="week-body" ref={scroller}>
+      <div className="week-body" ref={scroller} role="rowgroup" tabIndex={0}>
         <div className="week-grid" role="row" style={{ ...columns, height: 24 * HOUR_PX }}>
           {second && (
             <div className="gutter second" role="rowheader" aria-label={second}>
@@ -197,7 +195,6 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 key={date}
                 className="day"
                 role="gridcell"
-                aria-label={formatDate(day, { weekday: "long", day: "numeric", month: "long" })}
                 data-date={date}
                 data-time-grid
                 onPointerDown={(e) => onPointerDown(e, day)}
@@ -248,7 +245,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                       onClick={() => onOpen(o)}
                       onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
-                      <span className="event-title">{title}</span>
+                      <span className="event-title">{title}</span>{" "}
                       <span className="event-time">{time}</span>
                       {item.end <= addDays(day, 1) && editable && (
                         <span className="resize-handle" data-resize aria-hidden="true" />
