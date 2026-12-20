@@ -71,6 +71,9 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
 
   // The browser app's built files hold no data, so they need no session.
   app.get("/assets/*", (c) => web.asset(c));
+  // Nor do the PWA's service worker, manifest and icons (browsers fetch
+  // the manifest without cookies).
+  for (const path of ["/sw.js", "/manifest.webmanifest", "/icons/*"]) app.get(path, (c) => web.pwaFile(c));
 
   // Everything below needs a session.
   app.use("*", requireSession(auth));

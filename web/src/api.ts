@@ -126,13 +126,42 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Offline: the last answer came from the service worker's copy
+ * (web/public/sw.js marks those) or couldn't be had at all.
+ */
+let offline = false;
+const offlineListeners = new Set<() => void>();
+
+function setOffline(value: boolean) {
+  if (value === offline) return;
+  offline = value;
+  for (const listener of offlineListeners) listener();
+}
+
+/** For `useSyncExternalStore`: whether Calendar is showing its offline copy. */
+export const offlineState = {
+  subscribe(listener: () => void) {
+    offlineListeners.add(listener);
+    return () => offlineListeners.delete(listener);
+  },
+  get: () => offline,
+};
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "same-origin",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
+    });
+  } catch {
+    setOffline(true);
+    throw new ApiError(0, "offline");
+  }
+  setOffline(res.headers.has("x-calendar-offline"));
   if (res.status === 401) {
     // The session ended: reloading sends the browser through sign-in.
     window.location.reload();
