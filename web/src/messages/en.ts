@@ -106,7 +106,7 @@ export const en = {
   "eventDialog.duplicate": "Duplicate",
   "eventDialog.needTimes": "Enter a start and an end.",
   "eventDialog.endBeforeStart": "The event must end after it starts.",
-  "eventDialog.invalid": "Check the event's details.",
+  "eventDialog.invalid": "Check the event's details and how it repeats.",
   "eventDialog.duplicateFailed": "Couldn't duplicate. Try again.",
   "eventDetails.allDay": "All day, {dates}",
   "eventDetails.timed": "{date}, {start} – {end}",

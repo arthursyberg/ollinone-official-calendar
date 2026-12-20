@@ -84,3 +84,26 @@ export function startOfDateIn(date: Date, zone: string): Date {
   const offset = offsetAt(guess, zone);
   return new Date(wall - offset === guess ? guess : Math.max(guess, wall - offset));
 }
+
+/**
+ * The wall clock of `zone` at `instant`, as milliseconds since the epoch
+ * read as if that wall clock were UTC (so date arithmetic on it has no
+ * daylight-saving changes).
+ */
+export function wallTime(instant: Date, zone: string): number {
+  return instant.getTime() + offsetAt(instant.getTime(), zone);
+}
+
+/**
+ * The instant `zone`'s wall clock reads `wall` (as from `wallTime`), the
+ * way iCalendar resolves local times: a time that happens twice (the
+ * clocks go back) is the first of the two, and a time that is skipped (the
+ * clocks go forward) is read with the offset from before the change, so
+ * 02:30 on a night that jumps from 02:00 to 03:00 is 03:30.
+ */
+export function instantAt(wall: number, zone: string): Date {
+  const before = offsetAt(wall - DAY_MS / 2, zone);
+  const after = offsetAt(wall + DAY_MS / 2, zone);
+  const valid = [wall - before, wall - after].filter((t) => t + offsetAt(t, zone) === wall);
+  return new Date(valid.length > 0 ? Math.min(...valid) : wall - before);
+}

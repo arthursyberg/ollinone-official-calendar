@@ -293,3 +293,31 @@ test("a User's task changes reach only their own streams", async () => {
 
   expect(await changes(bens)).toEqual([]);
 });
+
+test("one occurrence of a repeating event cancelled or changed is heard; a free/busy member doesn't hear a new title", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const cy = await signedIn("cy");
+  const work = await createCalendar(ana, "Work");
+  await share(ana, work.id, "ben", "viewer");
+  await share(ana, work.id, "cy", "freebusy");
+  const standup = await createEvent(ana, work.id, { rrule: "FREQ=DAILY;COUNT=5" });
+  const bens = await listen(ben);
+  const cys = await listen(cy);
+  await changes(bens);
+  await changes(cys);
+  const at = (scope: string) => `/events/${standup.id}?${new URLSearchParams({ occurrence: "2026-06-17T09:00:00.000Z", scope })}`;
+
+  expect((await api(ana.browser, "PATCH", at("this"), { title: "Demo" })).status).toBe(200);
+  expect(await hears(bens, work.id)).toBe(true);
+  expect(await changes(cys)).toEqual([]);
+
+  expect((await api(ana.browser, "DELETE", at("this"))).status).toBe(204);
+  expect(await hears(bens, work.id)).toBe(true);
+  expect(await hears(cys, work.id)).toBe(true);
+
+  // Saving the series as it is changes nothing anyone hears of.
+  await changes(bens);
+  expect((await api(ana.browser, "PATCH", `/events/${standup.id}`, { title: "Review" })).status).toBe(200);
+  expect(await changes(bens)).toEqual([]);
+});

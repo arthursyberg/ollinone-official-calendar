@@ -74,6 +74,7 @@ test("an event created without a calendar lands in the default calendar with sen
     description: "",
     showAs: "busy",
     visibility: "default",
+    rrule: null,
     createdBy: { sub, username: "ana" },
   });
 });

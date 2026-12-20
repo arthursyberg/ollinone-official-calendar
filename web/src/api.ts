@@ -68,8 +68,35 @@ export interface CalendarEvent {
   description: string;
   showAs: ShowAs;
   visibility: Visibility;
+  /** The iCalendar RRULE of a repeating event (`FREQ=WEEKLY;BYDAY=MO`), null for a one-off. */
+  rrule: string | null;
   /** Who created it; null once they were erased ("deleted user"). */
   createdBy: Person | null;
+  /** Set when this is one occurrence of a repeating event: the start its rule gave it, which names it. */
+  originalStart?: string;
+  /**
+   * A whole repeating event's cancelled and changed occurrences (not on one
+   * occurrence). Sent back unchanged, they put the series back as it was.
+   */
+  exceptions?: { originalStart: string; cancelled: boolean; changes: Record<string, unknown> }[];
+}
+
+/** Which occurrences of a repeating event an edit or delete means. */
+export type Scope = "this" | "following" | "all";
+
+/** One occurrence of a repeating event and the scope of a change to it. */
+export interface OccurrenceTarget {
+  occurrence: string;
+  scope: Scope;
+}
+
+/** A key unique among a range's occurrences (one repeating event has many). */
+export function occurrenceKey(o: Occurrence): string {
+  return o.originalStart ? `${o.eventId}@${o.originalStart}` : o.eventId;
+}
+
+function eventPath(id: string, query?: Record<string, string>): string {
+  return `/events/${encodeURIComponent(id)}${query ? `?${new URLSearchParams(query)}` : ""}`;
 }
 
 export interface Occurrence {
@@ -84,6 +111,8 @@ export interface Occurrence {
   location: string;
   showAs: ShowAs;
   visibility: Visibility;
+  /** For an occurrence of a repeating event: the start its rule gave it (pass it to `api.event` and edits). */
+  originalStart?: string;
   /** The User may see only that this time is busy: no title, location or eventId. */
   busyOnly?: true;
 }
@@ -194,11 +223,15 @@ export const api = {
       // Busy blocks come without id or title: give them a key and a label every view can show.
       r.occurrences.map((o, i) => (o.busyOnly ? { ...o, eventId: `busy-${i}`, title: t("event.busy") } : o)),
     ),
-  event: (id: string) => call<CalendarEvent>("GET", `/events/${encodeURIComponent(id)}`),
+  /** An event, or with `occurrence` one occurrence of a repeating event. */
+  event: (id: string, occurrence?: string) => call<CalendarEvent>("GET", eventPath(id, occurrence ? { occurrence } : undefined)),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
-  updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
-  duplicateEvent: (id: string) => call<CalendarEvent>("POST", `/events/${encodeURIComponent(id)}/duplicate`, {}),
-  deleteEvent: (id: string) => call<void>("DELETE", `/events/${encodeURIComponent(id)}`),
+  /** With a target, changes that occurrence of a repeating event, it and the following ones, or all. */
+  updateEvent: (id: string, changes: EventInput, target?: OccurrenceTarget) =>
+    call<CalendarEvent>("PATCH", eventPath(id, target && { ...target }), changes),
+  /** Copies the event (a repeating one whole). */
+  duplicateEvent: (id: string) => call<CalendarEvent>("POST", `${eventPath(id)}/duplicate`, {}),
+  deleteEvent: (id: string, target?: OccurrenceTarget) => call<void>("DELETE", eventPath(id, target && { ...target })),
   updateMe: (changes: { timeZone: string }) => call<Me>("PATCH", "/me", changes),
   shares: (calendarId: string) =>
     call<{ shares: Share[] }>("GET", `/calendars/${encodeURIComponent(calendarId)}/shares`).then((r) => r.shares),
