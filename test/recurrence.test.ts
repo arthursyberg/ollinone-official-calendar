@@ -427,6 +427,42 @@ test("one occurrence can't take its own rule, and edits need a scope and an occu
   expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(3), day(4), day(5)]);
 });
 
+test("a viewer sees a private occurrence only as busy, a free/busy recipient sees bare busy blocks, and neither may edit", async () => {
+  const event = await standup();
+  await api("PATCH", at(event.id, day(2), "this"), { visibility: "private", title: "Doctor" });
+  const [own] = JSON.parse((await api("GET", "/calendars")).body).calendars;
+  const as = async (username: string, role: string) => {
+    hub.addUser(username);
+    const browser = calendar.browser();
+    await signIn(calendar, hub, browser, username);
+    const res = await api("POST", `/calendars/${own.id}/shares`, { username, role });
+    expect(res.status).toBe(200);
+    return (method: string, path: string, body?: unknown) => browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
+  };
+  const bo = await as("bo", "viewer");
+  const cy = await as("cy", "freebusy");
+  const list = async (call: typeof api) => JSON.parse((await call("GET", `/occurrences?${new URLSearchParams({ start: JUNE[0], end: JUNE[1], timeZone: "UTC" })}`)).body).occurrences;
+
+  const viewed = await list(bo);
+  expect(viewed.map((o: Record<string, unknown>) => [o.title, o.busyOnly ?? false])).toEqual([
+    ["Standup", false],
+    ["", true],
+    ["Standup", false],
+    ["Standup", false],
+    ["Standup", false],
+  ]);
+  expect(viewed[1]).not.toHaveProperty("originalStart");
+  expect((await bo("GET", at(event.id, day(2)))).status).toBe(404);
+  expect((await bo("GET", at(event.id, day(3)))).status).toBe(200);
+  expect((await bo("DELETE", at(event.id, day(3), "this"))).status).toBe(403);
+
+  const blocks = await list(cy);
+  expect(blocks).toHaveLength(5);
+  for (const block of blocks) expect(block).toMatchObject({ eventId: "", title: "", busyOnly: true });
+  for (const block of blocks) expect(block).not.toHaveProperty("originalStart");
+  expect((await cy("PATCH", at(event.id, day(3), "all"), { title: "x" })).status).toBe(404);
+});
+
 test("one occurrence of an all-day series is named by its date", async () => {
   const event = await create({ title: "Bins", allDay: true, start: "2026-06-01", end: "2026-06-02", timeZone: "UTC", rrule: "FREQ=WEEKLY" });
   expect((await api("DELETE", at(event.id, "2026-06-08", "this"))).status).toBe(204);
