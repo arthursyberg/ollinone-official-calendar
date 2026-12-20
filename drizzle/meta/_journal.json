@@ -54,8 +54,15 @@
     {
       "idx": 7,
       "version": "7",
-      "when": 1797757181566,
-      "tag": "0007_recurrence",
+      "when": 1797756863271,
+      "tag": "0007_tasks",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797758507834,
+      "tag": "0008_recurrence",
       "breakpoints": true
     }
   ]

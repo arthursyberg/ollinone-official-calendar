@@ -1,16 +1,36 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgendaView } from "./AgendaView.tsx";
-import { api, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type Scope, type ViewSettings } from "./api.ts";
+import {
+  api,
+  canEditEvents,
+  offlineState,
+  type CalendarEvent,
+  type CalendarInfo,
+  type CalendarInput,
+  type EventInput,
+  type Occurrence,
+  type OccurrenceTarget,
+  type Scope,
+  type Task,
+  type TaskInput,
+  type ViewSettings,
+} from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
 import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
+import { useEventDrag, withPreview } from "./eventDrag.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { ScopeDialog } from "./ScopeDialog.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
+import { TaskDialog, type TaskDialogTarget } from "./TaskDialog.tsx";
+import type { TaskProps } from "./TaskItem.tsx";
+import { TaskList } from "./TaskList.tsx";
 import { SharedCalendarDialog } from "./SharedCalendarDialog.tsx";
+import { StatusBar } from "./StatusBar.tsx";
+import { undoable, type Change } from "./undo.ts";
 import { parseView, periodName, step, viewName, viewRange, VIEWS, viewTitle, type ViewKind } from "./views.ts";
 import { WeekView } from "./WeekView.tsx";
 import { YearView } from "./YearView.tsx";
@@ -50,6 +70,7 @@ export function App({ boot }: { boot: Boot }) {
   // Local midnight of that day depends on the zone.
   const date = useMemo(() => parseIsoDate(place.date)!, [place.date, timeZone]);
   const [now, setNow] = useState(() => new Date());
+  const offline = useSyncExternalStore(offlineState.subscribe, offlineState.get);
   const [settings, setSettings] = useState<ViewSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** The User's calendars, in their order. */
@@ -58,10 +79,23 @@ export function App({ boot }: { boot: Boot }) {
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [calendarDialog, setCalendarDialog] = useState<CalendarDialogTarget | null>(null);
+  /** Tasks due in the shown range, and every task (the sidebar lists the undated ones). */
+  const [rangeTasks, setRangeTasks] = useState<Task[]>([]);
+  const [allTasks, setAllTasks] = useState<Task[]>([]);
+  const [taskDialog, setTaskDialog] = useState<TaskDialogTarget | null>(null);
   /** An event shown read-only (the User views its shared calendar). */
   const [details, setDetails] = useState<CalendarEvent | null>(null);
   /** The question "which occurrences?" while it's open, and how to answer it. */
   const [scopeQuestion, setScopeQuestion] = useState<ScopeQuestion | null>(null);
+
+  /** The User's last change, which Undo reverts, and what the status bar says. */
+  const [lastChange, setLastChange] = useState<Change | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  function record(change: Change) {
+    setLastChange(change);
+    setStatus(change.message);
+  }
 
   const reloadCalendars = useCallback(async () => setCalendarList(await api.calendars()), []);
 
@@ -88,13 +122,64 @@ export function App({ boot }: { boot: Boot }) {
     if (rangeStart === undefined || rangeEnd === undefined) return;
     // Paging quickly can answer out of order: keep only the newest request's answer.
     const request = ++latest.current;
-    const result = await api.occurrences(new Date(rangeStart), new Date(rangeEnd), timeZone);
+    let result: Occurrence[];
+    try {
+      result = await api.occurrences(new Date(rangeStart), new Date(rangeEnd), timeZone);
+    } catch (error) {
+      // Offline with no copy of this range: show it empty rather than the last range's events.
+      if (request === latest.current) setOccurrences([]);
+      throw error;
+    }
     if (request === latest.current) setOccurrences(result);
   }, [rangeStart, rangeEnd, timeZone]);
 
   useEffect(() => {
     reload();
   }, [reload]);
+
+  const latestTasks = useRef(0);
+  const reloadTasks = useCallback(async () => {
+    if (rangeStart === undefined || rangeEnd === undefined) return;
+    const request = ++latestTasks.current;
+    const due = { from: isoDate(new Date(rangeStart)), to: isoDate(new Date(rangeEnd)) };
+    let inRange: Task[], all: Task[];
+    try {
+      [inRange, all] = await Promise.all([api.tasks(due), api.tasks()]);
+    } catch (error) {
+      // Offline with no copy of this range: show no tasks rather than the last range's.
+      if (request === latestTasks.current) setRangeTasks([]);
+      throw error;
+    }
+    if (request !== latestTasks.current) return;
+    setRangeTasks(inRange);
+    setAllTasks(all);
+  }, [rangeStart, rangeEnd]);
+
+  useEffect(() => {
+    reloadTasks();
+  }, [reloadTasks]);
+
+  const drag = useEventDrag({
+    async onCommit(occurrence, start, end) {
+      try {
+        const times = { start: start.toISOString(), end: end.toISOString() };
+        if (occurrence.originalStart) {
+          // One occurrence of a repeating event: which ones move?
+          const scope = await askScope("edit");
+          if (scope) await changeOccurrence(occurrence.eventId, times, { occurrence: occurrence.originalStart, scope }, "Event moved");
+        } else {
+          const before = await api.event(occurrence.eventId);
+          await api.updateEvent(occurrence.eventId, times);
+          record(undoable.edited(before, "Event moved"));
+        }
+      } catch {
+        setStatus("Couldn't move the event.");
+      } finally {
+        await reload();
+        drag.clearPreview();
+      }
+    },
+  });
 
   useEffect(() => {
     const onPop = () => setPlace(placeFromUrl());
@@ -146,17 +231,32 @@ export function App({ boot }: { boot: Boot }) {
     );
   }
 
+  /**
+   * Changes occurrences of a repeating event, remembering the whole series
+   * as it was (and the series "following" splits off) for Undo.
+   */
+  async function changeOccurrence(id: string, changes: EventInput, target: OccurrenceTarget, message: string) {
+    const series = await api.event(id);
+    const changed = await api.updateEvent(id, changes, target);
+    record(undoable.edited(series, message, changed.id !== id ? changed : undefined));
+  }
+
   async function save(fields: EventInput) {
     if (!dialog) return;
-    if (dialog.kind === "new") await api.createEvent(fields);
-    else if (dialog.event.originalStart) {
+    if (dialog.kind === "new") {
+      record(undoable.created(await api.createEvent(fields)));
+    } else if (dialog.event.originalStart) {
       // One occurrence of a repeating event: which ones does the change
-      // mean? A new rule can't apply to this one occurrence alone.
-      const scope = await askScope("edit", fields.rrule === dialog.event.rrule);
+      // mean? A new rule or calendar can't apply to one occurrence alone.
+      const { rrule, calendarId, ...rest } = fields;
+      const seriesWide = rrule !== dialog.event.rrule || (calendarId !== undefined && calendarId !== dialog.event.calendarId);
+      const scope = await askScope("edit", !seriesWide);
       if (!scope) return;
-      const { rrule, ...rest } = fields;
-      await api.updateEvent(dialog.event.id, scope === "this" ? rest : { ...rest, rrule }, { occurrence: dialog.event.originalStart, scope });
-    } else await api.updateEvent(dialog.event.id, fields);
+      await changeOccurrence(dialog.event.id, scope === "this" ? rest : fields, { occurrence: dialog.event.originalStart, scope }, "Event saved");
+    } else {
+      await api.updateEvent(dialog.event.id, fields);
+      record(undoable.edited(dialog.event));
+    }
     setDialog(null);
     await reload();
   }
@@ -166,8 +266,13 @@ export function App({ boot }: { boot: Boot }) {
     if (dialog.event.originalStart) {
       const scope = await askScope("delete");
       if (!scope) return;
+      const series = await api.event(dialog.event.id);
       await api.deleteEvent(dialog.event.id, { occurrence: dialog.event.originalStart, scope });
-    } else await api.deleteEvent(dialog.event.id);
+      record(undoable.deleted(series));
+    } else {
+      await api.deleteEvent(dialog.event.id);
+      record(undoable.deleted(dialog.event));
+    }
     setDialog(null);
     await reload();
   }
@@ -176,6 +281,43 @@ export function App({ boot }: { boot: Boot }) {
     const me = await api.updateMe({ timeZone: zone });
     setZone(me.timeZone);
   }
+
+  async function duplicate() {
+    if (dialog?.kind !== "edit") return;
+    const copy = await api.duplicateEvent(dialog.event.id);
+    record(undoable.created(copy, "Event duplicated"));
+    // Open the copy, to change what differs.
+    setDialog({ kind: "edit", event: copy });
+    await reload();
+  }
+
+  async function undo() {
+    const change = lastChange;
+    if (!change) return;
+    setLastChange(null);
+    try {
+      await change.revert();
+      setStatus("Change undone");
+    } catch {
+      setStatus("Couldn't undo.");
+    }
+    await reload();
+  }
+
+  // Ctrl+Z (Cmd+Z) undoes, unless the User is typing or a dialog is open.
+  const undoKey = useRef<(() => void) | undefined>(undefined);
+  undoKey.current = dialog || calendarDialog || taskDialog || details || settingsOpen ? undefined : undo;
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+      if (!undoKey.current) return;
+      e.preventDefault();
+      undoKey.current();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   async function saveSettings(changes: ViewSettings) {
     setSettings(await api.updateSettings(changes));
@@ -220,7 +362,38 @@ export function App({ boot }: { boot: Boot }) {
     await Promise.all([reloadCalendars(), reload()]);
   }
 
+  async function toggleTask(task: Task, completed: boolean) {
+    const mark = (list: Task[]) => list.map((t) => (t.id === task.id ? { ...t, completed } : t));
+    setRangeTasks(mark);
+    setAllTasks(mark);
+    try {
+      await api.updateTask(task.id, { completed });
+    } finally {
+      await reloadTasks();
+    }
+  }
+
+  async function saveTask(fields: TaskInput) {
+    if (!taskDialog) return;
+    if (taskDialog.kind === "new") await api.createTask(fields);
+    else await api.updateTask(taskDialog.task.id, fields);
+    setTaskDialog(null);
+    await reloadTasks();
+  }
+
+  async function deleteTask() {
+    if (taskDialog?.kind !== "edit") return;
+    await api.deleteTask(taskDialog.task.id);
+    setTaskDialog(null);
+    await reloadTasks();
+  }
+
+  const openTask = (task: Task) => setTaskDialog({ kind: "edit", task });
+  const taskProps: TaskProps = { tasks: rangeTasks, onToggle: toggleTask, onOpen: openTask };
   const openDay = (day: Date) => goTo(day, "day");
+  const startDrag: typeof drag.onEventPointerDown = (e, occurrence) => {
+    if (canEditEvents(calendars.get(occurrence.calendarId))) drag.onEventPointerDown(e, occurrence);
+  };
   const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
   const period = settings ? periodName(view, settings) : "";
 
@@ -259,6 +432,11 @@ export function App({ boot }: { boot: Boot }) {
           </form>
         </div>
       </header>
+      {offline && (
+        <p className="offline" role="status">
+          You're offline: showing the copy saved on this device. Changes can't be saved until you're back online.
+        </p>
+      )}
       <div className="body">
         <aside className="sidebar">
           {settings && <MiniMonth date={date} weekStart={settings.weekStart} today={now} onPick={(d) => goTo(d)} />}
@@ -269,6 +447,7 @@ export function App({ boot }: { boot: Boot }) {
             onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
             onNew={() => setCalendarDialog({ kind: "new" })}
           />
+          <TaskList tasks={allTasks} onToggle={toggleTask} onOpen={openTask} onNew={() => setTaskDialog({ kind: "new", dueDate: null })} />
         </aside>
         <main>
           {settings && range && (view === "day" || view === "week" || view === "custom") && (
@@ -279,10 +458,12 @@ export function App({ boot }: { boot: Boot }) {
               settings={settings}
               timeZone={timeZone}
               now={now}
-              occurrences={shown}
+              occurrences={withPreview(shown, drag.preview)}
               calendars={calendars}
               onCreate={create}
               onOpen={open}
+              taskProps={taskProps}
+              onEventPointerDown={startDrag}
             />
           )}
           {settings && range && view === "month" && (
@@ -291,21 +472,24 @@ export function App({ boot }: { boot: Boot }) {
               month={date}
               settings={settings}
               now={now}
-              occurrences={shown}
+              occurrences={withPreview(shown, drag.preview)}
               calendars={calendars}
               onOpenDay={openDay}
               onOpen={open}
               onCreate={create}
+              taskProps={taskProps}
+              onEventPointerDown={startDrag}
             />
           )}
           {settings && view === "year" && (
             <YearView year={yearOf(date)} settings={settings} now={now} occurrences={shown} onOpenDay={openDay} />
           )}
           {range && view === "agenda" && (
-            <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} />
+            <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} taskProps={taskProps} />
           )}
         </main>
       </div>
+      <StatusBar message={status} onUndo={lastChange ? undo : undefined} onDismiss={() => setStatus(null)} />
       {settingsOpen && settings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setSettingsOpen(false)} />}
       {calendarDialog?.kind === "edit" && calendarDialog.calendar.role !== "owner" && (
         <SharedCalendarDialog
@@ -326,13 +510,24 @@ export function App({ boot }: { boot: Boot }) {
           onClose={() => setCalendarDialog(null)}
         />
       )}
+      {taskDialog && (
+        <TaskDialog
+          key={taskDialog.kind === "edit" ? taskDialog.task.id : "new"}
+          target={taskDialog}
+          onSave={saveTask}
+          onDelete={taskDialog.kind === "edit" ? deleteTask : undefined}
+          onClose={() => setTaskDialog(null)}
+        />
+      )}
       {dialog && (
         <EventDialog
           key={dialog.kind === "edit" ? `${dialog.event.id}@${dialog.event.originalStart ?? ""}` : "new"}
           target={dialog}
           timeZone={timeZone}
+          calendars={calendarList.filter(canEditEvents)}
           onSave={save}
           onDelete={dialog.kind === "edit" ? remove : undefined}
+          onDuplicate={dialog.kind === "edit" ? duplicate : undefined}
           onClose={() => setDialog(null)}
           me={boot.user.sub}
         />

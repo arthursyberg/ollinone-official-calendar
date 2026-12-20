@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { ApiError, personName, type CalendarEvent, type EventInput, type ShowAs, type Visibility } from "./api.ts";
+import { ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
 import { repeatFromRule, ruleFromRepeat } from "./recurrence.ts";
 import { RepeatFields } from "./RepeatFields.tsx";
@@ -10,9 +10,13 @@ interface Props {
   target: DialogTarget;
   /** Where new events are written: the User's zone. */
   timeZone: string;
+  /** The calendars the event can be put in (those the User can edit), in the User's order. */
+  calendars: CalendarInfo[];
   /** Saves the fields; rejects with an ApiError to keep the dialog open. */
   onSave(fields: EventInput): Promise<void>;
   onDelete?(): Promise<void>;
+  /** Copies the saved event (not unsaved changes in the dialog). */
+  onDuplicate?(): Promise<void>;
   onClose(): void;
   /** The signed-in User's sub: an event someone else created says who. */
   me?: string;
@@ -20,10 +24,11 @@ interface Props {
 
 /**
  * Creates or edits one event: title, time (all-day dates, or a start and an
- * end each in its own zone), location, description, busy/free, visibility.
- * All-day dates are shown last day included; the API's end is the day after.
+ * end each in its own zone), calendar, location, description, busy/free,
+ * visibility. All-day dates are shown last day included; the API's end is
+ * the day after.
  */
-export function EventDialog({ target, timeZone, onSave, onDelete, onClose, me }: Props) {
+export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onDuplicate, onClose, me }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const initial = target.kind === "edit" ? target.event : null;
@@ -39,6 +44,7 @@ export function EventDialog({ target, timeZone, onSave, onDelete, onClose, me }:
     if (!initial) return toLocalInput((target as { end: Date }).end, endZone);
     return initial.allDay ? `${addDaysToIso(initial.end, -1)}T10:00` : toLocalInput(new Date(initial.end), initial.endTimeZone);
   });
+  const [calendarId, setCalendarId] = useState(initial?.calendarId ?? calendars.find((c) => c.isDefault)?.id ?? calendars[0]?.id ?? "");
   const [location, setLocation] = useState(initial?.location ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [showAs, setShowAs] = useState<ShowAs>(initial?.showAs ?? "busy");
@@ -79,7 +85,7 @@ export function EventDialog({ target, timeZone, onSave, onDelete, onClose, me }:
     setError(null);
     try {
       const rrule = repeatTouched || !initial ? ruleFromRepeat(repeat, start.slice(0, 10)) : initial.rrule;
-      await onSave({ title, ...when, location, description, showAs, visibility, rrule });
+      await onSave({ title, ...when, ...(calendarId ? { calendarId } : {}), location, description, showAs, visibility, rrule });
     } catch (err) {
       setError(
         err instanceof ApiError && err.code === "invalid_event" ? "Check the event's details and how it repeats." : "Couldn't save. Try again.",
@@ -98,6 +104,17 @@ export function EventDialog({ target, timeZone, onSave, onDelete, onClose, me }:
     } catch {
       setError("Couldn't delete. Try again.");
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function duplicate() {
+    if (!onDuplicate) return;
+    setBusy(true);
+    try {
+      await onDuplicate();
+    } catch {
+      setError("Couldn't duplicate. Try again.");
       setBusy(false);
     }
   }
@@ -166,6 +183,16 @@ export function EventDialog({ target, timeZone, onSave, onDelete, onClose, me }:
           }}
         />
         <label>
+          Calendar
+          <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>
+            {calendars.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           Location
           <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={1000} />
         </label>
@@ -200,6 +227,11 @@ export function EventDialog({ target, timeZone, onSave, onDelete, onClose, me }:
           {onDelete && (
             <button type="button" className="danger" onClick={remove} disabled={busy}>
               Delete
+            </button>
+          )}
+          {onDuplicate && (
+            <button type="button" onClick={duplicate} disabled={busy}>
+              Duplicate
             </button>
           )}
           <span className="spacer" />

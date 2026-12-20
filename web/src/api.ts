@@ -34,6 +34,11 @@ export interface Share extends Person {
   role: SharedRole;
 }
 
+/** Whether the User may create, change and delete the calendar's events (owners and editors). */
+export function canEditEvents(calendar: CalendarInfo | undefined): boolean {
+  return calendar?.role === "owner" || calendar?.role === "editor";
+}
+
 export interface CalendarInput {
   name?: string;
   color?: string;
@@ -68,6 +73,11 @@ export interface CalendarEvent {
   createdBy: Person | null;
   /** Set when this is one occurrence of a repeating event: the start its rule gave it, which names it. */
   originalStart?: string;
+  /**
+   * A whole repeating event's cancelled and changed occurrences (not on one
+   * occurrence). Sent back unchanged, they put the series back as it was.
+   */
+  exceptions?: { originalStart: string; cancelled: boolean; changes: Record<string, unknown> }[];
 }
 
 /** Which occurrences of a repeating event an edit or delete means. */
@@ -125,6 +135,21 @@ export interface ViewSettings {
   customDays: number;
 }
 
+/** A to-do (src/tasks.ts on the server). Due date and time float with the User: no time zone. */
+export interface Task {
+  id: string;
+  title: string;
+  notes: string;
+  /** `YYYY-MM-DD`, or null. */
+  dueDate: string | null;
+  /** `HH:MM`, only with a date. */
+  dueTime: string | null;
+  completed: boolean;
+  completedAt: string | null;
+}
+
+export type TaskInput = Partial<Pick<Task, "title" | "notes" | "dueDate" | "dueTime" | "completed">>;
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -135,13 +160,42 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Offline: the last answer came from the service worker's copy
+ * (web/public/sw.js marks those) or couldn't be had at all.
+ */
+let offline = false;
+const offlineListeners = new Set<() => void>();
+
+function setOffline(value: boolean) {
+  if (value === offline) return;
+  offline = value;
+  for (const listener of offlineListeners) listener();
+}
+
+/** For `useSyncExternalStore`: whether Calendar is showing its offline copy. */
+export const offlineState = {
+  subscribe(listener: () => void) {
+    offlineListeners.add(listener);
+    return () => offlineListeners.delete(listener);
+  },
+  get: () => offline,
+};
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "same-origin",
-  });
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
+    });
+  } catch {
+    setOffline(true);
+    throw new ApiError(0, "offline");
+  }
+  setOffline(res.headers.has("x-calendar-offline"));
   if (res.status === 401) {
     // The session ended: reloading sends the browser through sign-in.
     window.location.reload();
@@ -170,8 +224,11 @@ export const api = {
   /** An event, or with `occurrence` one occurrence of a repeating event. */
   event: (id: string, occurrence?: string) => call<CalendarEvent>("GET", eventPath(id, occurrence ? { occurrence } : undefined)),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
+  /** With a target, changes that occurrence of a repeating event, it and the following ones, or all. */
   updateEvent: (id: string, changes: EventInput, target?: OccurrenceTarget) =>
     call<CalendarEvent>("PATCH", eventPath(id, target && { ...target }), changes),
+  /** Copies the event (a repeating one whole). */
+  duplicateEvent: (id: string) => call<CalendarEvent>("POST", `${eventPath(id)}/duplicate`, {}),
   deleteEvent: (id: string, target?: OccurrenceTarget) => call<void>("DELETE", eventPath(id, target && { ...target })),
   updateMe: (changes: { timeZone: string }) => call<Me>("PATCH", "/me", changes),
   shares: (calendarId: string) =>
@@ -187,4 +244,10 @@ export const api = {
   people: (q: string) => call<{ people: Person[] }>("GET", `/people?${new URLSearchParams({ q })}`).then((r) => r.people),
   settings: () => call<ViewSettings>("GET", "/settings"),
   updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
+  /** Every task, or with `from`/`to` (`YYYY-MM-DD`, half-open) only those due then. */
+  tasks: (due?: { from: string; to: string }) =>
+    call<{ tasks: Task[] }>("GET", `/tasks${due ? `?${new URLSearchParams(due)}` : ""}`).then((r) => r.tasks),
+  createTask: (input: TaskInput) => call<Task>("POST", "/tasks", input),
+  updateTask: (id: string, changes: TaskInput) => call<Task>("PATCH", `/tasks/${encodeURIComponent(id)}`, changes),
+  deleteTask: (id: string) => call<void>("DELETE", `/tasks/${encodeURIComponent(id)}`),
 };
