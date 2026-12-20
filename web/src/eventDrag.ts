@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { isBanner } from "./all-day.ts";
-import type { Occurrence } from "./api.ts";
+import { occurrenceKey, type Occurrence } from "./api.ts";
 import { addDaysToIso, MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.ts";
 
 /**
@@ -22,7 +22,7 @@ import { addDaysToIso, MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.
  * wherever they are; all-day ones keep their `YYYY-MM-DD` dates.
  *
  * The keyboard does the same: an editable event element carries
- * `data-event-id`, and with it focused the arrow keys move it (Up/Down
+ * `data-occurrence-key` (`occurrenceKey`), and with it focused the arrow keys move it (Up/Down
  * 15 minutes in a time column, a week elsewhere; Left/Right a day) and
  * Shift+Up/Down changes its length (time columns only). Each press is
  * committed, and focus follows the event when it moves to another day.
@@ -33,7 +33,8 @@ const THRESHOLD_PX = 4;
 
 /** New times, as occurrences carry them: instants, or dates for all-day events. */
 export interface DragPreview {
-  eventId: string;
+  /** The `occurrenceKey` of the occurrence being dragged (one repeating event has many). */
+  key: string;
   start: string;
   end: string;
 }
@@ -51,8 +52,8 @@ interface Gesture {
 interface Options {
   /** The User released a drag (or pressed a key) that changed the event's times (as `DragPreview` has them). */
   onCommit(occurrence: Occurrence, start: string, end: string): Promise<void>;
-  /** The occurrence of an event the User may change, by event id; undefined for any other. */
-  editable(eventId: string): Occurrence | undefined;
+  /** The occurrence the User may change, by `occurrenceKey`; undefined for any other. */
+  editable(key: string): Occurrence | undefined;
 }
 
 export function useEventDrag({ onCommit, editable }: Options) {
@@ -78,7 +79,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
   useEffect(() => {
     const id = focused.current;
     if (!id) return;
-    const el = document.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`);
+    const el = document.querySelector<HTMLElement>(`[data-occurrence-key="${CSS.escape(id)}"]`);
     if (el && document.activeElement !== el) el.focus();
   });
 
@@ -146,12 +147,12 @@ export function useEventDrag({ onCommit, editable }: Options) {
       if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
       const step = ({ ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 } as Record<string, number>)[e.key];
       if (step === undefined) return;
-      const el = (e.target as HTMLElement | null)?.closest?.<HTMLElement>("[data-event-id]");
-      const found = el ? find.current(el.dataset.eventId!) : undefined;
+      const el = (e.target as HTMLElement | null)?.closest?.<HTMLElement>("[data-occurrence-key]");
+      const found = el ? find.current(el.dataset.occurrenceKey!) : undefined;
       if (!el || !found) return;
       // Presses before the last one is saved build on it.
       const pending = latestPreview.current;
-      const occurrence = pending?.eventId === found.eventId ? { ...found, start: pending.start, end: pending.end } : found;
+      const occurrence = pending?.key === occurrenceKey(found) ? { ...found, start: pending.start, end: pending.end } : found;
       const timeGrid = !isBanner(occurrence) && el.closest("[data-time-grid]") !== null;
       const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
       let next: DragPreview;
@@ -165,7 +166,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
       }
       e.preventDefault();
       if (same(next, occurrence)) return;
-      focused.current = found.eventId;
+      focused.current = occurrenceKey(found);
       save(found, next);
     }
 
@@ -205,7 +206,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
 /** The occurrences with the one being dragged at its preview times. */
 export function withPreview(occurrences: Occurrence[], preview: DragPreview | null): Occurrence[] {
   if (!preview) return occurrences;
-  return occurrences.map((o) => (o.eventId === preview.eventId ? { ...o, start: preview.start, end: preview.end } : o));
+  return occurrences.map((o) => (occurrenceKey(o) === preview.key ? { ...o, start: preview.start, end: preview.end } : o));
 }
 
 /**
@@ -217,9 +218,9 @@ function changed(o: Occurrence, mode: "move" | "resize", days: number, minutes: 
   if (o.allDay) {
     if (mode === "resize") {
       const end = addDaysToIso(o.end, days);
-      return { eventId: o.eventId, start: o.start, end: end > o.start ? end : addDaysToIso(o.start, 1) };
+      return { key: occurrenceKey(o), start: o.start, end: end > o.start ? end : addDaysToIso(o.start, 1) };
     }
-    return { eventId: o.eventId, start: addDaysToIso(o.start, days), end: addDaysToIso(o.end, days) };
+    return { key: occurrenceKey(o), start: addDaysToIso(o.start, days), end: addDaysToIso(o.end, days) };
   }
   const start = new Date(o.start);
   const end = new Date(o.end);
@@ -227,11 +228,11 @@ function changed(o: Occurrence, mode: "move" | "resize", days: number, minutes: 
   if (mode === "resize") {
     const minEnd = new Date(start.getTime() + SNAP_MINUTES * 60_000);
     const moved = shift(end, days, minutes);
-    return { eventId: o.eventId, start: o.start, end: (moved < minEnd ? minEnd : moved).toISOString() };
+    return { key: occurrenceKey(o), start: o.start, end: (moved < minEnd ? minEnd : moved).toISOString() };
   }
   const movedStart = shift(start, days, minutes);
   return {
-    eventId: o.eventId,
+    key: occurrenceKey(o),
     start: movedStart.toISOString(),
     end: new Date(movedStart.getTime() + (end.getTime() - start.getTime())).toISOString(),
   };

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { canEditEvents, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditEvents, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { allDayBars, isBanner } from "./all-day.ts";
 import {
   addDays,
@@ -142,7 +142,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           const place = { gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`, gridRow: line + 1 };
           const color = { background: calendars.get(o.calendarId)?.color ?? "#4f6bed" };
           return (
-            <div key={o.eventId} role="gridcell" className="all-day-cell" style={place}>
+            <div key={occurrenceKey(o)} role="gridcell" className="all-day-cell" style={place}>
               {o.busyOnly ? (
                 <div data-event role="img" className="all-day-event busy" aria-label={t("event.busyAt", { when })} style={color}>
                   {t("event.busy")}
@@ -151,7 +151,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 <button
                   type="button"
                   data-event
-                  data-event-id={editable ? o.eventId : undefined}
+                  data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                   aria-describedby={editable ? "event-keys-help" : undefined}
                   className="all-day-event"
                   aria-label={[title, when, o.location].filter(Boolean).join(", ")}
@@ -220,7 +220,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   if (o.busyOnly) {
                     // Shared as free/busy, or private: nothing to open.
                     return (
-                      <div key={o.eventId} data-event role="img" className="event busy" aria-label={t("event.busyAt", { when: time })} style={place}>
+                      <div key={occurrenceKey(o)} data-event role="img" className="event busy" aria-label={t("event.busyAt", { when: time })} style={place}>
                         <span className="event-title">{t("event.busy")}</span>
                         <span className="event-time">{time}</span>
                       </div>
@@ -228,10 +228,10 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   }
                   return (
                     <button
-                      key={o.eventId}
+                      key={occurrenceKey(o)}
                       type="button"
                       data-event
-                      data-event-id={editable ? o.eventId : undefined}
+                      data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
                       className="event"
                       aria-label={[title, time, o.location].filter(Boolean).join(", ")}
