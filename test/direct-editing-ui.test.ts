@@ -177,6 +177,72 @@ test("clicking an event still opens it", async () => {
   await page.getByRole("dialog", { name: "Edit event" }).waitFor();
 });
 
+test("Duplicate in the event dialog makes a copy and opens it", async () => {
+  await createEvent({ title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await openWeek();
+  await eventBlock("Stand-up").click();
+
+  await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Duplicate" }).click();
+
+  await expect.poll(async () => (await week()).length).toBe(2);
+  const [a, b] = await week();
+  expect(a).toMatchObject({ title: "Stand-up", location: "Room 1", start: "2026-06-16T07:00:00.000Z" });
+  expect(b).toMatchObject({ title: "Stand-up", location: "Room 1", start: "2026-06-16T07:00:00.000Z" });
+  expect(a!.id).not.toBe(b!.id);
+  // The copy is open: changing it leaves the original alone.
+  const dialog = page.getByRole("dialog", { name: "Edit event" });
+  await dialog.getByLabel("Title").fill("Retro");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect.poll(async () => (await week()).map((e) => e.title)).toEqual(["Retro", "Stand-up"]);
+});
+
+test("undo removes a duplicate", async () => {
+  await createEvent({ title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await openWeek();
+  await eventBlock("Stand-up").click();
+  const dialog = page.getByRole("dialog", { name: "Edit event" });
+  await dialog.getByRole("button", { name: "Duplicate" }).click();
+  await expect.poll(async () => (await week()).length).toBe(2);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await undoButton().click();
+
+  await expect.poll(async () => (await week()).length).toBe(1);
+});
+
+test("the event dialog moves an event to another calendar, and undo moves it back", async () => {
+  const work = JSON.parse((await api("POST", "/calendars", { name: "Work", color: "#0b8043" })).body) as { id: string };
+  const { id, calendarId: personal } = await createEvent({ title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await openWeek();
+  await eventBlock("Stand-up").click();
+  const dialog = page.getByRole("dialog", { name: "Edit event" });
+
+  await dialog.getByLabel("Calendar").selectOption({ label: "Work" });
+  await dialog.getByRole("button", { name: "Save" }).click();
+
+  await expect.poll(async () => (await readEvent(id))?.calendarId).toBe(work.id);
+  // Drawn in the new calendar's color.
+  await expect
+    .poll(() => eventBlock("Stand-up").evaluate((el) => getComputedStyle(el).backgroundColor))
+    .toBe("rgb(11, 128, 67)");
+
+  await undoButton().click();
+
+  await expect.poll(async () => (await readEvent(id))?.calendarId).toBe(personal);
+});
+
+test("a new event can be put in a chosen calendar", async () => {
+  const work = JSON.parse((await api("POST", "/calendars", { name: "Work" })).body) as { id: string };
+  await openWeek();
+  await page.mouse.click(await centerX("2026-06-16"), (await yAt("2026-06-16", "10:00")) + 5);
+  const dialog = page.getByRole("dialog", { name: "New event" });
+  await dialog.getByLabel("Title").fill("Dentist");
+  await dialog.getByLabel("Calendar").selectOption({ label: "Work" });
+  await dialog.getByRole("button", { name: "Save" }).click();
+
+  await expect.poll(async () => (await week()).map((e) => e.calendarId)).toEqual([work.id]);
+});
+
 /** The Undo button in the status bar after a change. */
 function undoButton(): Locator {
   return page.getByRole("status").getByRole("button", { name: "Undo" });
