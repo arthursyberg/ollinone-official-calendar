@@ -82,3 +82,59 @@ test("a time zone the runtime doesn't know is refused", async () => {
   }
   expect((await me(ana)).timeZone).toBe("UTC");
 });
+
+async function createEvent(browser: Browser, event: Record<string, unknown>) {
+  const res = await api(browser, "POST", "/events", event);
+  expect(res.status).toBe(201);
+  return JSON.parse(res.body) as Record<string, unknown> & { id: string };
+}
+
+async function occurrences(browser: Browser, range: Record<string, string>) {
+  const res = await api(browser, "GET", `/occurrences?${new URLSearchParams(range)}`);
+  expect(res.status).toBe(200);
+  return JSON.parse(res.body).occurrences as Record<string, unknown>[];
+}
+
+const flight = {
+  title: "Flight to London",
+  // 18:00 in Chicago (CDT, UTC-5) to 08:00 next morning in London (BST, UTC+1).
+  start: "2026-06-16T18:00:00-05:00",
+  end: "2026-06-17T08:00:00+01:00",
+  timeZone: "America/Chicago",
+  endTimeZone: "Europe/London",
+};
+
+test("an event's start and end can be in different zones", async () => {
+  await start();
+  const ana = await signedIn("ana");
+
+  const created = await createEvent(ana, flight);
+
+  expect(created).toMatchObject({
+    start: "2026-06-16T23:00:00.000Z",
+    end: "2026-06-17T07:00:00.000Z",
+    timeZone: "America/Chicago",
+    endTimeZone: "Europe/London",
+  });
+  const res = await api(ana, "GET", `/events/${created.id}`);
+  expect(JSON.parse(res.body)).toMatchObject({ timeZone: "America/Chicago", endTimeZone: "Europe/London" });
+  const week = { start: "2026-06-15T00:00:00Z", end: "2026-06-22T00:00:00Z", timeZone: "UTC" };
+  expect(await occurrences(ana, week)).toMatchObject([{ timeZone: "America/Chicago", endTimeZone: "Europe/London" }]);
+});
+
+test("without an end zone the end is in the start's zone, and changing the zone alone moves both", async () => {
+  await start();
+  const ana = await signedIn("ana");
+
+  const created = await createEvent(ana, { ...flight, endTimeZone: undefined });
+  expect(created).toMatchObject({ timeZone: "America/Chicago", endTimeZone: "America/Chicago" });
+
+  const res = await api(ana, "PATCH", `/events/${created.id}`, { timeZone: "Europe/Prague" });
+  expect(JSON.parse(res.body)).toMatchObject({ timeZone: "Europe/Prague", endTimeZone: "Europe/Prague" });
+
+  const both = await api(ana, "PATCH", `/events/${created.id}`, { endTimeZone: "Asia/Tokyo" });
+  expect(JSON.parse(both.body)).toMatchObject({ timeZone: "Europe/Prague", endTimeZone: "Asia/Tokyo" });
+
+  const bad = await api(ana, "PATCH", `/events/${created.id}`, { endTimeZone: "Mars/Olympus" });
+  expect(bad.status).toBe(400);
+});

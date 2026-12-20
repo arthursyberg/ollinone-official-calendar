@@ -114,6 +114,14 @@ export const events = pgTable(
     startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
     timeZone: text("time_zone").notNull(),
+    /** The IANA zone the end was written in (a flight lands in another zone); usually `timeZone`. */
+    endTimeZone: text("end_time_zone").notNull(),
+    /**
+     * An all-day event spans whole dates wherever it is viewed: `starts_at`
+     * and `ends_at` hold its first date and the date after its last at
+     * 00:00 UTC.
+     */
+    allDay: boolean("all_day").notNull().default(false),
     location: text("location").notNull().default(""),
     description: text("description").notNull().default(""),
     /** `busy` or `free`: whether the event blocks time in free/busy. */

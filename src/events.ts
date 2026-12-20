@@ -5,7 +5,7 @@ import type { Clock } from "./clock.ts";
 import { events } from "./db/schema.ts";
 import { expandOccurrences, type EventRecord, type Occurrence, type OccurrenceRange } from "./occurrences.ts";
 import type { User } from "./sessions.ts";
-import { canonicalTimeZone, parseInstant } from "./time.ts";
+import { canonicalTimeZone, DAY_MS, parseDate, parseInstant } from "./time.ts";
 
 /**
  * Events: creating, reading, editing and deleting them, and the
@@ -33,7 +33,15 @@ export interface NewEvent extends Omit<Event, "id" | "calendarId"> {
   calendarId?: string;
 }
 
-export type EventChanges = Partial<Omit<Event, "id" | "calendarId">>;
+/**
+ * Changes to an event. `start` and `end` of an all-day event are dates
+ * (00:00 UTC, see `EventRecord`); `dates` says which of the given times
+ * were written as dates, which must match whether the edited event is
+ * all-day (checked by `applyChanges`).
+ */
+export type EventChanges = Partial<Omit<Event, "id" | "calendarId">> & {
+  dates?: { start?: boolean; end?: boolean };
+};
 
 const MAX = { title: 1000, location: 1000, description: 20_000 };
 
@@ -50,17 +58,26 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
     if (typeof value !== "string" || value.length > MAX[field]) return { ok: false };
     changes[field] = value;
   }
+  if (b.allDay !== undefined) {
+    if (typeof b.allDay !== "boolean") return { ok: false };
+    changes.allDay = b.allDay;
+  }
   for (const field of ["start", "end"] as const) {
     if (b[field] === undefined) continue;
-    const date = parseInstant(b[field]);
-    if (!date) return { ok: false };
-    changes[field] = date;
+    const date = parseDate(b[field]);
+    const time = date ?? parseInstant(b[field]);
+    if (!time) return { ok: false };
+    changes[field] = time;
+    changes.dates = { ...changes.dates, [field]: date !== null };
   }
-  if (b.timeZone !== undefined) {
-    const zone = canonicalTimeZone(b.timeZone);
+  for (const field of ["timeZone", "endTimeZone"] as const) {
+    if (b[field] === undefined) continue;
+    const zone = canonicalTimeZone(b[field]);
     if (!zone) return { ok: false };
-    changes.timeZone = zone;
+    changes[field] = zone;
   }
+  // A new zone without an end zone moves both ends to it.
+  if (changes.timeZone && !changes.endTimeZone) changes.endTimeZone = changes.timeZone;
   if (b.showAs !== undefined) {
     if (!SHOW_AS.includes(b.showAs as never)) return { ok: false };
     changes.showAs = b.showAs as Event["showAs"];
@@ -72,12 +89,16 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
   return { ok: true, value: changes };
 }
 
-/** Reads a new event from a JSON body: `start`, `end` and `timeZone` are required. */
+/**
+ * Reads a new event from a JSON body: `start`, `end` and `timeZone` are
+ * required; with `allDay: true` the times are dates, the end exclusive.
+ */
 export function parseNewEvent(body: unknown): Parsed<NewEvent> {
   const parsed = parseEventChanges(body);
   if (!parsed.ok) return parsed;
-  const { start, end, timeZone, ...rest } = parsed.value;
-  if (!start || !end || !timeZone || end <= start) return { ok: false };
+  const { start, end, timeZone, endTimeZone, dates, allDay = false, ...rest } = parsed.value;
+  if (!start || !end || !timeZone || !endTimeZone) return { ok: false };
+  if (dates?.start !== allDay || dates?.end !== allDay || end <= start) return { ok: false };
   const calendarId = (body as Record<string, unknown>).calendarId;
   if (calendarId !== undefined && typeof calendarId !== "string") return { ok: false };
   return {
@@ -89,12 +110,30 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
       showAs: "busy",
       visibility: "default",
       ...rest,
+      allDay,
       start,
       end,
       timeZone,
+      endTimeZone,
       ...(calendarId === undefined ? {} : { calendarId }),
     },
   };
+}
+
+/**
+ * The event after `changes`, or null if the result is invalid: it ends
+ * before it starts, a time is written as a date on a timed event (or the
+ * other way round), or it switches between all-day and timed without
+ * both new times.
+ */
+function applyChanges(current: Event, changes: EventChanges): Event | null {
+  const { dates, ...fields } = changes;
+  const next = { ...current, ...fields };
+  if (next.allDay !== current.allDay && (!changes.start || !changes.end)) return null;
+  for (const field of ["start", "end"] as const) {
+    if (changes[field] && dates?.[field] !== next.allDay) return null;
+  }
+  return next.end > next.start ? next : null;
 }
 
 export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars): Events {
@@ -116,9 +155,11 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         .values({
           calendarId,
           title: input.title,
+          allDay: input.allDay,
           startsAt: input.start,
           endsAt: input.end,
           timeZone: input.timeZone,
+          endTimeZone: input.endTimeZone,
           location: input.location,
           description: input.description,
           showAs: input.showAs,
@@ -141,16 +182,17 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       return db.transaction(async (tx) => {
         const [locked] = await tx.select().from(events).where(eq(events.id, id)).for("update");
         if (!locked) return "not-found";
-        const current = toEvent(locked);
-        const next = { ...current, ...changes };
-        if (next.end <= next.start) return "invalid";
+        const next = applyChanges(toEvent(locked), changes);
+        if (!next) return "invalid";
         const [row] = await tx
           .update(events)
           .set({
             title: next.title,
+            allDay: next.allDay,
             startsAt: next.start,
             endsAt: next.end,
             timeZone: next.timeZone,
+            endTimeZone: next.endTimeZone,
             location: next.location,
             description: next.description,
             showAs: next.showAs,
@@ -172,10 +214,19 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     async occurrences(user, range) {
       const ids = await calendars.visibleIds(user);
       if (ids.length === 0) return [];
+      // All-day events are stored at 00:00 UTC, but their dates begin up to
+      // 14 hours earlier or 12 later in the viewer's zone: fetch a day
+      // either side and let expansion decide.
       const rows = await db
         .select()
         .from(events)
-        .where(and(inArray(events.calendarId, ids), lt(events.startsAt, range.end), gt(events.endsAt, range.start)));
+        .where(
+          and(
+            inArray(events.calendarId, ids),
+            lt(events.startsAt, new Date(range.end.getTime() + DAY_MS)),
+            gt(events.endsAt, new Date(range.start.getTime() - DAY_MS)),
+          ),
+        );
       return expandOccurrences(rows.map(toEvent), range);
     },
   };
@@ -186,9 +237,11 @@ function toEvent(row: typeof events.$inferSelect): Event {
     id: row.id,
     calendarId: row.calendarId,
     title: row.title,
+    allDay: row.allDay,
     start: row.startsAt,
     end: row.endsAt,
     timeZone: row.timeZone,
+    endTimeZone: row.endTimeZone,
     location: row.location,
     description: row.description,
     showAs: row.showAs as Event["showAs"],
