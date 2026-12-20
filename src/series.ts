@@ -23,7 +23,14 @@ export interface Stored {
  * were written as dates, which must match whether the edited event is
  * all-day (checked by `applyChanges`).
  */
-export type Changes = Partial<Omit<Master, "id" | "calendarId">> & { dates?: { start?: boolean; end?: boolean } };
+export type Changes = Partial<Omit<Master, "id">> & {
+  dates?: { start?: boolean; end?: boolean };
+  /**
+   * Replaces a series' exceptions wholesale (putting a series back as it
+   * was, for undo); ones its rule doesn't give are dropped.
+   */
+  exceptions?: EventException[];
+};
 
 const OCCURRENCE_FIELDS: readonly (keyof OccurrenceFields)[] = [
   "title",
@@ -45,8 +52,8 @@ const TIME_FIELDS = ["start", "end", "allDay", "timeZone", "endTimeZone"] as con
  * other way round), or it switches between all-day and timed without
  * both new times.
  */
-export function applyChanges<E extends Omit<Master, "id" | "calendarId">>(current: E, changes: Changes): E | null {
-  const { dates, ...fields } = changes;
+export function applyChanges<E extends Omit<Master, "id">>(current: E, changes: Changes): E | null {
+  const { dates, exceptions: _exceptions, ...fields } = changes;
   const next = { ...current, ...fields };
   if (next.allDay !== current.allDay && (!changes.start || !changes.end)) return null;
   for (const field of ["start", "end"] as const) {
@@ -93,7 +100,9 @@ export function occurrenceAt(stored: Stored, originalStart: Date): (Master & { o
 
 /** Changes just one occurrence; null if the result is invalid. */
 export function editOccurrence(stored: Stored, originalStart: Date, changes: Changes): Stored | null {
-  if (changes.rrule !== undefined) return null;
+  // The rule, the calendar and the exceptions belong to the whole series.
+  if (changes.rrule !== undefined || changes.exceptions !== undefined) return null;
+  if (changes.calendarId !== undefined && changes.calendarId !== stored.master.calendarId) return null;
   const shown = occurrenceAt(stored, originalStart);
   const next = shown && applyChanges(shown, changes);
   if (!next) return null;
@@ -129,7 +138,9 @@ export function editSeries(stored: Stored, changes: Changes, originalStart?: Dat
   // Fields given as they already are change nothing (a form sends them all).
   const effective: Changes = {};
   for (const [key, value] of Object.entries(changes)) {
-    if (key !== "dates" && !same(value, (view as Record<string, unknown>)[key])) (effective as Record<string, unknown>)[key] = value;
+    if (key !== "dates" && key !== "exceptions" && !same(value, (view as Record<string, unknown>)[key])) {
+      (effective as Record<string, unknown>)[key] = value;
+    }
   }
   if (effective.start) effective.dates = { ...effective.dates, start: changes.dates?.start };
   if (effective.end) effective.dates = { ...effective.dates, end: changes.dates?.end };
@@ -151,6 +162,9 @@ export function editSeries(stored: Stored, changes: Changes, originalStart?: Dat
     next.rrule = effective.rrule === undefined ? followWeekdays(master, next) : next.rrule;
   }
 
+  if (changes.exceptions) {
+    return { master: next, exceptions: next.rrule ? changes.exceptions.filter((e) => isStartOf(next, e.originalStart)) : [] };
+  }
   if (!next.rrule || effective.rrule !== undefined || next.allDay !== master.allDay) return { master: next, exceptions: [] };
   const exceptions: EventException[] = [];
   for (const exception of stored.exceptions) {

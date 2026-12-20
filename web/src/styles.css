@@ -74,6 +74,13 @@ button.danger {
   margin: 0;
 }
 
+.offline {
+  margin: 0;
+  padding: 6px 16px;
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg));
+  border-bottom: 1px solid var(--line);
+}
+
 .top h1 {
   font-size: 20px;
   font-weight: 500;
@@ -901,4 +908,112 @@ button:disabled {
   margin: 0;
   color: var(--muted);
   font-size: 13px;
+}
+
+/* Tasks: a tick box and a title; completed ones fade. */
+.task {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.task input {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.task-open {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  border: none;
+  padding: 1px 2px;
+  font-size: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.task-time {
+  color: var(--muted);
+}
+
+.task-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.task.done {
+  opacity: 0.5;
+}
+
+.task.done .task-title {
+  text-decoration: line-through;
+}
+
+.day-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  align-self: stretch;
+  min-width: 0;
+  padding: 2px 4px 0;
+}
+
+.month-cell .day-tasks {
+  padding: 0;
+}
+
+.agenda-task {
+  padding: 6px 4px;
+  font-size: 14px;
+}
+
+.task-list li {
+  min-width: 0;
+}
+
+.event,
+.chip {
+  touch-action: none;
+}
+
+.status-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 16px;
+  border-radius: 6px;
+  background: #323232;
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+  z-index: 10;
+}
+
+.status-bar[hidden] {
+  display: none;
+}
+
+.status-bar button {
+  border: none;
+  background: none;
+  color: #8ab4f8;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
 }

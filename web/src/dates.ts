@@ -91,6 +91,12 @@ export function addDays(date: Date, days: number): Date {
   return fromWall(w.year, w.month, w.day + days, w.hour, w.minute);
 }
 
+/** `days` later on the calendar, then `minutes` later on the clock (wall time; either may be negative). */
+export function shiftWall(date: Date, days: number, minutes: number): Date {
+  const w = wall(date);
+  return fromWall(w.year, w.month, w.day + days, w.hour, w.minute + minutes);
+}
+
 /** 00:00 on the first day of the week holding `date`; weeks start on `weekStart` (0 is Sunday, 1 Monday). */
 export function startOfWeek(date: Date, weekStart = 1): Date {
   const w = wall(date);

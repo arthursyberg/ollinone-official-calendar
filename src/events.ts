@@ -3,7 +3,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { eventExceptions, events, users } from "./db/schema.ts";
-import { expandOccurrences, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
+import { expandOccurrences, isStartOf, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
 import { formatRule, parseRule } from "./recurrence.ts";
 import {
 
@@ -42,6 +42,12 @@ export interface Events {
    * series ("all").
    */
   update(user: User, id: string, changes: EventChanges, target?: OccurrenceTarget): Promise<Event | "not-found" | "forbidden" | "invalid">;
+  /**
+   * A new event copying every field of the event (a repeating one's rule
+   * and exceptions too), in the same calendar (which the User must be able
+   * to edit).
+   */
+  duplicate(user: User, id: string): Promise<Event | "not-found" | "forbidden">;
   remove(user: User, id: string, target?: OccurrenceTarget): Promise<"deleted" | "not-found" | "forbidden">;
   /** What the User may see in the range; events they may only see as busy come as busy blocks (see `busyBlock`). */
   occurrences(user: User, range: OccurrenceRange): Promise<Occurrence[]>;
@@ -56,6 +62,8 @@ export interface Event extends Master {
   createdBy: { sub: string; username: string } | null;
   /** Set when this is one occurrence of a repeating event: the start its rule gave it. */
   originalStart?: Date;
+  /** A whole repeating event's cancelled and changed occurrences (absent on one occurrence). */
+  exceptions?: EventException[];
 }
 
 /** One occurrence of a repeating event, and which occurrences an edit means. */
@@ -65,7 +73,9 @@ export interface OccurrenceTarget {
 }
 
 /** A new event; without `calendarId` it goes to the User's default calendar. */
-export interface NewEvent extends Omit<Event, "id" | "calendarId" | "createdBy" | "originalStart"> {
+export interface NewEvent extends Omit<Event, "id" | "calendarId" | "createdBy" | "originalStart" | "exceptions"> {
+  /** A repeating event's exceptions (putting a deleted series back). */
+  exceptions?: EventException[];
   calendarId?: string;
 }
 
@@ -120,7 +130,35 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
     if (b.rrule !== null && !rule) return { ok: false };
     changes.rrule = rule && formatRule(rule);
   }
+  if (b.calendarId !== undefined) {
+    if (typeof b.calendarId !== "string") return { ok: false };
+    changes.calendarId = b.calendarId;
+  }
+  if (b.exceptions !== undefined) {
+    const exceptions = parseExceptions(b.exceptions);
+    if (!exceptions) return { ok: false };
+    changes.exceptions = exceptions;
+  }
   return { ok: true, value: changes };
+}
+
+const MAX_EXCEPTIONS = 1000;
+
+/** A series' exceptions as `GET /api/events/:id` gives them; null if malformed. */
+function parseExceptions(value: unknown): EventException[] | null {
+  if (!Array.isArray(value) || value.length > MAX_EXCEPTIONS) return null;
+  const out: EventException[] = [];
+  for (const item of value) {
+    if (typeof item !== "object" || item === null) return null;
+    const { originalStart, cancelled, changes } = item as Record<string, unknown>;
+    const at = parseInstant(originalStart) ?? parseDate(originalStart);
+    if (!at || typeof cancelled !== "boolean") return null;
+    const parsed = parseEventChanges(changes ?? {});
+    if (!parsed.ok) return null;
+    const { dates: _dates, rrule: _rrule, calendarId: _calendarId, exceptions: _exceptions, ...fields } = parsed.value;
+    out.push({ originalStart: at, cancelled, changes: fields });
+  }
+  return out;
 }
 
 /**
@@ -130,11 +168,9 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
 export function parseNewEvent(body: unknown): Parsed<NewEvent> {
   const parsed = parseEventChanges(body);
   if (!parsed.ok) return parsed;
-  const { start, end, timeZone, endTimeZone, dates, allDay = false, ...rest } = parsed.value;
+  const { start, end, timeZone, endTimeZone, dates, allDay = false, calendarId, ...rest } = parsed.value;
   if (!start || !end || !timeZone || !endTimeZone) return { ok: false };
   if (dates?.start !== allDay || dates?.end !== allDay || end <= start) return { ok: false };
-  const calendarId = (body as Record<string, unknown>).calendarId;
-  if (calendarId !== undefined && typeof calendarId !== "string") return { ok: false };
   return {
     ok: true,
     value: {
@@ -206,7 +242,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
   async function store(tx: NodePgDatabase, stored: Stored) {
     await tx
       .update(events)
-      .set({ ...columns(stored.master), updatedAt: clock.now() })
+      .set({ calendarId: stored.master.calendarId, ...columns(stored.master), updatedAt: clock.now() })
       .where(eq(events.id, stored.master.id));
     await tx.delete(eventExceptions).where(eq(eventExceptions.eventId, stored.master.id));
     if (stored.exceptions.length > 0) {
@@ -224,38 +260,59 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     return { row, stored: { master: toMaster(row), exceptions } satisfies Stored };
   }
 
-  return {
+  const self: Events = {
     async create(user, input) {
       const calendarId = input.calendarId ?? (await calendars.defaultFor(user))?.id;
       const role = calendarId && (await calendars.access(user, calendarId));
       if (!calendarId || !role) return "not-found";
       if (eventAccess(role, input.visibility) !== "edit") return "forbidden";
       const now = clock.now();
-      const [row] = await db
-        .insert(events)
-        .values({ calendarId, ...columns(input), createdBy: user.sub, createdAt: now, updatedAt: now })
-        .returning();
-      return { ...toMaster(row!), createdBy: { sub: user.sub, username: user.username } };
+      return db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(events)
+          .values({ calendarId, ...columns(input), createdBy: user.sub, createdAt: now, updatedAt: now })
+          .returning();
+        const master = toMaster(row!);
+        const exceptions = master.rrule ? (input.exceptions ?? []).filter((e) => isStartOf(master, e.originalStart)) : [];
+        if (exceptions.length > 0) await store(tx, { master, exceptions });
+        return { ...master, ...(master.rrule ? { exceptions } : {}), createdBy: { sub: user.sub, username: user.username } };
+      });
     },
 
     async get(user, id, occurrence) {
       const found = await visible(user, id);
       if (!found) return null;
-      let event: Master & { originalStart?: Date } = toMaster(found.row);
-      if (occurrence) {
+      let event: Master & { originalStart?: Date; exceptions?: EventException[] } = toMaster(found.row);
+      if (event.rrule) {
         const exceptions = (await exceptionsOf([id])).get(id) ?? [];
-        const shown = occurrenceAt({ master: event, exceptions }, occurrence);
-        if (!shown) return null;
-        event = shown;
-      }
+        if (occurrence) {
+          const shown = occurrenceAt({ master: event, exceptions }, occurrence);
+          if (!shown) return null;
+          event = shown;
+        } else event = { ...event, exceptions };
+      } else if (occurrence) return null;
       if (eventAccess(found.role, event.visibility) === "busy") return null;
       return withCreator(event, found.row.createdBy);
+    },
+
+    async duplicate(user, id) {
+      const found = await self.get(user, id);
+      if (!found) return "not-found";
+      // The copy is the duplicating User's: create records them as its creator.
+      const { id: _id, createdBy: _createdBy, originalStart: _originalStart, ...fields } = found;
+      return self.create(user, fields);
     },
 
     async update(user, id, changes, target) {
       const found = await visible(user, id);
       if (!found || eventAccess(found.role, found.row.visibility as Event["visibility"]) === "busy") return "not-found";
       if (eventAccess(found.role, found.row.visibility as Event["visibility"]) !== "edit") return "forbidden";
+      if (changes.calendarId !== undefined && changes.calendarId !== found.row.calendarId) {
+        // Moving to another calendar needs edit access there too.
+        const role = await calendars.access(user, changes.calendarId);
+        if (!role) return "not-found";
+        if (eventAccess(role, changes.visibility ?? (found.row.visibility as Event["visibility"])) !== "edit") return "forbidden";
+      }
       return db.transaction(async (tx) => {
         const current = await locked(tx, id);
         if (!current) return "not-found";
@@ -277,7 +334,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           const now = clock.now();
           const [created] = await tx
             .insert(events)
-            .values({ calendarId: row.calendarId, ...columns(next.master), createdBy: row.createdBy, createdAt: now, updatedAt: now })
+            .values({ calendarId: next.master.calendarId, ...columns(next.master), createdBy: row.createdBy, createdAt: now, updatedAt: now })
             .returning();
           await store(tx, { master: toMaster(created!), exceptions: next.exceptions });
           return withCreator(toMaster(created!), row.createdBy, tx);
@@ -338,6 +395,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       });
     },
   };
+  return self;
 }
 
 /**

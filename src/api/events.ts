@@ -42,7 +42,18 @@ const INVALID_SCOPE = { error: "invalid_scope" } as const;
  * unknown scope is 400 `invalid_scope`, an occurrence the series doesn't
  * have (or cancelled) 404. Without `occurrence`, `PATCH` and `DELETE` act
  * on the whole series as stored (times as its first occurrence's).
- * `rrule` can't be changed for one occurrence.
+ * `rrule` and `calendarId` can't be changed for one occurrence. The whole
+ * series (`GET` without `occurrence`) also carries `exceptions`, `[{
+ * originalStart, cancelled, changes }]` (`changes`: only the fields that
+ * differ for that occurrence); sending them back in `POST /events` or a
+ * `PATCH` without `occurrence` puts the series back exactly as it was
+ * (undo).
+ *
+ * `PATCH /api/events/:id` with a `calendarId` moves the event (the whole
+ * series) to that calendar (404 if the User can't see it, 403 if they may
+ * only read it). `POST /api/events/:id/duplicate` (body `{}`) copies the
+ * event (a repeating one with its rule and exceptions) into the same
+ * calendar and answers the copy (201).
  *
  * Occurrences leave out `description` and `createdBy` and name their
  * event as `eventId`. Sharing: an event the User may only see as busy
@@ -97,6 +108,14 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
     return c.json(withTimes(updated));
   });
 
+  routes.post("/events/:id/duplicate", async (c) => {
+    if (!isObject(await jsonBody(c))) return c.json({ error: "invalid_request" }, 400);
+    const copy = await events.duplicate(c.get("user"), c.req.param("id"));
+    if (copy === "not-found") return c.json(NOT_FOUND, 404);
+    if (copy === "forbidden") return c.json(FORBIDDEN, 403);
+    return c.json(withTimes(copy), 201);
+  });
+
   routes.delete("/events/:id", async (c) => {
     const target = targetOf(c);
     if (target === "invalid") return c.json(INVALID_SCOPE, 400);
@@ -142,4 +161,8 @@ export async function jsonBody(c: Context): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

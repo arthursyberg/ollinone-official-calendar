@@ -2,7 +2,7 @@
 // to write a new migration into drizzle/, and raise `dataVersion` in
 // apps/calendar/ollinone.yaml if the data's shape changed.
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, date, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /** Hub Users who have opened Calendar, keyed by the Hub's `sub` (never the username). */
 export const users = pgTable("users", {
@@ -205,3 +205,26 @@ export const viewSettings = pgTable("view_settings", {
   /** How many days the custom view shows. */
   customDays: integer("custom_days").notNull(),
 });
+
+/**
+ * A User's tasks. `dueDate` (`YYYY-MM-DD`) and `dueTime` (minutes since
+ * midnight, only with a date) are wall-clock values that float with the
+ * User, like a to-do list's: 9:00 is 9:00 wherever the User is. Completed
+ * tasks keep `completedAt`. Erased with the User by cascade.
+ */
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerSub: text("owner_sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    notes: text("notes").notNull().default(""),
+    dueDate: date("due_date", { mode: "string" }),
+    dueTime: integer("due_time"),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("tasks_owner_due_idx").on(t.ownerSub, t.dueDate)],
+);

@@ -29,10 +29,10 @@ export interface Sessions {
   end(cookie: string | undefined): Promise<void>;
   /**
    * Erases the User (User Deletion), in one transaction: their People record,
-   * every session, settings, and their unshared calendars with all events.
-   * Calendars they shared pass on (`passOnSharedCalendars`). Events they
-   * created in others' calendars stay, with `created_by` null ("deleted user").
-   * Erasing an unknown or already-erased User does nothing.
+   * every session, settings, tasks, and their unshared calendars with all
+   * events. Calendars they shared pass on (`passOnSharedCalendars`). Events
+   * they created in others' calendars stay, with `created_by` null ("deleted
+   * user"). Erasing an unknown or already-erased User does nothing.
    */
   eraseUser(sub: string): Promise<void>;
 }

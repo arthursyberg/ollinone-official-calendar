@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditEvents, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { allDayBars, isBanner } from "./all-day.ts";
 import {
   addDays,
@@ -16,6 +16,7 @@ import {
   zoneAbbreviation,
 } from "./dates.ts";
 import { layoutDay } from "./layout.ts";
+import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 
 const HOUR_PX = 48;
 const SNAP_MINUTES = 15;
@@ -36,6 +37,10 @@ interface Props {
   /** The User dragged (or clicked) out a new event's time. */
   onCreate(start: Date, end: Date): void;
   onOpen(occurrence: Occurrence): void;
+  /** Tasks show under their day's heading. */
+  taskProps?: TaskProps;
+  /** Starts dragging an event (see eventDrag.ts); the caller ignores events the User can't edit. */
+  onEventPointerDown(e: ReactPointerEvent<HTMLElement>, occurrence: Occurrence): void;
 }
 
 interface Draft {
@@ -49,13 +54,14 @@ interface Draft {
 
 /**
  * Day columns of 24 hours, for the day, week and custom views. Drag across
- * a column to create an event; click an event to open it. Overlapping
- * events sit side by side. Time outside the User's working hours is
- * shaded, a line marks the current time, and the User's second time zone
- * gets its own column of hours. All-day events, and timed ones of 24 hours
- * or more, sit in a row of bars above the grid.
+ * a column to create an event; click an event to open it, drag it to move
+ * it, drag its bottom edge to resize it. Overlapping events sit side by
+ * side. Time outside the User's working hours is shaded, a line marks the
+ * current time, and the User's second time zone gets its own column of
+ * hours. All-day events, and timed ones of 24 hours or more, sit in a row
+ * of bars above the grid.
  */
-export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen }: Props) {
+export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen, taskProps, onEventPointerDown }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
 
@@ -114,6 +120,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           <div key={isoDate(day)} className="day-head" role="columnheader">
             <span className="weekday">{formatDate(day, { weekday: "short" })}</span>
             <span className="date">{dayOfMonth(day)}</span>
+            {taskProps && <DayTasks date={isoDate(day)} {...taskProps} />}
           </div>
         ))}
       </div>
@@ -184,6 +191,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 role="gridcell"
                 aria-label={formatDate(day, { weekday: "long", day: "numeric", month: "long" })}
                 data-date={date}
+                data-time-grid
                 onPointerDown={(e) => onPointerDown(e, day)}
                 onPointerMove={onPointerMove}
                 onPointerUp={() => onPointerUp(day)}
@@ -227,9 +235,13 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                         background: calendars.get(o.calendarId)?.color ?? "#4f6bed",
                       }}
                       onClick={() => onOpen(o)}
+                      onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
                       <span className="event-title">{title}</span>
                       <span className="event-time">{time}</span>
+                      {item.end <= addDays(day, 1) && canEditEvents(calendars.get(o.calendarId)) && (
+                        <span className="resize-handle" data-resize aria-hidden="true" />
+                      )}
                     </button>
                   );
                 })}
