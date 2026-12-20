@@ -63,7 +63,7 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
   // after moving the clock.
   const server = await startServer(config, {
     clock,
-    log: () => {},
+    log: process.env.CALENDAR_TEST_LOG ? (m: string) => console.log(m) : () => {},
     liveHeartbeatMs: 200,
     workerIntervalMs: 50,
     pushFetch: push.fetch,
