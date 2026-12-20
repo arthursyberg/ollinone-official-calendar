@@ -93,6 +93,16 @@ kbd {
     max-width: 10em;
   }
 
+  .quick-add {
+    flex: 1 1 100%;
+    max-width: none;
+    margin: 0;
+  }
+
+  .quick-add input {
+    min-height: 44px;
+  }
+
   .search input {
     width: 100%;
     min-height: 44px;

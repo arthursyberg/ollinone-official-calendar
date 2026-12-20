@@ -228,6 +228,21 @@ export const en = {
   "search.none": "No events found for “{query}”.",
   "search.when": "{date}, {time}",
 
+  // Quick add (the parser reads English; see src/quick-add on the server)
+  "quickAdd.label": "Quick add",
+  "quickAdd.placeholder": "Quick add: Lunch with Ana Fri 1pm at Luigi's",
+  "quickAdd.preview": "Quick add preview",
+  "quickAdd.add": "Add",
+  "quickAdd.more": "More options",
+  "quickAdd.addFailed": "Couldn't add the event. Try again.",
+  "quickAdd.readFailed": "Couldn't read that. Try again.",
+  "quickAdd.when": "When",
+  "quickAdd.where": "Where",
+  "quickAdd.repeats": "Repeats",
+  "quickAdd.guests": "Guests",
+  "quickAdd.notOnCalendar": "{name} (not on Calendar)",
+  "quickAdd.allDay": "{dates} (all day)",
+
   // Task dialog
   "taskDialog.new": "New task",
   "taskDialog.edit": "Edit task",
