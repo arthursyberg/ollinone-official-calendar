@@ -57,7 +57,7 @@ async function listen(person: Person): Promise<EventStream> {
 /** Waits for a `change` naming `calendarId`; false if none comes. */
 async function hears(stream: EventStream, calendarId: string): Promise<boolean> {
   for (;;) {
-    const e = await stream.nextOf("change");
+    const e = await stream.nextOf("change", 10_000);
     if (e === null) return false;
     if (JSON.parse(e.data).calendarId === calendarId) return true;
   }
