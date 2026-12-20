@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgendaView } from "./AgendaView.tsx";
-import { api, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type Task, type TaskInput, type ViewSettings } from "./api.ts";
+import { api, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type Task, type TaskInput, type ViewSettings } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { browserTimeZone, isoDate, parseIsoDate, startOfDay } from "./dates.ts";
+import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
@@ -11,6 +12,7 @@ import { SettingsDialog } from "./SettingsDialog.tsx";
 import { TaskDialog, type TaskDialogTarget } from "./TaskDialog.tsx";
 import type { TaskProps } from "./TaskItem.tsx";
 import { TaskList } from "./TaskList.tsx";
+import { SharedCalendarDialog } from "./SharedCalendarDialog.tsx";
 import { parseView, periodName, step, viewName, viewRange, VIEWS, viewTitle, type ViewKind } from "./views.ts";
 import { WeekView } from "./WeekView.tsx";
 import { YearView } from "./YearView.tsx";
@@ -45,6 +47,8 @@ export function App({ boot }: { boot: Boot }) {
   const [rangeTasks, setRangeTasks] = useState<Task[]>([]);
   const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [taskDialog, setTaskDialog] = useState<TaskDialogTarget | null>(null);
+  /** An event shown read-only (the User views its shared calendar). */
+  const [details, setDetails] = useState<CalendarEvent | null>(null);
 
   const reloadCalendars = useCallback(async () => setCalendarList(await api.calendars()), []);
 
@@ -109,7 +113,25 @@ export function App({ boot }: { boot: Boot }) {
   }
 
   async function open(occurrence: Occurrence) {
-    setDialog({ kind: "edit", event: await api.event(occurrence.eventId) });
+    if (occurrence.busyOnly) return;
+    const event = await api.event(occurrence.eventId);
+    // Viewers of a shared calendar read events; only owners and editors change them.
+    if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
+    else setDialog({ kind: "edit", event });
+  }
+
+  async function saveSharedColor(color: string) {
+    if (calendarDialog?.kind !== "edit") return;
+    await api.updateCalendar(calendarDialog.calendar.id, { color });
+    setCalendarDialog(null);
+    await reloadCalendars();
+  }
+
+  async function leaveCalendar() {
+    if (calendarDialog?.kind !== "edit") return;
+    await api.unshare(calendarDialog.calendar.id, boot.user.sub);
+    setCalendarDialog(null);
+    await Promise.all([reloadCalendars(), reload()]);
   }
 
   async function save(fields: EventInput) {
@@ -287,7 +309,17 @@ export function App({ boot }: { boot: Boot }) {
         </main>
       </div>
       {settingsOpen && settings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setSettingsOpen(false)} />}
-      {calendarDialog && (
+      {calendarDialog?.kind === "edit" && calendarDialog.calendar.role !== "owner" && (
+        <SharedCalendarDialog
+          key={calendarDialog.calendar.id}
+          calendar={calendarDialog.calendar}
+          onSave={saveSharedColor}
+          onLeave={leaveCalendar}
+          onClose={() => setCalendarDialog(null)}
+        />
+      )}
+      {details && <EventDetails key={details.id} event={details} calendar={calendars.get(details.calendarId)} onClose={() => setDetails(null)} />}
+      {calendarDialog && (calendarDialog.kind === "new" || calendarDialog.calendar.role === "owner") && (
         <CalendarDialog
           key={calendarDialog.kind === "edit" ? calendarDialog.calendar.id : "new"}
           target={calendarDialog}

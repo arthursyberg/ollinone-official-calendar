@@ -145,6 +145,22 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   const o = item.occurrence;
                   const title = o.title || "(No title)";
                   const time = `${formatTime(item.start)} – ${formatTime(item.end)}`;
+                  const place = {
+                    top: pct(item.top),
+                    height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),
+                    left: `${(column / columns) * 100}%`,
+                    width: `calc(${100 / columns}% - 2px)`,
+                    background: calendars.get(o.calendarId)?.color ?? "#4f6bed",
+                  };
+                  if (o.busyOnly) {
+                    // Shared as free/busy, or private: nothing to open.
+                    return (
+                      <div key={o.eventId} data-event role="img" className="event busy" aria-label={`Busy, ${time}`} style={place}>
+                        <span className="event-title">Busy</span>
+                        <span className="event-time">{time}</span>
+                      </div>
+                    );
+                  }
                   return (
                     <button
                       key={o.eventId}
