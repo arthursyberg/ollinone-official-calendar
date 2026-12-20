@@ -209,3 +209,228 @@ test("a yearly all-day event covers its date in the viewer's zone", async () => 
   expect(await occurrences("2027-07-03T05:00:00Z", "2027-07-04T05:00:00Z", "America/Chicago")).toEqual([]);
   expect(await occurrences("2027-07-05T05:00:00Z", "2027-07-06T05:00:00Z", "America/Chicago")).toEqual([]);
 });
+
+// Editing and deleting occurrences.
+
+/** A daily 10:00 UTC stand-up for five days from Monday 1 June 2026. */
+async function standup(rrule = "FREQ=DAILY;COUNT=5") {
+  return create({ title: "Standup", location: "Room 1", ...timed("2026-06-01T10:00:00Z", rrule) });
+}
+const JUNE = ["2026-06-01T00:00:00Z", "2026-07-01T00:00:00Z"] as const;
+const day = (n: number) => `2026-06-0${n}T10:00:00.000Z`;
+
+function at(id: string, occurrence: string, scope?: string) {
+  return `/events/${id}?${new URLSearchParams(scope ? { occurrence, scope } : { occurrence })}`;
+}
+
+test("deleting one occurrence leaves the rest", async () => {
+  const event = await standup();
+
+  const res = await api("DELETE", at(event.id, day(3), "this"));
+  expect(res.status).toBe(204);
+
+  expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(4), day(5)]);
+  expect((await api("GET", at(event.id, day(3)))).status).toBe(404);
+  expect((await api("GET", at(event.id, day(4)))).status).toBe(200);
+});
+
+test("changing one occurrence changes only it, and later changes to the series show through the rest of it", async () => {
+  const event = await standup();
+
+  const res = await api("PATCH", at(event.id, day(2), "this"), {
+    title: "Demo",
+    start: "2026-06-02T15:00:00Z",
+    end: "2026-06-02T16:00:00Z",
+  });
+  expect(res.status, res.body).toBe(200);
+  expect(JSON.parse(res.body)).toMatchObject({ id: event.id, title: "Demo", start: "2026-06-02T15:00:00.000Z", originalStart: day(2), rrule: "FREQ=DAILY;COUNT=5" });
+
+  const found = await occurrences(...JUNE);
+  expect(found.map((o) => [o.title, o.start, o.originalStart])).toEqual([
+    ["Standup", day(1), day(1)],
+    ["Demo", "2026-06-02T15:00:00.000Z", day(2)],
+    ["Standup", day(3), day(3)],
+    ["Standup", day(4), day(4)],
+    ["Standup", day(5), day(5)],
+  ]);
+  const read = await api("GET", at(event.id, day(2)));
+  expect(JSON.parse(read.body)).toMatchObject({ title: "Demo", location: "Room 1", start: "2026-06-02T15:00:00.000Z", end: "2026-06-02T16:00:00.000Z" });
+
+  // The whole series moves to Room 2; the changed occurrence keeps its title and time.
+  await api("PATCH", `/events/${event.id}`, { location: "Room 2" });
+  expect(await occurrences(...JUNE)).toEqual(expect.arrayContaining([expect.objectContaining({ title: "Demo", location: "Room 2", start: "2026-06-02T15:00:00.000Z" })]));
+});
+
+test("an occurrence moved out of the range is gone from it, and one moved into it shows", async () => {
+  const event = await standup();
+  await api("PATCH", at(event.id, day(5), "this"), { start: "2026-07-10T10:00:00Z", end: "2026-07-10T10:30:00Z" });
+
+  expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(3), day(4)]);
+  expect(await occurrences("2026-07-10T00:00:00Z", "2026-07-11T00:00:00Z")).toMatchObject([{ eventId: event.id, originalStart: day(5) }]);
+});
+
+test("changing this and the following occurrences splits the series in two", async () => {
+  const event = await standup();
+
+  const res = await api("PATCH", at(event.id, day(4), "following"), { title: "Sync", start: "2026-06-04T11:00:00Z", end: "2026-06-04T11:30:00Z" });
+  expect(res.status, res.body).toBe(200);
+  const after = JSON.parse(res.body);
+  expect(after).toMatchObject({ title: "Sync", start: "2026-06-04T11:00:00.000Z", rrule: "FREQ=DAILY;COUNT=2" });
+  expect(after.id).not.toBe(event.id);
+
+  const found = await occurrences(...JUNE);
+  expect(found.map((o) => [o.eventId, o.title, o.start])).toEqual([
+    [event.id, "Standup", day(1)],
+    [event.id, "Standup", day(2)],
+    [event.id, "Standup", day(3)],
+    [after.id, "Sync", "2026-06-04T11:00:00.000Z"],
+    [after.id, "Sync", "2026-06-05T11:00:00.000Z"],
+  ]);
+});
+
+test("this and following of a never-ending series: the old one ends, the new one goes on", async () => {
+  const event = await standup("FREQ=WEEKLY;BYDAY=MO,WE");
+  const res = await api("PATCH", at(event.id, "2026-06-10T10:00:00.000Z", "following"), { location: "Room 9" });
+  const after = JSON.parse(res.body);
+
+  const found = await occurrences(...JUNE);
+  expect(found.map((o) => [o.start.slice(0, 10), o.location])).toEqual([
+    ["2026-06-01", "Room 1"],
+    ["2026-06-03", "Room 1"],
+    ["2026-06-08", "Room 1"],
+    ["2026-06-10", "Room 9"],
+    ["2026-06-15", "Room 9"],
+    ["2026-06-17", "Room 9"],
+    ["2026-06-22", "Room 9"],
+    ["2026-06-24", "Room 9"],
+    ["2026-06-29", "Room 9"],
+  ]);
+  expect(after.rrule).toBe("FREQ=WEEKLY;BYDAY=MO,WE");
+});
+
+test("this and following keeps the changed occurrences after the split", async () => {
+  const event = await standup();
+  await api("PATCH", at(event.id, day(5), "this"), { title: "Retro" });
+  await api("DELETE", at(event.id, day(4), "this"));
+
+  await api("PATCH", at(event.id, day(3), "following"), { location: "Room 3" });
+
+  const found = await occurrences(...JUNE);
+  expect(found.map((o) => [o.title, o.start, o.location])).toEqual([
+    ["Standup", day(1), "Room 1"],
+    ["Standup", day(2), "Room 1"],
+    ["Standup", day(3), "Room 3"],
+    ["Retro", day(5), "Room 3"],
+  ]);
+});
+
+test("this and following from the first occurrence changes the whole series", async () => {
+  const event = await standup();
+  const res = await api("PATCH", at(event.id, day(1), "following"), { title: "All of it" });
+  expect(JSON.parse(res.body).id).toBe(event.id);
+  expect((await occurrences(...JUNE)).map((o) => o.title)).toEqual(Array(5).fill("All of it"));
+});
+
+test("deleting this and the following occurrences ends the series before it", async () => {
+  const event = await standup("FREQ=DAILY");
+  expect((await api("DELETE", at(event.id, day(3), "following"))).status).toBe(204);
+  expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2)]);
+
+  // From the first occurrence, the whole event goes.
+  expect((await api("DELETE", at(event.id, day(1), "following"))).status).toBe(204);
+  expect((await api("GET", `/events/${event.id}`)).status).toBe(404);
+});
+
+test("deleting all occurrences deletes the event", async () => {
+  const event = await standup();
+  expect((await api("DELETE", at(event.id, day(4), "all"))).status).toBe(204);
+  expect(await occurrences(...JUNE)).toEqual([]);
+});
+
+test("moving all occurrences from one of them moves every one by as much, keeping changed ones", async () => {
+  const event = await standup();
+  await api("PATCH", at(event.id, day(2), "this"), { title: "Demo" });
+  await api("DELETE", at(event.id, day(4), "this"));
+
+  // From Wednesday's: 10:00–10:30 becomes 09:00–10:00.
+  const res = await api("PATCH", at(event.id, day(3), "all"), { start: "2026-06-03T09:00:00Z", end: "2026-06-03T10:00:00Z", title: "Standup" });
+  expect(res.status, res.body).toBe(200);
+  expect(JSON.parse(res.body)).toMatchObject({ id: event.id, start: "2026-06-01T09:00:00.000Z", end: "2026-06-01T10:00:00.000Z" });
+
+  const found = await occurrences(...JUNE);
+  expect(found.map((o) => [o.title, o.start, o.end])).toEqual([
+    ["Standup", "2026-06-01T09:00:00.000Z", "2026-06-01T10:00:00.000Z"],
+    ["Demo", "2026-06-02T09:00:00.000Z", "2026-06-02T10:00:00.000Z"],
+    ["Standup", "2026-06-03T09:00:00.000Z", "2026-06-03T10:00:00.000Z"],
+    ["Standup", "2026-06-05T09:00:00.000Z", "2026-06-05T10:00:00.000Z"],
+  ]);
+});
+
+test("moving all of a weekly series to another day moves its weekdays", async () => {
+  const event = await create({ title: "Gym", ...timed("2026-06-01T18:00:00+02:00", "FREQ=WEEKLY;BYDAY=MO,WE", "Europe/Prague") });
+
+  // Wednesday's occurrence to Thursday, an hour later.
+  const res = await api("PATCH", at(event.id, "2026-06-03T16:00:00.000Z", "all"), { start: "2026-06-04T19:00:00+02:00", end: "2026-06-04T19:30:00+02:00" });
+  expect(JSON.parse(res.body)).toMatchObject({ rrule: "FREQ=WEEKLY;BYDAY=TU,TH", start: "2026-06-02T17:00:00.000Z" });
+  expect(starts(await occurrences("2026-06-01T00:00:00Z", "2026-06-08T00:00:00Z"))).toEqual(["2026-06-02T17:00:00.000Z", "2026-06-04T17:00:00.000Z"]);
+});
+
+test("moving all occurrences keeps their local time across daylight saving", async () => {
+  // Weekly on Mondays at 09:00 New York from 2 March; DST begins 8 March.
+  const event = await create({ title: "Review", ...timed("2026-03-02T09:00:00-05:00", "FREQ=WEEKLY", "America/New_York") });
+  // From the 9 March one (EDT), everything to 10:00 local.
+  await api("PATCH", at(event.id, "2026-03-09T13:00:00.000Z", "all"), { start: "2026-03-09T10:00:00-04:00", end: "2026-03-09T10:30:00-04:00" });
+  expect(starts(await occurrences("2026-03-01T00:00:00Z", "2026-03-17T00:00:00Z"))).toEqual([
+    "2026-03-02T15:00:00.000Z",
+    "2026-03-09T14:00:00.000Z",
+    "2026-03-16T14:00:00.000Z",
+  ]);
+});
+
+test("changing the rule of all occurrences drops changes to single ones", async () => {
+  const event = await standup();
+  await api("DELETE", at(event.id, day(2), "this"));
+  await api("PATCH", at(event.id, day(1), "all"), { rrule: "FREQ=DAILY;COUNT=3" });
+  expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(3)]);
+});
+
+test("a repeating event becomes a one-off, and a one-off starts repeating", async () => {
+  const event = await standup();
+  const once = await api("PATCH", `/events/${event.id}`, { rrule: null });
+  expect(JSON.parse(once.body).rrule).toBeNull();
+  expect(starts(await occurrences(...JUNE))).toEqual([day(1)]);
+  expect((await occurrences(...JUNE))[0]).not.toHaveProperty("originalStart");
+
+  await api("PATCH", `/events/${event.id}`, { rrule: "FREQ=DAILY;COUNT=2" });
+  expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2)]);
+});
+
+test("one occurrence can't take its own rule, and edits need a scope and an occurrence the series has", async () => {
+  const event = await standup();
+  const ruled = await api("PATCH", at(event.id, day(2), "this"), { rrule: "FREQ=WEEKLY" });
+  expect(ruled.status).toBe(400);
+
+  for (const scope of [undefined, "some"]) {
+    const res = await api("PATCH", at(event.id, day(2), scope), { title: "x" });
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.body)).toEqual({ error: "invalid_scope" });
+    expect((await api("DELETE", at(event.id, day(2), scope))).status).toBe(400);
+  }
+  expect((await api("PATCH", `/events/${event.id}?scope=all`, { title: "x" })).status).toBe(400);
+  for (const occurrence of ["2026-06-02T11:00:00.000Z", "2026-06-06T10:00:00.000Z", "yesterday"]) {
+    expect((await api("PATCH", at(event.id, occurrence, "this"), { title: "x" })).status).toBe(404);
+    expect((await api("DELETE", at(event.id, occurrence, "all"))).status).toBe(404);
+    expect((await api("GET", at(event.id, occurrence))).status).toBe(404);
+  }
+  const ending = await api("PATCH", at(event.id, day(2), "this"), { end: "2026-06-02T09:00:00Z" });
+  expect(ending.status).toBe(400);
+  expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(3), day(4), day(5)]);
+});
+
+test("one occurrence of an all-day series is named by its date", async () => {
+  const event = await create({ title: "Bins", allDay: true, start: "2026-06-01", end: "2026-06-02", timeZone: "UTC", rrule: "FREQ=WEEKLY" });
+  expect((await api("DELETE", at(event.id, "2026-06-08", "this"))).status).toBe(204);
+  const moved = await api("PATCH", at(event.id, "2026-06-15T00:00:00.000Z", "this"), { start: "2026-06-16", end: "2026-06-17" });
+  expect(JSON.parse(moved.body)).toMatchObject({ start: "2026-06-16", end: "2026-06-17", originalStart: "2026-06-15T00:00:00.000Z" });
+  expect(starts(await occurrences(...JUNE))).toEqual(["2026-06-01", "2026-06-16", "2026-06-22", "2026-06-29"]);
+});
