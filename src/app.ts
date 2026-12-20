@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type pg from "pg";
 import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
+import { invitationRoutes } from "./api/invitations.ts";
 import { meRoutes } from "./api/me.ts";
 import { peopleRoutes } from "./api/people.ts";
 import { settingsRoutes } from "./api/settings.ts";
@@ -14,6 +15,7 @@ import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { createEvents } from "./events.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
+import { createInvitations } from "./invitations.ts";
 import { createLive } from "./live.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
@@ -104,6 +106,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/calendars", shareRoutes({ calendars }));
   app.route("/api/people", peopleRoutes({ people: createPeople(db) }));
   app.route("/api", eventRoutes({ events }));
+  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events) }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
   // Live updates (Server-Sent Events); see src/live.ts.

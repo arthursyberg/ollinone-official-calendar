@@ -1,7 +1,9 @@
 import { Hono, type Context } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parseEventChanges, parseNewEvent, SCOPES, type Events, type OccurrenceTarget } from "../events.ts";
+import type { Guest } from "../guests.ts";
 import { canonicalTimeZone, formatDate, parseDate, parseInstant } from "../time.ts";
+import { guestJson } from "./invitations.ts";
 
 /** The longest range one occurrence query may cover (a year view plus padding). */
 const MAX_RANGE_MS = 450 * 24 * 60 * 60 * 1000;
@@ -62,6 +64,11 @@ const INVALID_SCOPE = { error: "invalid_scope" } as const;
  * `originalStart` (and none for events marked free), and is 404 at
  * `/events/:id`. Creating, changing or deleting events needs the owner or
  * editor role: viewers get 403 `forbidden`.
+ *
+ * Invitations (`organizer`, `guestPermissions`, `guests`, `invitation`;
+ * `POST /events` also takes `guests`, usernames or `{ username }`, 404
+ * `unknown_user` for one Calendar has never seen) are documented in
+ * `src/api/invitations.ts`.
  */
 export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
   const { events } = deps;
@@ -84,6 +91,7 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
     const created = await events.create(c.get("user"), parsed.value);
     if (created === "not-found") return c.json(NOT_FOUND, 404);
     if (created === "forbidden") return c.json(FORBIDDEN, 403);
+    if (created === "unknown-user") return c.json({ error: "unknown_user" }, 404);
     return c.json(withTimes(created), 201);
   });
 
@@ -113,6 +121,7 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
     const copy = await events.duplicate(c.get("user"), c.req.param("id"));
     if (copy === "not-found") return c.json(NOT_FOUND, 404);
     if (copy === "forbidden") return c.json(FORBIDDEN, 403);
+    if (copy === "unknown-user") return c.json(NOT_FOUND, 404);
     return c.json(withTimes(copy), 201);
   });
 
@@ -145,9 +154,14 @@ function targetOf(c: Context): OccurrenceTarget | undefined | "invalid" | "not-f
 }
 
 /** An event or occurrence as JSON: an all-day one's times are `YYYY-MM-DD`. */
-function withTimes<T extends { allDay: boolean; start: Date; end: Date }>(item: T) {
+export function withTimes<T extends { allDay: boolean; start: Date; end: Date; guests?: Guest[] }>(item: T) {
   if (!item.allDay) return item;
-  return { ...item, start: formatDate(item.start), end: formatDate(item.end) };
+  return {
+    ...item,
+    start: formatDate(item.start),
+    end: formatDate(item.end),
+    ...(item.guests ? { guests: item.guests.map((g) => guestJson(g, true)) } : {}),
+  };
 }
 
 /**
