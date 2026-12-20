@@ -97,6 +97,107 @@ test("upcoming events come first, soonest first, then past ones, latest first", 
   expect(titles(await search(ana, "sync"))).toEqual(["Sync now", "Sync tomorrow", "Sync next month", "Sync yesterday", "Sync last year"]);
 });
 
+test("a repeating event is found once, at its next occurrence", async () => {
+  // Mondays at 10:00 since March; now is Monday 2026-06-15T09:00Z.
+  const standup = await create(ana, {
+    title: "Standup",
+    start: "2026-03-02T10:00:00Z",
+    end: "2026-03-02T10:15:00Z",
+    rrule: "FREQ=WEEKLY",
+  });
+  expect(await search(ana, "standup")).toEqual([
+    expect.objectContaining({
+      eventId: standup.id,
+      title: "Standup",
+      start: "2026-06-15T10:00:00.000Z",
+      end: "2026-06-15T10:15:00.000Z",
+      originalStart: "2026-06-15T10:00:00.000Z",
+    }),
+  ]);
+
+  // Once today's has ended, next week's is the next one.
+  calendar.clock.set("2026-06-15T10:15:00Z");
+  expect(await search(ana, "standup")).toMatchObject([{ start: "2026-06-22T10:00:00.000Z" }]);
+});
+
+test("the next occurrence skips cancelled ones and follows changed ones", async () => {
+  const standup = await create(ana, {
+    title: "Standup",
+    start: "2026-03-02T10:00:00Z",
+    end: "2026-03-02T10:15:00Z",
+    rrule: "FREQ=WEEKLY",
+  });
+  const occurrence = (start: string, scope = "this") => `/events/${standup.id}?${new URLSearchParams({ occurrence: start, scope })}`;
+  // Today's is cancelled, next week's renamed, the one after moved a day earlier.
+  expect((await api(ana, "DELETE", occurrence("2026-06-15T10:00:00Z"))).status).toBe(204);
+  expect((await api(ana, "PATCH", occurrence("2026-06-22T10:00:00Z"), { title: "Retro" })).status).toBe(200);
+  expect(
+    (await api(ana, "PATCH", occurrence("2026-06-29T10:00:00Z"), { start: "2026-06-28T10:00:00Z", end: "2026-06-28T10:15:00Z" })).status,
+  ).toBe(200);
+
+  expect(await search(ana, "standup")).toMatchObject([
+    { eventId: standup.id, start: "2026-06-28T10:00:00.000Z", originalStart: "2026-06-29T10:00:00.000Z" },
+  ]);
+  expect(await search(ana, "retro")).toMatchObject([
+    { eventId: standup.id, title: "Retro", start: "2026-06-22T10:00:00.000Z", originalStart: "2026-06-22T10:00:00.000Z" },
+  ]);
+});
+
+test("a changed occurrence's own description is searched", async () => {
+  const standup = await create(ana, {
+    title: "Standup",
+    start: "2026-03-02T10:00:00Z",
+    end: "2026-03-02T10:15:00Z",
+    rrule: "FREQ=WEEKLY",
+  });
+  const at = new URLSearchParams({ occurrence: "2026-07-06T10:00:00Z", scope: "this" });
+  expect((await api(ana, "PATCH", `/events/${standup.id}?${at}`, { description: "demo day" })).status).toBe(200);
+  expect(await search(ana, "demo")).toMatchObject([{ eventId: standup.id, start: "2026-07-06T10:00:00.000Z" }]);
+});
+
+test("a repeating event that has ended is found at its last occurrence", async () => {
+  await create(ana, {
+    title: "Course",
+    start: "2026-01-05T18:00:00Z",
+    end: "2026-01-05T20:00:00Z",
+    rrule: "FREQ=WEEKLY;COUNT=4",
+  });
+  await create(ana, { title: "Course final", start: "2026-02-20T18:00:00Z", end: "2026-02-20T19:00:00Z" });
+  expect(await search(ana, "course")).toMatchObject([
+    { title: "Course final", start: "2026-02-20T18:00:00.000Z" },
+    { title: "Course", start: "2026-01-26T18:00:00.000Z", originalStart: "2026-01-26T18:00:00.000Z" },
+  ]);
+});
+
+test("an all-day repeating event's next occurrence counts in the User's zone", async () => {
+  // At 11:00Z it is still Monday the 15th in UTC, already Tuesday the
+  // 16th in Kiritimati (UTC+14).
+  calendar.clock.set("2026-06-15T11:00:00Z");
+  await create(ana, { title: "Gym", allDay: true, start: "2026-06-01", end: "2026-06-02", rrule: "FREQ=DAILY" });
+  expect(await search(ana, "gym")).toMatchObject([{ start: "2026-06-15", end: "2026-06-16", originalStart: "2026-06-15T00:00:00.000Z" }]);
+  expect((await api(ana, "PATCH", "/me", { timeZone: "Pacific/Kiritimati" })).status).toBe(200);
+  expect(await search(ana, "gym")).toMatchObject([{ start: "2026-06-16" }]);
+});
+
+test("a private occurrence of a shared repeating event isn't found by a viewer", async () => {
+  const bo = await signedIn("bo");
+  const team = await newCalendar(bo, "Team");
+  await share(bo, team, "ana", "viewer");
+  const weekly = await create(bo, {
+    title: "Weekly",
+    calendarId: team,
+    start: "2026-03-02T10:00:00Z",
+    end: "2026-03-02T10:15:00Z",
+    rrule: "FREQ=WEEKLY",
+  });
+  const at = new URLSearchParams({ occurrence: "2026-06-15T10:00:00Z", scope: "this" });
+  expect((await api(bo, "PATCH", `/events/${weekly.id}?${at}`, { visibility: "private", title: "Weekly 1:1" })).status).toBe(200);
+
+  expect(await search(ana, "weekly")).toMatchObject([{ start: "2026-06-22T10:00:00.000Z" }]);
+  expect(await search(ana, "1:1")).toEqual([]);
+  expect(await search(bo, "1:1")).toMatchObject([{ start: "2026-06-15T10:00:00.000Z" }]);
+});
+
 async function newCalendar(browser: Browser, name: string): Promise<string> {
   const res = await api(browser, "POST", "/calendars", { name });
   expect(res.status, res.body).toBe(201);
