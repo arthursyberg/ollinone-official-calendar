@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgendaView } from "./AgendaView.tsx";
-import { api, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type ViewSettings } from "./api.ts";
+import { api, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type Task, type TaskInput, type ViewSettings } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
@@ -9,6 +9,9 @@ import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
+import { TaskDialog, type TaskDialogTarget } from "./TaskDialog.tsx";
+import type { TaskProps } from "./TaskItem.tsx";
+import { TaskList } from "./TaskList.tsx";
 import { SharedCalendarDialog } from "./SharedCalendarDialog.tsx";
 import { parseView, periodName, step, viewName, viewRange, VIEWS, viewTitle, type ViewKind } from "./views.ts";
 import { WeekView } from "./WeekView.tsx";
@@ -51,6 +54,10 @@ export function App({ boot }: { boot: Boot }) {
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [calendarDialog, setCalendarDialog] = useState<CalendarDialogTarget | null>(null);
+  /** Tasks due in the shown range, and every task (the sidebar lists the undated ones). */
+  const [rangeTasks, setRangeTasks] = useState<Task[]>([]);
+  const [allTasks, setAllTasks] = useState<Task[]>([]);
+  const [taskDialog, setTaskDialog] = useState<TaskDialogTarget | null>(null);
   /** An event shown read-only (the User views its shared calendar). */
   const [details, setDetails] = useState<CalendarEvent | null>(null);
 
@@ -86,6 +93,21 @@ export function App({ boot }: { boot: Boot }) {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  const latestTasks = useRef(0);
+  const reloadTasks = useCallback(async () => {
+    if (rangeStart === undefined || rangeEnd === undefined) return;
+    const request = ++latestTasks.current;
+    const due = { from: isoDate(new Date(rangeStart)), to: isoDate(new Date(rangeEnd)) };
+    const [inRange, all] = await Promise.all([api.tasks(due), api.tasks()]);
+    if (request !== latestTasks.current) return;
+    setRangeTasks(inRange);
+    setAllTasks(all);
+  }, [rangeStart, rangeEnd]);
+
+  useEffect(() => {
+    reloadTasks();
+  }, [reloadTasks]);
 
   useEffect(() => {
     const onPop = () => setPlace(placeFromUrl());
@@ -186,6 +208,34 @@ export function App({ boot }: { boot: Boot }) {
     await Promise.all([reloadCalendars(), reload()]);
   }
 
+  async function toggleTask(task: Task, completed: boolean) {
+    const mark = (list: Task[]) => list.map((t) => (t.id === task.id ? { ...t, completed } : t));
+    setRangeTasks(mark);
+    setAllTasks(mark);
+    try {
+      await api.updateTask(task.id, { completed });
+    } finally {
+      await reloadTasks();
+    }
+  }
+
+  async function saveTask(fields: TaskInput) {
+    if (!taskDialog) return;
+    if (taskDialog.kind === "new") await api.createTask(fields);
+    else await api.updateTask(taskDialog.task.id, fields);
+    setTaskDialog(null);
+    await reloadTasks();
+  }
+
+  async function deleteTask() {
+    if (taskDialog?.kind !== "edit") return;
+    await api.deleteTask(taskDialog.task.id);
+    setTaskDialog(null);
+    await reloadTasks();
+  }
+
+  const openTask = (task: Task) => setTaskDialog({ kind: "edit", task });
+  const taskProps: TaskProps = { tasks: rangeTasks, onToggle: toggleTask, onOpen: openTask };
   const openDay = (day: Date) => goTo(day, "day");
   const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
   const period = settings ? periodName(view, settings) : "";
@@ -235,6 +285,7 @@ export function App({ boot }: { boot: Boot }) {
             onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
             onNew={() => setCalendarDialog({ kind: "new" })}
           />
+          <TaskList tasks={allTasks} onToggle={toggleTask} onOpen={openTask} onNew={() => setTaskDialog({ kind: "new", dueDate: null })} />
         </aside>
         <main>
           {settings && range && (view === "day" || view === "week" || view === "custom") && (
@@ -249,6 +300,7 @@ export function App({ boot }: { boot: Boot }) {
               calendars={calendars}
               onCreate={create}
               onOpen={open}
+              taskProps={taskProps}
             />
           )}
           {settings && range && view === "month" && (
@@ -262,13 +314,14 @@ export function App({ boot }: { boot: Boot }) {
               onOpenDay={openDay}
               onOpen={open}
               onCreate={create}
+              taskProps={taskProps}
             />
           )}
           {settings && view === "year" && (
             <YearView year={yearOf(date)} settings={settings} now={now} occurrences={shown} onOpenDay={openDay} />
           )}
           {range && view === "agenda" && (
-            <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} />
+            <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} taskProps={taskProps} />
           )}
         </main>
       </div>
@@ -290,6 +343,15 @@ export function App({ boot }: { boot: Boot }) {
           onSave={saveCalendar}
           onDelete={calendarDialog.kind === "edit" ? deleteCalendar : undefined}
           onClose={() => setCalendarDialog(null)}
+        />
+      )}
+      {taskDialog && (
+        <TaskDialog
+          key={taskDialog.kind === "edit" ? taskDialog.task.id : "new"}
+          target={taskDialog}
+          onSave={saveTask}
+          onDelete={taskDialog.kind === "edit" ? deleteTask : undefined}
+          onClose={() => setTaskDialog(null)}
         />
       )}
       {dialog && (

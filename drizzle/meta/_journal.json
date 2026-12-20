@@ -50,6 +50,13 @@
       "when": 1797756591611,
       "tag": "0006_time_zones",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797756863271,
+      "tag": "0007_tasks",
+      "breakpoints": true
     }
   ]
 }

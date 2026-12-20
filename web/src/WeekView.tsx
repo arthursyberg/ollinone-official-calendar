@@ -16,6 +16,7 @@ import {
   zoneAbbreviation,
 } from "./dates.ts";
 import { layoutDay } from "./layout.ts";
+import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 
 const HOUR_PX = 48;
 const SNAP_MINUTES = 15;
@@ -36,6 +37,8 @@ interface Props {
   /** The User dragged (or clicked) out a new event's time. */
   onCreate(start: Date, end: Date): void;
   onOpen(occurrence: Occurrence): void;
+  /** Tasks show under their day's heading. */
+  taskProps?: TaskProps;
 }
 
 interface Draft {
@@ -55,7 +58,7 @@ interface Draft {
  * gets its own column of hours. All-day events, and timed ones of 24 hours
  * or more, sit in a row of bars above the grid.
  */
-export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen }: Props) {
+export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen, taskProps }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
 
@@ -114,6 +117,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           <div key={isoDate(day)} className="day-head" role="columnheader">
             <span className="weekday">{formatDate(day, { weekday: "short" })}</span>
             <span className="date">{dayOfMonth(day)}</span>
+            {taskProps && <DayTasks date={isoDate(day)} {...taskProps} />}
           </div>
         ))}
       </div>
