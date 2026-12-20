@@ -1,7 +1,9 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App, type Boot } from "./App.tsx";
+import { applyTheme, savedTheme } from "./theme.ts";
 import "./styles.css";
+import "./phone.css";
 
 // The server puts the signed-in User into the page (src/web-app.ts).
 const boot = JSON.parse(document.getElementById("boot")?.textContent ?? "null") as Boot;
@@ -11,6 +13,9 @@ const boot = JSON.parse(document.getElementById("boot")?.textContent ?? "null") 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+
+// Before the first paint, so a chosen theme doesn't flash.
+applyTheme(savedTheme());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

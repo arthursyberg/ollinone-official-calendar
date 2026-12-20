@@ -4,7 +4,7 @@ import { allDayBars, isBanner } from "./all-day.ts";
 import {
   addDays,
   atMinutes,
-  dayOfMonth,
+  formatDay,
   dayOfWeek,
   formatDate,
   formatIsoDate,
@@ -15,6 +15,7 @@ import {
   minutesInto,
   zoneAbbreviation,
 } from "./dates.ts";
+import { t } from "./i18n.ts";
 import { layoutDay } from "./layout.ts";
 import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 
@@ -119,20 +120,24 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
         {days.map((day) => (
           <div key={isoDate(day)} className="day-head" role="columnheader">
             <span className="weekday">{formatDate(day, { weekday: "short" })}</span>
-            <span className="date">{dayOfMonth(day)}</span>
+            <span className="date">{formatDay(day)}</span>
             {taskProps && <DayTasks date={isoDate(day)} {...taskProps} />}
           </div>
         ))}
       </div>
-      <div className="all-day" role="row" aria-label="All-day events" style={{ ...columns, gridTemplateRows: `repeat(${lines}, 22px)` }}>
+      <div className="all-day" role="row" aria-label={t("week.allDayRow")} style={{ ...columns, gridTemplateRows: `repeat(${lines}, 22px)` }}>
         <div className="gutter all-day-label" style={{ gridColumn: `1 / ${gutters + 1}`, gridRow: `1 / ${lines + 1}` }}>
-          All day
+          {t("week.allDayLabel")}
         </div>
         {bars.map(({ occurrence: o, first, last, line, from, until }) => {
-          const title = o.busyOnly ? "Busy" : o.title || "(No title)";
+          const title = o.busyOnly ? t("event.busy") : o.title || t("event.noTitle");
           const when = o.allDay
-            ? `all day, ${from === until ? formatIsoDate(from) : `${formatIsoDate(from)} – ${formatIsoDate(until)}`}`
-            : `${formatDate(new Date(o.start), { month: "short", day: "numeric" })} ${formatTime(new Date(o.start))} – ${formatDate(new Date(o.end), { month: "short", day: "numeric" })} ${formatTime(new Date(o.end))}`;
+            ? t("event.allDayOn", { dates: from === until ? formatIsoDate(from) : t("event.range", { start: formatIsoDate(from), end: formatIsoDate(until) }) })
+            : t("event.range", {
+                start: `${formatDate(new Date(o.start), { month: "short", day: "numeric" })} ${formatTime(new Date(o.start))}`,
+                end: `${formatDate(new Date(o.end), { month: "short", day: "numeric" })} ${formatTime(new Date(o.end))}`,
+              });
+          const editable = canEditEvents(calendars.get(o.calendarId));
           const place = {
             gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`,
             gridRow: line + 1,
@@ -140,8 +145,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           };
           if (o.busyOnly) {
             return (
-              <div key={o.eventId} data-event role="img" className="all-day-event busy" aria-label={`Busy, ${when}`} style={place}>
-                Busy
+              <div key={o.eventId} data-event role="img" className="all-day-event busy" aria-label={t("event.busyAt", { when })} style={place}>
+                {t("event.busy")}
               </div>
             );
           }
@@ -150,10 +155,13 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
               key={o.eventId}
               type="button"
               data-event
+              data-event-id={editable ? o.eventId : undefined}
+              aria-describedby={editable ? "event-keys-help" : undefined}
               className="all-day-event"
               aria-label={[title, when, o.location].filter(Boolean).join(", ")}
               style={place}
               onClick={() => onOpen(o)}
+              onPointerDown={(e) => onEventPointerDown(e, o)}
             >
               {title}
             </button>
@@ -202,8 +210,9 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 ))}
                 {layoutDay(segments).map(({ item, column, columns }) => {
                   const o = item.occurrence;
-                  const title = o.title || "(No title)";
-                  const time = `${formatTime(item.start)} – ${formatTime(item.end)}`;
+                  const title = o.title || t("event.noTitle");
+                  const time = t("event.range", { start: formatTime(item.start), end: formatTime(item.end) });
+                  const editable = canEditEvents(calendars.get(o.calendarId));
                   const place = {
                     top: pct(item.top),
                     height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),
@@ -214,8 +223,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   if (o.busyOnly) {
                     // Shared as free/busy, or private: nothing to open.
                     return (
-                      <div key={o.eventId} data-event role="img" className="event busy" aria-label={`Busy, ${time}`} style={place}>
-                        <span className="event-title">Busy</span>
+                      <div key={o.eventId} data-event role="img" className="event busy" aria-label={t("event.busyAt", { when: time })} style={place}>
+                        <span className="event-title">{t("event.busy")}</span>
                         <span className="event-time">{time}</span>
                       </div>
                     );
@@ -225,6 +234,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                       key={o.eventId}
                       type="button"
                       data-event
+                      data-event-id={editable ? o.eventId : undefined}
+                      aria-describedby={editable ? "event-keys-help" : undefined}
                       className="event"
                       aria-label={[title, time, o.location].filter(Boolean).join(", ")}
                       style={{
@@ -239,7 +250,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                     >
                       <span className="event-title">{title}</span>
                       <span className="event-time">{time}</span>
-                      {item.end <= addDays(day, 1) && canEditEvents(calendars.get(o.calendarId)) && (
+                      {item.end <= addDays(day, 1) && editable && (
                         <span className="resize-handle" data-resize aria-hidden="true" />
                       )}
                     </button>

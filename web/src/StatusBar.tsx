@@ -1,3 +1,5 @@
+import { t } from "./i18n.ts";
+
 interface Props {
   message: string | null;
   /** Offered while there's a change to undo. */
@@ -14,10 +16,10 @@ export function StatusBar({ message, onUndo, onDismiss }: Props) {
           <span>{message}</span>
           {onUndo && (
             <button type="button" onClick={onUndo}>
-              Undo
+              {t("status.undo")}
             </button>
           )}
-          <button type="button" aria-label="Dismiss" onClick={onDismiss}>
+          <button type="button" aria-label={t("status.dismiss")} onClick={onDismiss}>
             ×
           </button>
         </>

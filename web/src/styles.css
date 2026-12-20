@@ -12,13 +12,26 @@
   color: var(--fg);
 }
 
+/* Dark follows the device unless the User picked light or dark (theme.ts). Keep the two dark blocks the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #1f1f1f;
     --fg: #e8eaed;
     --muted: #9aa0a6;
     --line: #3c4043;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1f1f1f;
+  --fg: #e8eaed;
+  --muted: #9aa0a6;
+  --line: #3c4043;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {

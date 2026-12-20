@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { isBanner } from "./all-day.ts";
 import type { Occurrence } from "./api.ts";
-import { MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.ts";
+import { addDaysToIso, MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.ts";
 
 /**
  * Dragging events to move and resize them, for every view.
@@ -17,15 +18,24 @@ import { MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.ts";
  * columns only) moves the end. While dragging, `preview` holds the new
  * times so the views can draw the event there; on release `onCommit` gets
  * them. A month view gets moving by days for free by marking its cells.
+ * All-day events and other bars (see `isBanner`) move by whole days only,
+ * wherever they are; all-day ones keep their `YYYY-MM-DD` dates.
+ *
+ * The keyboard does the same: an editable event element carries
+ * `data-event-id`, and with it focused the arrow keys move it (Up/Down
+ * 15 minutes in a time column, a week elsewhere; Left/Right a day) and
+ * Shift+Up/Down changes its length (time columns only). Each press is
+ * committed, and focus follows the event when it moves to another day.
  */
 
 export const SNAP_MINUTES = 15;
 const THRESHOLD_PX = 4;
 
+/** New times, as occurrences carry them: instants, or dates for all-day events. */
 export interface DragPreview {
   eventId: string;
-  start: Date;
-  end: Date;
+  start: string;
+  end: string;
 }
 
 interface Gesture {
@@ -39,16 +49,38 @@ interface Gesture {
 }
 
 interface Options {
-  /** The User released a drag that changed the event's times. */
-  onCommit(occurrence: Occurrence, start: Date, end: Date): void;
+  /** The User released a drag (or pressed a key) that changed the event's times (as `DragPreview` has them). */
+  onCommit(occurrence: Occurrence, start: string, end: string): Promise<void>;
+  /** The occurrence of an event the User may change, by event id; undefined for any other. */
+  editable(eventId: string): Occurrence | undefined;
 }
 
-export function useEventDrag({ onCommit }: Options) {
+export function useEventDrag({ onCommit, editable }: Options) {
   const [preview, setPreview] = useState<DragPreview | null>(null);
+  const latestPreview = useRef<DragPreview | null>(null);
+  latestPreview.current = preview;
   const gesture = useRef<Gesture | null>(null);
   const suppressClick = useRef(false);
   const commit = useRef(onCommit);
   commit.current = onCommit;
+  const find = useRef(editable);
+  find.current = editable;
+  /** The event moved with the keyboard, which keeps focus wherever it is drawn. */
+  const focused = useRef<string | null>(null);
+
+  /** Commits new times; their preview stays until the caller has saved and reloaded, unless a newer one replaced it. */
+  const save = useCallback((occurrence: Occurrence, next: DragPreview) => {
+    latestPreview.current = next;
+    setPreview(next);
+    commit.current(occurrence, next.start, next.end).finally(() => setPreview((p) => (p === next ? null : p)));
+  }, []);
+
+  useEffect(() => {
+    const id = focused.current;
+    if (!id) return;
+    const el = document.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(id)}"]`);
+    if (el && document.activeElement !== el) el.focus();
+  });
 
   const onEventPointerDown = useCallback((e: ReactPointerEvent<HTMLElement>, occurrence: Occurrence) => {
     if (e.button !== 0) return;
@@ -76,16 +108,8 @@ export function useEventDrag({ onCommit }: Options) {
         cell.minutes !== null && g.originMinutes !== null
           ? Math.round((cell.minutes - g.originMinutes) / SNAP_MINUTES) * SNAP_MINUTES
           : 0;
-      const start = new Date(g.occurrence.start);
-      const end = new Date(g.occurrence.end);
-      if (g.mode === "resize") {
-        if (cell.minutes === null) return null;
-        const minEnd = new Date(start.getTime() + SNAP_MINUTES * 60_000);
-        const moved = shift(end, days, minutes);
-        return { eventId: g.occurrence.eventId, start, end: moved < minEnd ? minEnd : moved };
-      }
-      const movedStart = shift(start, days, minutes);
-      return { eventId: g.occurrence.eventId, start: movedStart, end: new Date(movedStart.getTime() + (end.getTime() - start.getTime())) };
+      if (g.mode === "resize" && cell.minutes === null) return null;
+      return changed(g.occurrence, g.mode, days, minutes);
     }
 
     function onMove(e: PointerEvent) {
@@ -106,19 +130,43 @@ export function useEventDrag({ onCommit }: Options) {
       // press clears this.
       suppressClick.current = true;
       const next = newTimes(g, e.clientX, e.clientY);
-      const unchanged =
-        !next || (next.start.getTime() === new Date(g.occurrence.start).getTime() && next.end.getTime() === new Date(g.occurrence.end).getTime());
-      if (unchanged) {
+      if (!next || same(next, g.occurrence)) {
         setPreview(null);
         return;
       }
-      // The preview stays until the caller has saved and reloaded (`clearPreview`).
-      setPreview(next);
-      commit.current(g.occurrence, next.start, next.end);
+      save(g.occurrence, next);
     }
 
     function onAnyPointerDown() {
       suppressClick.current = false;
+      focused.current = null;
+    }
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const step = ({ ArrowUp: -1, ArrowDown: 1, ArrowLeft: -1, ArrowRight: 1 } as Record<string, number>)[e.key];
+      if (step === undefined) return;
+      const el = (e.target as HTMLElement | null)?.closest?.<HTMLElement>("[data-event-id]");
+      const found = el ? find.current(el.dataset.eventId!) : undefined;
+      if (!el || !found) return;
+      // Presses before the last one is saved build on it.
+      const pending = latestPreview.current;
+      const occurrence = pending?.eventId === found.eventId ? { ...found, start: pending.start, end: pending.end } : found;
+      const timeGrid = !isBanner(occurrence) && el.closest("[data-time-grid]") !== null;
+      const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
+      let next: DragPreview;
+      if (e.shiftKey) {
+        if (!timeGrid || !vertical) return;
+        next = changed(occurrence, "resize", 0, step * SNAP_MINUTES);
+      } else if (vertical) {
+        next = timeGrid ? changed(occurrence, "move", 0, step * SNAP_MINUTES) : changed(occurrence, "move", step * 7, 0);
+      } else {
+        next = changed(occurrence, "move", step, 0);
+      }
+      e.preventDefault();
+      if (same(next, occurrence)) return;
+      focused.current = found.eventId;
+      save(found, next);
     }
 
     function onCancel() {
@@ -138,7 +186,9 @@ export function useEventDrag({ onCommit }: Options) {
     window.addEventListener("pointercancel", onCancel);
     window.addEventListener("pointerdown", onAnyPointerDown, true);
     window.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
@@ -147,17 +197,50 @@ export function useEventDrag({ onCommit }: Options) {
     };
   }, []);
 
-  const clearPreview = useCallback(() => setPreview(null), []);
 
-  return { preview, onEventPointerDown, clearPreview };
+
+  return { preview, onEventPointerDown };
 }
 
 /** The occurrences with the one being dragged at its preview times. */
 export function withPreview(occurrences: Occurrence[], preview: DragPreview | null): Occurrence[] {
   if (!preview) return occurrences;
-  return occurrences.map((o) =>
-    o.eventId === preview.eventId ? { ...o, start: preview.start.toISOString(), end: preview.end.toISOString() } : o,
-  );
+  return occurrences.map((o) => (o.eventId === preview.eventId ? { ...o, start: preview.start, end: preview.end } : o));
+}
+
+/**
+ * New times for `o`: moved (or its end moved, for "resize") by `days` on
+ * the calendar and `minutes` on the clock. Bars move by days only; an
+ * end never comes before the start plus one step (15 minutes, or a day).
+ */
+function changed(o: Occurrence, mode: "move" | "resize", days: number, minutes: number): DragPreview {
+  if (o.allDay) {
+    if (mode === "resize") {
+      const end = addDaysToIso(o.end, days);
+      return { eventId: o.eventId, start: o.start, end: end > o.start ? end : addDaysToIso(o.start, 1) };
+    }
+    return { eventId: o.eventId, start: addDaysToIso(o.start, days), end: addDaysToIso(o.end, days) };
+  }
+  const start = new Date(o.start);
+  const end = new Date(o.end);
+  if (isBanner(o)) minutes = 0;
+  if (mode === "resize") {
+    const minEnd = new Date(start.getTime() + SNAP_MINUTES * 60_000);
+    const moved = shift(end, days, minutes);
+    return { eventId: o.eventId, start: o.start, end: (moved < minEnd ? minEnd : moved).toISOString() };
+  }
+  const movedStart = shift(start, days, minutes);
+  return {
+    eventId: o.eventId,
+    start: movedStart.toISOString(),
+    end: new Date(movedStart.getTime() + (end.getTime() - start.getTime())).toISOString(),
+  };
+}
+
+/** Whether the times are the occurrence's own. */
+function same(times: DragPreview, o: Occurrence): boolean {
+  const at = (value: string) => (o.allDay ? value : new Date(value).getTime());
+  return at(times.start) === at(o.start) && at(times.end) === at(o.end);
 }
 
 /**

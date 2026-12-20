@@ -1,4 +1,5 @@
 import { api, type CalendarEvent, type EventInput } from "./api.ts";
+import { t } from "./i18n.ts";
 
 /**
  * Undo for the User's last change. Each change made in the app records
@@ -18,11 +19,11 @@ function stored(event: CalendarEvent): EventInput {
 }
 
 export const undoable = {
-  created: (event: CalendarEvent, message = "Event created"): Change => ({
+  created: (event: CalendarEvent, message = t("status.created")): Change => ({
     message,
     revert: () => api.deleteEvent(event.id),
   }),
-  edited: (before: CalendarEvent, message = "Event saved"): Change => ({
+  edited: (before: CalendarEvent, message = t("status.saved")): Change => ({
     message,
     revert: async () => {
       await api.updateEvent(before.id, stored(before));
@@ -30,7 +31,7 @@ export const undoable = {
   }),
   /** Recreated as a new event: its id changes, nothing else. */
   deleted: (before: CalendarEvent): Change => ({
-    message: "Event deleted",
+    message: t("status.deleted"),
     revert: async () => {
       await api.createEvent(stored(before));
     },
