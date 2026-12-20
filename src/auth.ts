@@ -10,7 +10,8 @@ import { CALLBACK_PATH, SignInFailed, type HubSignIn } from "./hub-sign-in.ts";
 import { hubUnavailablePage, signedOutPage, signInFailedPage } from "./pages.ts";
 import type { Sessions, User } from "./sessions.ts";
 
-export type AuthEnv = { Variables: { user: User } };
+/** `user` is the signed-in User; `session` their session cookie (e.g. to tie a stream to the session). */
+export type AuthEnv = { Variables: { user: User; session: string } };
 
 const SESSION_COOKIE = "calendar_session";
 const SIGN_IN_COOKIE = "calendar_sign_in";
@@ -136,6 +137,7 @@ export function requireSession(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
 
     if (current.status === "signed-in") {
       c.set("user", current.user);
+      c.set("session", cookie!);
       await next();
       return;
     }
