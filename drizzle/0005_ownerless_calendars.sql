@@ -1,0 +1,1 @@
+ALTER TABLE "calendars" ALTER COLUMN "owner_sub" DROP NOT NULL;

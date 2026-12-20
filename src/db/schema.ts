@@ -51,15 +51,15 @@ export const signIns = pgTable("sign_ins", {
 /**
  * Calendars. Each belongs to one User (its owner), who may share it with
  * others (`calendar_shares`). One calendar per owner is the default, where
- * new events land.
+ * new events land. A calendar whose owner was erased while it was shared
+ * passes to its longest-standing editor, or with none has no owner
+ * (`owner_sub` null) and stays read-only for the rest.
  */
 export const calendars = pgTable(
   "calendars",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    ownerSub: text("owner_sub")
-      .notNull()
-      .references(() => users.sub, { onDelete: "cascade" }),
+    ownerSub: text("owner_sub").references(() => users.sub, { onDelete: "cascade" }),
     name: text("name").notNull(),
     /** `#rrggbb`. */
     color: text("color").notNull(),
