@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { addDays, browserTimeZone, isoDate, parseIsoDate, startOfWeek } from "./dates.ts";
 import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
+import { StatusBar } from "./StatusBar.tsx";
+import { changes, type Change } from "./undo.ts";
 import { WeekView } from "./WeekView.tsx";
 
 export interface Boot {
@@ -25,6 +27,15 @@ export function App({ boot }: { boot: Boot }) {
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [calendarDialog, setCalendarDialog] = useState<CalendarDialogTarget | null>(null);
+
+  /** The User's last change, which Undo reverts, and what the status bar says. */
+  const [lastChange, setLastChange] = useState<Change | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+
+  function record(change: Change) {
+    setLastChange(change);
+    setStatus(change.message);
+  }
 
   const reloadCalendars = useCallback(async () => setCalendarList(await api.calendars()), []);
 
@@ -47,7 +58,11 @@ export function App({ boot }: { boot: Boot }) {
   const drag = useEventDrag({
     async onCommit(occurrence, start, end) {
       try {
+        const before = await api.event(occurrence.eventId);
         await api.updateEvent(occurrence.eventId, { start: start.toISOString(), end: end.toISOString() });
+        record(changes.edited(before, "Event moved"));
+      } catch {
+        setStatus("Couldn't move the event.");
       } finally {
         await reload();
         drag.clearPreview();
@@ -74,8 +89,12 @@ export function App({ boot }: { boot: Boot }) {
 
   async function save(fields: EventInput) {
     if (!dialog) return;
-    if (dialog.kind === "new") await api.createEvent({ ...fields, timeZone });
-    else await api.updateEvent(dialog.event.id, fields);
+    if (dialog.kind === "new") {
+      record(changes.created(await api.createEvent({ ...fields, timeZone })));
+    } else {
+      await api.updateEvent(dialog.event.id, fields);
+      record(changes.edited(dialog.event));
+    }
     setDialog(null);
     await reload();
   }
@@ -83,9 +102,47 @@ export function App({ boot }: { boot: Boot }) {
   async function remove() {
     if (dialog?.kind !== "edit") return;
     await api.deleteEvent(dialog.event.id);
+    record(changes.deleted(dialog.event));
     setDialog(null);
     await reload();
   }
+
+  async function duplicate() {
+    if (dialog?.kind !== "edit") return;
+    const copy = await api.duplicateEvent(dialog.event.id);
+    record(changes.created(copy, "Event duplicated"));
+    // Open the copy, to change what differs.
+    setDialog({ kind: "edit", event: copy });
+    await reload();
+  }
+
+  async function undo() {
+    const change = lastChange;
+    if (!change) return;
+    setLastChange(null);
+    try {
+      await change.revert();
+      setStatus("Change undone");
+    } catch {
+      setStatus("Couldn't undo.");
+    }
+    await reload();
+  }
+
+  // Ctrl+Z (Cmd+Z) undoes, unless the User is typing or a dialog is open.
+  const undoKey = useRef<(() => void) | undefined>(undefined);
+  undoKey.current = dialog || calendarDialog ? undefined : undo;
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
+      if (!undoKey.current) return;
+      e.preventDefault();
+      undoKey.current();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   async function toggleCalendar(calendar: CalendarInfo, show: boolean) {
     setCalendarList((list) => list.map((c) => (c.id === calendar.id ? { ...c, hidden: !show } : c)));
@@ -168,6 +225,7 @@ export function App({ boot }: { boot: Boot }) {
           />
         </main>
       </div>
+      <StatusBar message={status} onUndo={lastChange ? undo : undefined} onDismiss={() => setStatus(null)} />
       {calendarDialog && (
         <CalendarDialog
           key={calendarDialog.kind === "edit" ? calendarDialog.calendar.id : "new"}
@@ -181,8 +239,10 @@ export function App({ boot }: { boot: Boot }) {
         <EventDialog
           key={dialog.kind === "edit" ? dialog.event.id : "new"}
           target={dialog}
+          calendars={calendarList.filter((c) => c.role === "owner")}
           onSave={save}
           onDelete={dialog.kind === "edit" ? remove : undefined}
+          onDuplicate={dialog.kind === "edit" ? duplicate : undefined}
           onClose={() => setDialog(null)}
         />
       )}

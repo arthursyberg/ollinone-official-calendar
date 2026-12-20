@@ -176,3 +176,84 @@ test("clicking an event still opens it", async () => {
 
   await page.getByRole("dialog", { name: "Edit event" }).waitFor();
 });
+
+/** The Undo button in the status bar after a change. */
+function undoButton(): Locator {
+  return page.getByRole("status").getByRole("button", { name: "Undo" });
+}
+
+test("undo puts a dragged event back", async () => {
+  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
+  await openWeek();
+  await eventBlock("Review").waitFor();
+  await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-18", time: "13:15" });
+  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-18T11:15:00.000Z");
+
+  await undoButton().click();
+
+  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-16T08:00:00.000Z");
+  expect(await readEvent(id)).toMatchObject({ end: "2026-06-16T09:30:00.000Z" });
+  await expect.poll(() => undoButton().count()).toBe(0);
+});
+
+test("undo removes an event just created", async () => {
+  await openWeek();
+  await page.mouse.click(await centerX("2026-06-16"), (await yAt("2026-06-16", "10:00")) + 5);
+  const dialog = page.getByRole("dialog", { name: "New event" });
+  await dialog.getByLabel("Title").fill("Dentist");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect.poll(async () => (await week()).map((e) => e.title)).toEqual(["Dentist"]);
+
+  await undoButton().click();
+
+  await expect.poll(async () => (await week()).length).toBe(0);
+  await expect.poll(() => eventBlock("Dentist").count()).toBe(0);
+});
+
+test("undo reverts an edit made in the dialog", async () => {
+  const { id } = await createEvent({ title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await openWeek();
+  await eventBlock("Stand-up").click();
+  const dialog = page.getByRole("dialog", { name: "Edit event" });
+  await dialog.getByLabel("Title").fill("Planning");
+  await dialog.getByLabel("Location").fill("Room 4");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect.poll(async () => (await readEvent(id))?.title).toBe("Planning");
+
+  await undoButton().click();
+
+  await expect.poll(async () => (await readEvent(id))?.title).toBe("Stand-up");
+  expect(await readEvent(id)).toMatchObject({ location: "Room 1" });
+  await eventBlock("Stand-up").waitFor();
+});
+
+test("undo brings back a deleted event", async () => {
+  await createEvent({ title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await openWeek();
+  await eventBlock("Stand-up").click();
+  await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Delete" }).click();
+  await expect.poll(async () => (await week()).length).toBe(0);
+
+  await undoButton().click();
+
+  await expect.poll(async () => (await week()).length).toBe(1);
+  expect(await week()).toMatchObject([
+    { title: "Stand-up", location: "Room 1", start: "2026-06-16T07:00:00.000Z", end: "2026-06-16T07:30:00.000Z" },
+  ]);
+  await eventBlock("Stand-up").waitFor();
+});
+
+test("Ctrl+Z undoes the last change, and only the last one", async () => {
+  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
+  await openWeek();
+  await eventBlock("Review").waitFor();
+  await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-16", time: "12:00" });
+  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-16T10:00:00.000Z");
+  await dragEvent("Review", { date: "2026-06-16", time: "12:00" }, { date: "2026-06-17", time: "12:00" });
+  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-17T10:00:00.000Z");
+
+  await page.keyboard.press("Control+z");
+
+  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-16T10:00:00.000Z");
+  await expect.poll(() => undoButton().count()).toBe(0);
+});

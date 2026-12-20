@@ -1,25 +1,30 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiError, type CalendarEvent, type EventInput, type ShowAs, type Visibility } from "./api.ts";
+import { ApiError, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
 import { fromLocalInput, toLocalInput } from "./dates.ts";
 
 export type DialogTarget = { kind: "new"; start: Date; end: Date } | { kind: "edit"; event: CalendarEvent };
 
 interface Props {
   target: DialogTarget;
+  /** The calendars the event can be put in (those the User can edit), in the User's order. */
+  calendars: CalendarInfo[];
   /** Saves the fields; rejects with an ApiError to keep the dialog open. */
   onSave(fields: EventInput): Promise<void>;
   onDelete?(): Promise<void>;
+  /** Copies the saved event (not unsaved changes in the dialog). */
+  onDuplicate?(): Promise<void>;
   onClose(): void;
 }
 
-/** Creates or edits one event: title, time, location, description, busy/free, visibility. */
-export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
+/** Creates or edits one event: title, time, calendar, location, description, busy/free, visibility. */
+export function EventDialog({ target, calendars, onSave, onDelete, onDuplicate, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const initial = target.kind === "edit" ? target.event : null;
   const [title, setTitle] = useState(initial?.title ?? "");
   const [start, setStart] = useState(toLocalInput(initial ? new Date(initial.start) : (target as { start: Date }).start));
   const [end, setEnd] = useState(toLocalInput(initial ? new Date(initial.end) : (target as { end: Date }).end));
+  const [calendarId, setCalendarId] = useState(initial?.calendarId ?? calendars.find((c) => c.isDefault)?.id ?? calendars[0]?.id ?? "");
   const [location, setLocation] = useState(initial?.location ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [showAs, setShowAs] = useState<ShowAs>(initial?.showAs ?? "busy");
@@ -45,6 +50,7 @@ export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
         title,
         start: startAt.toISOString(),
         end: endAt.toISOString(),
+        ...(calendarId ? { calendarId } : {}),
         location,
         description,
         showAs,
@@ -68,6 +74,17 @@ export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
     }
   }
 
+  async function duplicate() {
+    if (!onDuplicate) return;
+    setBusy(true);
+    try {
+      await onDuplicate();
+    } catch {
+      setError("Couldn't duplicate. Try again.");
+      setBusy(false);
+    }
+  }
+
   return (
     <dialog ref={dialog} className="event-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
@@ -86,6 +103,16 @@ export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
             <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
           </label>
         </div>
+        <label>
+          Calendar
+          <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>
+            {calendars.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           Location
           <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={1000} />
@@ -120,6 +147,11 @@ export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
           {onDelete && (
             <button type="button" className="danger" onClick={remove} disabled={busy}>
               Delete
+            </button>
+          )}
+          {onDuplicate && (
+            <button type="button" onClick={duplicate} disabled={busy}>
+              Duplicate
             </button>
           )}
           <span className="spacer" />
