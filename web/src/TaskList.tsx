@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { t } from "./i18n.ts";
 import { TaskItem, type TaskProps } from "./TaskItem.tsx";
 
 /**
@@ -10,7 +11,7 @@ export function TaskList({ tasks, onToggle, onOpen, onNew }: TaskProps & { onNew
   const undated = tasks.filter((t) => t.dueDate === null);
   return (
     <section className="calendar-list task-list" aria-labelledby={headingId}>
-      <h2 id={headingId}>Tasks</h2>
+      <h2 id={headingId}>{t("tasks.heading")}</h2>
       {undated.length > 0 && (
         <ul>
           {undated.map((task) => (
@@ -21,7 +22,7 @@ export function TaskList({ tasks, onToggle, onOpen, onNew }: TaskProps & { onNew
         </ul>
       )}
       <button type="button" onClick={onNew}>
-        New task
+        {t("tasks.new")}
       </button>
     </section>
   );

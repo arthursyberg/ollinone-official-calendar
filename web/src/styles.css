@@ -12,13 +12,28 @@
   color: var(--fg);
 }
 
+/* Dark follows the device unless the User picked light or dark (theme.ts). Keep the two dark blocks the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #1f1f1f;
     --fg: #e8eaed;
     --muted: #9aa0a6;
     --line: #3c4043;
+    --danger: #f28b82;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1f1f1f;
+  --fg: #e8eaed;
+  --muted: #9aa0a6;
+  --line: #3c4043;
+  --danger: #f28b82;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {
@@ -144,7 +159,14 @@ main {
   color: var(--muted);
 }
 
+.all-day-cell {
+  display: flex;
+  min-width: 0;
+}
+
 .all-day-event {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   margin: 0 2px;
   padding: 0 6px;
@@ -381,6 +403,7 @@ button.icon:disabled {
 button.danger-fill {
   background: var(--danger);
   border-color: var(--danger);
+  color: var(--bg);
 }
 
 .calendar-dialog {
@@ -707,6 +730,17 @@ button:disabled {
   gap: 12px;
   padding: 6px 4px;
   font-size: 14px;
+}
+
+/* In the DOM after the title, as the accessible name has it (title first); shown first. */
+.agenda-time,
+.chip-time {
+  order: -1;
+}
+
+.agenda-event .swatch,
+.chip .swatch {
+  order: -2;
 }
 
 .agenda-time {

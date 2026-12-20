@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { Scope } from "./api.ts";
+import { t } from "./i18n.ts";
 
 interface Props {
   action: "edit" | "delete";
@@ -9,18 +10,15 @@ interface Props {
   onCancel(): void;
 }
 
-const CHOICES: { scope: Scope; label: string }[] = [
-  { scope: "this", label: "This event" },
-  { scope: "following", label: "This and following events" },
-  { scope: "all", label: "All events" },
-];
+/** Named by `scope.<scope>` in the catalog. */
+const CHOICES: Scope[] = ["this", "following", "all"];
 
 /** Asks which occurrences of a repeating event a change or delete means. */
 export function ScopeDialog({ action, allowThis, onChoose, onCancel }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const choices = CHOICES.filter((c) => allowThis || c.scope !== "this");
-  const [scope, setScope] = useState<Scope>(choices[0]!.scope);
+  const choices = CHOICES.filter((c) => allowThis || c !== "this");
+  const [scope, setScope] = useState<Scope>(choices[0]!);
 
   useEffect(() => {
     const el = dialog.current;
@@ -35,22 +33,22 @@ export function ScopeDialog({ action, allowThis, onChoose, onCancel }: Props) {
   return (
     <dialog ref={dialog} className="event-dialog scope-dialog" aria-labelledby={titleId} onCancel={onCancel}>
       <form onSubmit={submit}>
-        <h2 id={titleId}>{action === "edit" ? "Edit repeating event" : "Delete repeating event"}</h2>
+        <h2 id={titleId}>{action === "edit" ? t("scope.editTitle") : t("scope.deleteTitle")}</h2>
         <div role="radiogroup" aria-labelledby={titleId}>
           {choices.map((c) => (
-            <label key={c.scope} className="check">
-              <input type="radio" name="scope" value={c.scope} checked={scope === c.scope} onChange={() => setScope(c.scope)} />
-              {c.label}
+            <label key={c} className="check">
+              <input type="radio" name="scope" value={c} checked={scope === c} onChange={() => setScope(c)} />
+              {t(`scope.${c}`)}
             </label>
           ))}
         </div>
         <div className="actions">
           <span className="spacer" />
           <button type="button" onClick={onCancel}>
-            Cancel
+            {t("dialog.cancel")}
           </button>
           <button type="submit" className="primary" autoFocus>
-            OK
+            {t("scope.ok")}
           </button>
         </div>
       </form>

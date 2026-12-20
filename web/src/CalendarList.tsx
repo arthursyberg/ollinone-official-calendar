@@ -1,4 +1,5 @@
 import { personName, type CalendarInfo } from "./api.ts";
+import { t } from "./i18n.ts";
 
 interface Props {
   /** In the User's order. */
@@ -13,8 +14,8 @@ interface Props {
 /** The sidebar's calendars: tick to show or hide, move up and down, open settings. */
 export function CalendarList({ calendars, onToggle, onMove, onSettings, onNew }: Props) {
   return (
-    <nav className="calendar-list" aria-label="Calendars">
-      <h2>My calendars</h2>
+    <nav className="calendar-list" aria-label={t("calendars.label")}>
+      <h2>{t("calendars.heading")}</h2>
       <ul>
         {calendars.map((cal, i) => (
           <li key={cal.id}>
@@ -31,19 +32,19 @@ export function CalendarList({ calendars, onToggle, onMove, onSettings, onNew }:
               {cal.role !== "owner" && <span className="calendar-owner">{personName(cal.owner)}</span>}
             </label>
             <span className="calendar-actions">
-              <button type="button" className="icon" aria-label={`Move ${cal.name} up`} disabled={i === 0} onClick={() => onMove(cal, -1)}>
+              <button type="button" className="icon" aria-label={t("calendars.moveUp", { name: cal.name })} disabled={i === 0} onClick={() => onMove(cal, -1)}>
                 ↑
               </button>
               <button
                 type="button"
                 className="icon"
-                aria-label={`Move ${cal.name} down`}
+                aria-label={t("calendars.moveDown", { name: cal.name })}
                 disabled={i === calendars.length - 1}
                 onClick={() => onMove(cal, 1)}
               >
                 ↓
               </button>
-              <button type="button" className="icon" aria-label={`Settings for ${cal.name}`} onClick={() => onSettings(cal)}>
+              <button type="button" className="icon" aria-label={t("calendars.settingsFor", { name: cal.name })} onClick={() => onSettings(cal)}>
                 ⋯
               </button>
             </span>
@@ -51,7 +52,7 @@ export function CalendarList({ calendars, onToggle, onMove, onSettings, onNew }:
         ))}
       </ul>
       <button type="button" onClick={onNew}>
-        New calendar
+        {t("calendars.new")}
       </button>
     </nav>
   );
