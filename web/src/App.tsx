@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgendaView } from "./AgendaView.tsx";
-import { api, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type ViewSettings } from "./api.ts";
+import { api, offlineState, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type ViewSettings } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { browserTimeZone, isoDate, parseIsoDate, startOfDay } from "./dates.ts";
@@ -30,6 +30,7 @@ export function App({ boot }: { boot: Boot }) {
   const [place, setPlace] = useState(placeFromUrl);
   const { view, date } = place;
   const [now, setNow] = useState(() => new Date());
+  const offline = useSyncExternalStore(offlineState.subscribe, offlineState.get);
   const [settings, setSettings] = useState<ViewSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** The User's calendars, in their order. */
@@ -64,7 +65,14 @@ export function App({ boot }: { boot: Boot }) {
     if (rangeStart === undefined || rangeEnd === undefined) return;
     // Paging quickly can answer out of order: keep only the newest request's answer.
     const request = ++latest.current;
-    const result = await api.occurrences(new Date(rangeStart), new Date(rangeEnd), timeZone);
+    let result: Occurrence[];
+    try {
+      result = await api.occurrences(new Date(rangeStart), new Date(rangeEnd), timeZone);
+    } catch (error) {
+      // Offline with no copy of this range: show it empty rather than the last range's events.
+      if (request === latest.current) setOccurrences([]);
+      throw error;
+    }
     if (request === latest.current) setOccurrences(result);
   }, [rangeStart, rangeEnd, timeZone]);
 
@@ -186,6 +194,11 @@ export function App({ boot }: { boot: Boot }) {
           </form>
         </div>
       </header>
+      {offline && (
+        <p className="offline" role="status">
+          You're offline: showing the copy saved on this device. Changes can't be saved until you're back online.
+        </p>
+      )}
       <div className="body">
         <aside className="sidebar">
           {settings && <MiniMonth date={date} weekStart={settings.weekStart} today={now} onPick={(d) => goTo(d)} />}

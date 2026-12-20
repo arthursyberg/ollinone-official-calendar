@@ -80,6 +80,46 @@ test("Calendar is installable", async () => {
   expect(installabilityErrors.filter((e) => !fromTestBrowser.has(e.errorId))).toEqual([]);
 });
 
+test("recently viewed ranges stay readable offline", async () => {
+  await createEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
+  await createEvent("Retro", "2026-06-24T15:00:00+02:00", "2026-06-24T16:00:00+02:00");
+  await createEvent("Unseen", "2026-09-09T10:00:00+02:00", "2026-09-09T11:00:00+02:00");
+  await open("view=week&date=2026-06-15");
+  await controlled();
+  await open("view=week&date=2026-06-15");
+  await expect.poll(() => eventTitles()).toEqual(["Standup"]);
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect.poll(() => eventTitles()).toEqual(["Retro"]);
+
+  await goOffline();
+  await open("view=week&date=2026-06-15");
+
+  await expect.poll(() => eventTitles()).toEqual(["Standup"]);
+  await expect.poll(() => page.getByRole("status").allTextContents()).toEqual([expect.stringMatching(/offline/i)]);
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect.poll(() => eventTitles()).toEqual(["Retro"]);
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect.poll(() => eventTitles()).toEqual([]);
+});
+
+async function createEvent(title: string, start: string, end: string) {
+  const res = await ana.json("POST", `${calendar.config.appUrl}/api/events`, { title, start, end, timeZone: ZONE });
+  expect(res.status).toBe(201);
+}
+
+/** Every request to Calendar fails from now on, as without a connection. */
+async function goOffline() {
+  await context.route(`${new URL(calendar.config.appUrl).origin}/**`, (route) => route.abort("internetdisconnected"));
+}
+
+/** The titles of the events shown in the view. */
+async function eventTitles(): Promise<string[]> {
+  return page
+    .getByRole("main")
+    .locator("[data-event] .event-title")
+    .allTextContents();
+}
+
 /** Opens Calendar at `?query` and waits for the view to show. */
 async function open(query: string) {
   await page.goto(`${calendar.config.appUrl}/?${query}`);
