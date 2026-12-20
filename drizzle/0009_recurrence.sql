@@ -19,8 +19,9 @@ ALTER TABLE "event_exceptions" ADD CONSTRAINT "event_exceptions_event_id_events_
 CREATE FUNCTION live_exception_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   cal uuid;
-  old_busy text;
-  new_busy text;
+  -- No row is the occurrence as the series has it: not cancelled, no changes.
+  old_busy text := md5(jsonb_build_object('cancelled', false, 'changes', '{}'::jsonb)::text);
+  new_busy text := md5(jsonb_build_object('cancelled', false, 'changes', '{}'::jsonb)::text);
 BEGIN
   IF TG_OP = 'UPDATE' AND OLD IS NOT DISTINCT FROM NEW THEN RETURN NULL; END IF;
   SELECT calendar_id INTO cal FROM events WHERE id = CASE TG_OP WHEN 'DELETE' THEN OLD.event_id ELSE NEW.event_id END;

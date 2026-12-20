@@ -341,7 +341,11 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         }
         if (scope === "following") {
           const { before, after } = splitSeries(stored, target!.occurrence);
-          const next = editSeries(after, changes, target!.occurrence);
+          // The series' own rule sent back (a form sends every field) means
+          // "keep the rule": the new series carries the rest of it (a COUNT
+          // less what came before), which reads differently.
+          const { rrule, ...rest } = changes;
+          const next = editSeries(after, rrule === stored.master.rrule ? rest : changes, target!.occurrence);
           if (!next) return "invalid";
           await store(tx, before);
           const now = clock.now();

@@ -196,3 +196,76 @@ test("cancelling the question changes nothing", async () => {
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(await occurrences()).toHaveLength(5);
 });
+
+const undoButton = () => page.getByRole("status").getByRole("button", { name: "Undo" });
+
+test("dragging one occurrence asks which ones move, and Undo puts the series back", async () => {
+  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T11:00:00Z", rrule: "FREQ=DAILY;COUNT=5" });
+  await openWeek();
+
+  // Wednesday's, grabbed in its middle, two hours later.
+  const block = blocksOn("2026-06-17").first();
+  await block.scrollIntoViewIfNeeded();
+  const box = (await day("2026-06-17").boundingBox())!;
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, await yAt("2026-06-17", "10:30"));
+  await page.mouse.down();
+  await page.mouse.move(x, await yAt("2026-06-17", "12:30"), { steps: 12 });
+  await page.mouse.up();
+  const scope = page.getByRole("dialog", { name: "Edit repeating event" });
+  await scope.getByRole("radio", { name: "This event" }).check();
+  await scope.getByRole("button", { name: "OK" }).click();
+
+  await expect
+    .poll(async () => (await occurrences()).map((o) => o.start.slice(5, 16)))
+    .toEqual(["06-15T10:00", "06-16T10:00", "06-17T12:00", "06-18T10:00", "06-19T10:00"]);
+
+  await undoButton().click();
+  await expect
+    .poll(async () => (await occurrences()).map((o) => o.start.slice(5, 16)))
+    .toEqual(["06-15T10:00", "06-16T10:00", "06-17T10:00", "06-18T10:00", "06-19T10:00"]);
+});
+
+test("Undo after this-and-following brings back the series as it was, changed occurrences included", async () => {
+  const { id } = await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
+  const at = new URLSearchParams({ occurrence: "2026-06-19T10:00:00.000Z", scope: "this" });
+  expect((await api("PATCH", `/events/${id}?${at}`, { title: "Retro" })).status).toBe(200);
+  await openWeek();
+
+  await blocksOn("2026-06-17").first().click();
+  const dialog = page.getByRole("dialog", { name: "Edit event" });
+  await dialog.getByLabel("Title").fill("Sync");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  const scope = page.getByRole("dialog", { name: "Edit repeating event" });
+  await scope.getByRole("radio", { name: "This and following events" }).check();
+  await scope.getByRole("button", { name: "OK" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  expect((await occurrences()).map((o) => o.title)).toEqual(["Standup", "Standup", "Sync", "Sync", "Retro"]);
+
+  await undoButton().click();
+  await expect.poll(async () => (await occurrences()).map((o) => [o.eventId, o.title])).toEqual([
+    [id, "Standup"],
+    [id, "Standup"],
+    [id, "Standup"],
+    [id, "Standup"],
+    [id, "Retro"],
+  ]);
+
+  // Deleting one occurrence is undone in place too.
+  await blocksOn("2026-06-16").first().click();
+  await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Delete" }).click();
+  const remove = page.getByRole("dialog", { name: "Delete repeating event" });
+  await remove.getByRole("button", { name: "OK" }).click();
+  await expect.poll(async () => (await occurrences()).length).toBe(4);
+  await undoButton().click();
+  await expect.poll(async () => (await occurrences()).map((o) => o.eventId)).toEqual([id, id, id, id, id]);
+});
+
+test("duplicating an occurrence copies the whole series", async () => {
+  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=3" });
+  await openWeek();
+
+  await blocksOn("2026-06-16").first().click();
+  await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Duplicate" }).click();
+  await expect.poll(async () => (await occurrences()).length).toBe(6);
+});
