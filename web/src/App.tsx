@@ -381,6 +381,8 @@ export function App({ boot }: { boot: Boot }) {
 
   async function toggleTask(task: Task, completed: boolean) {
     const mark = (list: Task[]) => list.map((t) => (t.id === task.id ? { ...t, completed } : t));
+    // A reload already in flight read the old state: drop it so it can't undo the tick.
+    latestTasks.current++;
     setRangeTasks(mark);
     setAllTasks(mark);
     try {
