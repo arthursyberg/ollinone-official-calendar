@@ -1,4 +1,4 @@
-import { addDays, formatDate, isoDate, startOfWeek, weekdayName } from "./dates.ts";
+import { addDays, dayOfMonth, formatDate, isoDate, monthOf, startOfMonth, startOfWeek, weekdayName } from "./dates.ts";
 
 interface Props {
   /** Any day in the month to show. */
@@ -20,10 +20,10 @@ interface Props {
  * other months are left blank, so each date appears once.
  */
 export function MonthTable({ month, weekStart, selected, today, counts, dataDates, onPick }: Props) {
-  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const first = startOfMonth(month);
   const start = startOfWeek(first, weekStart);
   const weeks: Date[][] = [];
-  for (let d = start; d.getMonth() === first.getMonth() || d < first; ) {
+  for (let d = start; monthOf(d) === monthOf(first) || d < first; ) {
     const week = Array.from({ length: 7 }, (_, i) => addDays(d, i));
     weeks.push(week);
     d = addDays(d, 7);
@@ -45,7 +45,7 @@ export function MonthTable({ month, weekStart, selected, today, counts, dataDate
         {weeks.map((week) => (
           <tr key={isoDate(week[0]!)}>
             {week.map((day) => {
-              if (day.getMonth() !== first.getMonth()) return <td key={isoDate(day)} />;
+              if (monthOf(day) !== monthOf(first)) return <td key={isoDate(day)} />;
               const date = isoDate(day);
               const count = counts?.get(date) ?? 0;
               const name = count > 0 ? `${formatDate(day)}, ${count} ${count === 1 ? "event" : "events"}` : formatDate(day);
@@ -60,7 +60,7 @@ export function MonthTable({ month, weekStart, selected, today, counts, dataDate
                     data-date={dataDates ? date : undefined}
                     onClick={() => onPick(day)}
                   >
-                    {day.getDate()}
+                    {dayOfMonth(day)}
                   </button>
                 </td>
               );

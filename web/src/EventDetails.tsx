@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef } from "react";
 import { personName, type CalendarEvent, type CalendarInfo } from "./api.ts";
-import { formatTime } from "./dates.ts";
+import { addDaysToIso, formatDate, formatIsoDate, formatTime } from "./dates.ts";
+
+const LONG: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
 
 interface Props {
   event: CalendarEvent;
@@ -24,7 +26,9 @@ export function EventDetails({ event, calendar, onClose }: Props) {
     <dialog ref={dialog} className="event-dialog event-details" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <h2 id={titleId}>{event.title || "(No title)"}</h2>
       <p>
-        {start.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}, {formatTime(start)} – {formatTime(end)}
+        {event.allDay
+          ? `All day, ${formatIsoDate(event.start, LONG)}${event.end > addDaysToIso(event.start, 1) ? ` – ${formatIsoDate(addDaysToIso(event.end, -1), LONG)}` : ""}`
+          : `${formatDate(start, LONG)}, ${formatTime(start)} – ${formatTime(end)}`}
       </p>
       {event.location && <p>{event.location}</p>}
       {event.description && <p className="description">{event.description}</p>}

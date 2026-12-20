@@ -82,7 +82,7 @@ test("the username is refreshed at every sign-in, for every session of that User
   await signIn(calendar, hub, calendar.browser(), "ana.k");
 
   const me = await first.get(`${calendar.config.appUrl}/api/me`);
-  expect(JSON.parse(me.body)).toEqual({ sub, username: "ana.k" });
+  expect(JSON.parse(me.body)).toEqual({ sub, username: "ana.k", timeZone: "UTC" });
 });
 
 test("a sign-in that comes back to a different browser is refused", async () => {

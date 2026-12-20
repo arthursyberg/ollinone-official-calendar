@@ -52,9 +52,12 @@ export interface CalendarEvent {
   id: string;
   calendarId: string;
   title: string;
+  /** All-day: `start` and `end` are `YYYY-MM-DD`, the end exclusive. Otherwise RFC 3339 instants. */
+  allDay: boolean;
   start: string;
   end: string;
   timeZone: string;
+  endTimeZone: string;
   location: string;
   description: string;
   showAs: ShowAs;
@@ -67,9 +70,11 @@ export interface Occurrence {
   eventId: string;
   calendarId: string;
   title: string;
+  allDay: boolean;
   start: string;
   end: string;
   timeZone: string;
+  endTimeZone: string;
   location: string;
   showAs: ShowAs;
   visibility: Visibility;
@@ -78,6 +83,13 @@ export interface Occurrence {
 }
 
 export type EventInput = Partial<Omit<CalendarEvent, "id">>;
+
+export interface Me {
+  sub: string;
+  username: string;
+  /** The IANA zone the User sees everything in. */
+  timeZone: string;
+}
 
 /** The User's view settings (src/settings.ts on the server). Days count from Sunday (0). */
 export interface ViewSettings {
@@ -135,6 +147,7 @@ export const api = {
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
   updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
   deleteEvent: (id: string) => call<void>("DELETE", `/events/${encodeURIComponent(id)}`),
+  updateMe: (changes: { timeZone: string }) => call<Me>("PATCH", "/me", changes),
   shares: (calendarId: string) =>
     call<{ shares: Share[] }>("GET", `/calendars/${encodeURIComponent(calendarId)}/shares`).then((r) => r.shares),
   /** Shares with `username`, or changes their role. Rejects with `unknown_user` if they never opened Calendar. */

@@ -32,6 +32,8 @@ beforeEach(async () => {
   hub.addUser("ana");
   ana = calendar.browser();
   await signIn(calendar, hub, ana, "ana");
+  // The views show the User's zone; here it matches the browser's.
+  await ana.json("PATCH", `${calendar.config.appUrl}/api/me`, { timeZone: ZONE });
   ({ page } = await openPage(chromium, calendar, { signedIn: ana, timezoneId: ZONE }));
 });
 

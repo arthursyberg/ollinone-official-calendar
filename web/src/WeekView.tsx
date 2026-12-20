@@ -1,6 +1,20 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
-import { addDays, atMinutes, formatTime, formatTimeIn, isoDate, MINUTES_PER_DAY, minutesInto, zoneAbbreviation } from "./dates.ts";
+import { allDayBars, isBanner } from "./all-day.ts";
+import {
+  addDays,
+  atMinutes,
+  dayOfMonth,
+  dayOfWeek,
+  formatDate,
+  formatIsoDate,
+  formatTime,
+  formatTimeIn,
+  isoDate,
+  MINUTES_PER_DAY,
+  minutesInto,
+  zoneAbbreviation,
+} from "./dates.ts";
 import { layoutDay } from "./layout.ts";
 
 const HOUR_PX = 48;
@@ -14,7 +28,7 @@ interface Props {
   /** The grid's accessible name. */
   label: string;
   settings: ViewSettings;
-  /** The zone the grid shows (the browser's, for now). */
+  /** The zone the grid shows: the User's. */
   timeZone: string;
   now: Date;
   occurrences: Occurrence[];
@@ -38,7 +52,8 @@ interface Draft {
  * a column to create an event; click an event to open it. Overlapping
  * events sit side by side. Time outside the User's working hours is
  * shaded, a line marks the current time, and the User's second time zone
- * gets its own column of hours.
+ * gets its own column of hours. All-day events, and timed ones of 24 hours
+ * or more, sit in a row of bars above the grid.
  */
 export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -55,6 +70,10 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
   const columns = { gridTemplateColumns: `repeat(${gutters}, 56px) repeat(${days.length}, 1fr)` };
   const first = days[0]!;
   const hours = Array.from({ length: 23 }, (_, i) => atMinutes(first, (i + 1) * 60));
+  // All-day events and timed ones of a day or more go in the all-day row.
+  const timed = occurrences.filter((o) => !isBanner(o));
+  const bars = allDayBars(occurrences.filter(isBanner), days.map(isoDate));
+  const lines = Math.max(1, ...bars.map((b) => b.line + 1));
 
   function minutesAt(e: ReactPointerEvent<HTMLElement>, round: (n: number) => number): number {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -93,10 +112,46 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
         <div className="gutter zone">{second && zoneAbbreviation(first, timeZone)}</div>
         {days.map((day) => (
           <div key={isoDate(day)} className="day-head" role="columnheader">
-            <span className="weekday">{day.toLocaleDateString(undefined, { weekday: "short" })}</span>
-            <span className="date">{day.getDate()}</span>
+            <span className="weekday">{formatDate(day, { weekday: "short" })}</span>
+            <span className="date">{dayOfMonth(day)}</span>
           </div>
         ))}
+      </div>
+      <div className="all-day" role="row" aria-label="All-day events" style={{ ...columns, gridTemplateRows: `repeat(${lines}, 22px)` }}>
+        <div className="gutter all-day-label" style={{ gridColumn: `1 / ${gutters + 1}`, gridRow: `1 / ${lines + 1}` }}>
+          All day
+        </div>
+        {bars.map(({ occurrence: o, first, last, line, from, until }) => {
+          const title = o.busyOnly ? "Busy" : o.title || "(No title)";
+          const when = o.allDay
+            ? `all day, ${from === until ? formatIsoDate(from) : `${formatIsoDate(from)} – ${formatIsoDate(until)}`}`
+            : `${formatDate(new Date(o.start), { month: "short", day: "numeric" })} ${formatTime(new Date(o.start))} – ${formatDate(new Date(o.end), { month: "short", day: "numeric" })} ${formatTime(new Date(o.end))}`;
+          const place = {
+            gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`,
+            gridRow: line + 1,
+            background: calendars.get(o.calendarId)?.color ?? "#4f6bed",
+          };
+          if (o.busyOnly) {
+            return (
+              <div key={o.eventId} data-event role="img" className="all-day-event busy" aria-label={`Busy, ${when}`} style={place}>
+                Busy
+              </div>
+            );
+          }
+          return (
+            <button
+              key={o.eventId}
+              type="button"
+              data-event
+              className="all-day-event"
+              aria-label={[title, when, o.location].filter(Boolean).join(", ")}
+              style={place}
+              onClick={() => onOpen(o)}
+            >
+              {title}
+            </button>
+          );
+        })}
       </div>
       <div className="week-body" ref={scroller}>
         <div className="week-grid" role="row" style={{ ...columns, height: 24 * HOUR_PX }}>
@@ -118,7 +173,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           </div>
           {days.map((day) => {
             const date = isoDate(day);
-            const segments = occurrences
+            const segments = timed
               .map((o) => ({ occurrence: o, start: new Date(o.start), end: new Date(o.end) }))
               .filter((s) => s.start < addDays(day, 1) && s.end > day)
               .map((s) => ({ ...s, top: minutesInto(day, s.start), bottom: minutesInto(day, s.end) }));
@@ -127,7 +182,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 key={date}
                 className="day"
                 role="gridcell"
-                aria-label={day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+                aria-label={formatDate(day, { weekday: "long", day: "numeric", month: "long" })}
                 data-date={date}
                 onPointerDown={(e) => onPointerDown(e, day)}
                 onPointerMove={onPointerMove}
@@ -195,7 +250,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
 
 /** The spans of `day` (minutes from midnight) outside the User's working hours. */
 function offHours(day: Date, settings: ViewSettings): [number, number][] {
-  if (!settings.workingHours.days.includes(day.getDay())) return [[0, MINUTES_PER_DAY]];
+  if (!settings.workingHours.days.includes(dayOfWeek(day))) return [[0, MINUTES_PER_DAY]];
   const start = hhmmMinutes(settings.workingHours.start);
   const end = hhmmMinutes(settings.workingHours.end);
   return ([[0, start], [end, MINUTES_PER_DAY]] as [number, number][]).filter(([top, bottom]) => bottom > top);
