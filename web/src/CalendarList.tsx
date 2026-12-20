@@ -1,4 +1,4 @@
-import type { CalendarInfo } from "./api.ts";
+import { personName, type CalendarInfo } from "./api.ts";
 
 interface Props {
   /** In the User's order. */
@@ -28,7 +28,7 @@ export function CalendarList({ calendars, onToggle, onMove, onSettings, onNew }:
               />
               <span className="swatch" style={{ background: cal.color }} aria-hidden="true" />
               <span className="calendar-name">{cal.name}</span>
-              {cal.role !== "owner" && <span className="calendar-owner">{cal.owner.username}</span>}
+              {cal.role !== "owner" && <span className="calendar-owner">{personName(cal.owner)}</span>}
             </label>
             <span className="calendar-actions">
               <button type="button" className="icon" aria-label={`Move ${cal.name} up`} disabled={i === 0} onClick={() => onMove(cal, -1)}>

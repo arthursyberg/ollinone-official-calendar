@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { CALENDAR_COLORS, type CalendarInfo } from "./api.ts";
+import { CALENDAR_COLORS, personName, type CalendarInfo } from "./api.ts";
 import { ROLE_LABELS } from "./SharingSection.tsx";
 
 interface Props {
@@ -65,7 +65,7 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
         <p className="shared-calendar">
           <strong>{calendar.name}</strong>
           <br />
-          Shared with you by {calendar.owner.username}. You can {ROLE_LABELS[calendar.role as keyof typeof ROLE_LABELS].toLowerCase()}.
+          Shared with you by {personName(calendar.owner)}. You can {ROLE_LABELS[calendar.role as keyof typeof ROLE_LABELS].toLowerCase()}.
         </p>
         {calendar.description && <p className="hint">{calendar.description}</p>}
         <fieldset className="colors">
@@ -114,7 +114,10 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
           onClose={(e) => e.stopPropagation()}
         >
           <h2 id={confirmId}>Leave {calendar.name}?</h2>
-          <p>It disappears from your calendars. Only {calendar.owner.username} can share it with you again.</p>
+          <p>
+            It disappears from your calendars.{" "}
+            {calendar.owner ? `Only ${calendar.owner.username} can share it with you again.` : "Nobody can share it with you again."}
+          </p>
           <div className="actions">
             <span className="spacer" />
             <button type="button" onClick={() => setConfirming(false)} disabled={busy} autoFocus>

@@ -7,7 +7,7 @@ import { sessionId, type Sessions, type User } from "./sessions.ts";
  * Live updates: one Server-Sent Events stream per signed-in browser
  * (`GET /api/updates`), telling it when something it can see has changed
  * so it fetches again. Changes come from triggers in the database
- * (drizzle/0005_live_updates.sql) over Postgres LISTEN/NOTIFY, so every
+ * (drizzle/0006_live_updates.sql) over Postgres LISTEN/NOTIFY, so every
  * write counts, whichever process or cascade made it, and no Redis is
  * needed (Apps get no pub/sub channels).
  *
