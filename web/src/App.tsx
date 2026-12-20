@@ -25,6 +25,7 @@ import { useLiveUpdates } from "./live.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { ScopeDialog } from "./ScopeDialog.tsx";
+import { SearchBox } from "./SearchBox.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { TaskDialog, type TaskDialogTarget } from "./TaskDialog.tsx";
 import type { TaskProps } from "./TaskItem.tsx";
@@ -216,6 +217,12 @@ export function App({ boot }: { boot: Boot }) {
     // Viewers of a shared calendar read events; only owners and editors change them.
     if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
     else setDialog({ kind: "edit", event });
+  }
+
+  /** A search result: show its day, then open it. */
+  function showFound(occurrence: Occurrence) {
+    goTo(occurrence.allDay ? parseIsoDate(occurrence.start)! : new Date(occurrence.start));
+    open(occurrence);
   }
 
   async function saveSharedColor(color: string) {
@@ -441,6 +448,7 @@ export function App({ boot }: { boot: Boot }) {
           </div>
         )}
         <div className="account">
+          <SearchBox calendars={calendars} onPick={showFound} />
           <ZoneSelect label="Time zone" zones={zones} value={timeZone} onChange={changeTimeZone} />
           <button type="button" onClick={() => setSettingsOpen(true)} disabled={!settings}>
             Settings
