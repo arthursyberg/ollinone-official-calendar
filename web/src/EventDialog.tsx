@@ -1,6 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
+import { repeatFromRule, ruleFromRepeat } from "./recurrence.ts";
+import { RepeatFields } from "./RepeatFields.tsx";
 
 export type DialogTarget = { kind: "new"; start: Date; end: Date } | { kind: "edit"; event: CalendarEvent };
 
@@ -47,6 +49,9 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [description, setDescription] = useState(initial?.description ?? "");
   const [showAs, setShowAs] = useState<ShowAs>(initial?.showAs ?? "busy");
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? "default");
+  const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? null, start.slice(0, 10)));
+  // An untouched rule is sent back as it came, so an edit doesn't rewrite it.
+  const [repeatTouched, setRepeatTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const zones = useMemo(() => timeZones(timeZone, startZone, endZone), [timeZone, startZone, endZone]);
@@ -79,9 +84,12 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     setBusy(true);
     setError(null);
     try {
-      await onSave({ title, ...when, ...(calendarId ? { calendarId } : {}), location, description, showAs, visibility });
+      const rrule = repeatTouched || !initial ? ruleFromRepeat(repeat, start.slice(0, 10)) : initial.rrule;
+      await onSave({ title, ...when, ...(calendarId ? { calendarId } : {}), location, description, showAs, visibility, rrule });
     } catch (err) {
-      setError(err instanceof ApiError && err.code === "invalid_event" ? "Check the event's details." : "Couldn't save. Try again.");
+      setError(
+        err instanceof ApiError && err.code === "invalid_event" ? "Check the event's details and how it repeats." : "Couldn't save. Try again.",
+      );
     } finally {
       setBusy(false);
     }
@@ -91,9 +99,11 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     if (!onDelete) return;
     setBusy(true);
     try {
+      // Resolves without closing the dialog when the User cancels (which occurrences?).
       await onDelete();
     } catch {
       setError("Couldn't delete. Try again.");
+    } finally {
       setBusy(false);
     }
   }
@@ -164,6 +174,14 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
             </div>
           </>
         )}
+        <RepeatFields
+          repeat={repeat}
+          start={start.slice(0, 10)}
+          onChange={(next) => {
+            setRepeat(next);
+            setRepeatTouched(true);
+          }}
+        />
         <label>
           Calendar
           <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>

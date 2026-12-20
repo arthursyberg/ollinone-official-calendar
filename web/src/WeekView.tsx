@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { canEditEvents, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditEvents, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { allDayBars, isBanner } from "./all-day.ts";
 import {
   addDays,
@@ -140,14 +140,14 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           };
           if (o.busyOnly) {
             return (
-              <div key={o.eventId} data-event role="img" className="all-day-event busy" aria-label={`Busy, ${when}`} style={place}>
+              <div key={occurrenceKey(o)} data-event role="img" className="all-day-event busy" aria-label={`Busy, ${when}`} style={place}>
                 Busy
               </div>
             );
           }
           return (
             <button
-              key={o.eventId}
+              key={occurrenceKey(o)}
               type="button"
               data-event
               className="all-day-event"
@@ -214,7 +214,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   if (o.busyOnly) {
                     // Shared as free/busy, or private: nothing to open.
                     return (
-                      <div key={o.eventId} data-event role="img" className="event busy" aria-label={`Busy, ${time}`} style={place}>
+                      <div key={occurrenceKey(o)} data-event role="img" className="event busy" aria-label={`Busy, ${time}`} style={place}>
                         <span className="event-title">Busy</span>
                         <span className="event-time">{time}</span>
                       </div>
@@ -222,7 +222,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   }
                   return (
                     <button
-                      key={o.eventId}
+                      key={occurrenceKey(o)}
                       type="button"
                       data-event
                       className="event"
