@@ -11,6 +11,7 @@ import {
   type EventInput,
   type Occurrence,
   type OccurrenceTarget,
+  type QuickAddDraft,
   type Scope,
   type Task,
   type TaskInput,
@@ -18,13 +19,14 @@ import {
 } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
-import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
+import { addDaysToIso, isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
 import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
 import { useLiveUpdates } from "./live.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
+import { QuickAdd } from "./QuickAdd.tsx";
 import { ScopeDialog } from "./ScopeDialog.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
@@ -56,6 +58,11 @@ const TICK_MS = 30_000;
  * today, in the User's zone, without them). The date stays `YYYY-MM-DD` so
  * a change of zone keeps the same day.
  */
+/** Quick add's guests that name a User Calendar knows, as usernames to invite. */
+function knownGuests(guests: QuickAddDraft["guests"]): string[] {
+  return guests.flatMap((g) => (g.sub && g.username ? [g.username] : []));
+}
+
 function placeFromUrl(): { view: ViewKind; date: string } {
   const params = new URLSearchParams(window.location.search);
   const date = params.get("date");
@@ -304,6 +311,24 @@ export function App({ boot }: { boot: Boot }) {
     await reload();
   }
 
+  /** Creates a quick add draft and shows the day it lands on. */
+  async function quickAdd(draft: QuickAddDraft) {
+    const { guests, ...fields } = draft;
+    // Guests that name a User Calendar knows are invited; the rest stay in the title only.
+    const event = await api.createEvent({ ...fields, guests: knownGuests(guests) });
+    record(undoable.created(event));
+    goTo(event.allDay ? parseIsoDate(event.start)! : new Date(event.start));
+    await reload();
+  }
+
+  /** Opens a quick add draft in the event dialog, to change it before saving. */
+  function quickAddMore(draft: QuickAddDraft) {
+    const { guests, ...fields } = draft;
+    const start = draft.allDay ? parseIsoDate(draft.start)! : new Date(draft.start);
+    const end = draft.allDay ? parseIsoDate(addDaysToIso(draft.end, -1))! : new Date(draft.end);
+    setDialog({ kind: "new", start, end, draft: { ...fields, guests: knownGuests(guests) } });
+  }
+
   async function changeTimeZone(zone: string) {
     const me = await api.updateMe({ timeZone: zone });
     setZone(me.timeZone);
@@ -443,6 +468,7 @@ export function App({ boot }: { boot: Boot }) {
           </button>
           <h1>{range ? viewTitle(view, date, range) : ""}</h1>
         </div>
+        <QuickAdd onAdd={quickAdd} onMore={quickAddMore} />
         {settings && (
           <div className="views" role="group" aria-label="View">
             {VIEWS.map((v) => (
