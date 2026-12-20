@@ -6,6 +6,7 @@ import { eventRoutes } from "./api/events.ts";
 import { invitationRoutes } from "./api/invitations.ts";
 import { meRoutes } from "./api/me.ts";
 import { peopleRoutes } from "./api/people.ts";
+import { searchRoutes } from "./api/search.ts";
 import { settingsRoutes } from "./api/settings.ts";
 import { taskRoutes } from "./api/tasks.ts";
 import { shareRoutes } from "./api/shares.ts";
@@ -20,6 +21,7 @@ import { createLive } from "./live.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
 import { homePage } from "./pages.ts";
+import { createSearch } from "./search.ts";
 import { createSessions } from "./sessions.ts";
 import { createSettings } from "./settings.ts";
 import { createTasks } from "./tasks.ts";
@@ -107,6 +109,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/people", peopleRoutes({ people: createPeople(db) }));
   app.route("/api", eventRoutes({ events }));
   app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events) }));
+  app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
   // Live updates (Server-Sent Events); see src/live.ts.
