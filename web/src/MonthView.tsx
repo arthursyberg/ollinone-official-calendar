@@ -91,8 +91,8 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                       onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
                       <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
-                      {time && <span className="chip-time">{time}</span>}
                       <span className="chip-title">{title}</span>
+                      {time && <span className="chip-time">{" "}{time}</span>}
                     </button>
                   );
                 })}

@@ -45,8 +45,8 @@ export function AgendaView({ start, end, occurrences, calendars, onOpen, taskPro
                 <li key={o.eventId}>
                   <button type="button" className="agenda-event" aria-label={[title, time, o.location].filter(Boolean).join(", ")} onClick={() => onOpen(o)}>
                     <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
-                    <span className="agenda-time">{time}</span>
-                    <span className="agenda-title">{title}</span>
+                    <span className="agenda-title">{title}</span>{" "}
+                    <span className="agenda-time">{time}</span>{" "}
                     {o.location && <span className="agenda-location">{o.location}</span>}
                   </button>
                 </li>
