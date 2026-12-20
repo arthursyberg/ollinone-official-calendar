@@ -57,6 +57,13 @@
       "when": 1797756863271,
       "tag": "0007_tasks",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797757866892,
+      "tag": "0008_live_updates",
+      "breakpoints": true
     }
   ]
 }
