@@ -1,51 +1,133 @@
 /**
- * Date helpers for the views. For now everything is shown in the browser's
- * own time zone (local `Date` methods); a per-User zone setting replaces
- * this later.
+ * Date helpers for the views. Everything shows in one time zone, the
+ * User's (`setTimeZone`, from their setting; the browser's until then), not
+ * the browser's: a `Date` here is always an instant, and "local" below
+ * means the wall clock in that zone. Weeks start Monday.
  */
 
 export const MINUTES_PER_DAY = 24 * 60;
+
+let zone = browserTimeZone();
 
 export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-export function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+/** Shows everything in `timeZone` from now on (an IANA zone). */
+export function setTimeZone(timeZone: string): void {
+  zone = timeZone;
 }
 
+export function currentTimeZone(): string {
+  return zone;
+}
+
+/** Every IANA zone the browser knows, for pickers (always including `extra`). */
+export function timeZones(...extra: string[]): string[] {
+  const known = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+  return [...new Set([...known, "UTC", ...extra])].sort();
+}
+
+interface Wall {
+  year: number;
+  /** 1–12. */
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+}
+
+const formats = new Map<string, Intl.DateTimeFormat>();
+
+/** The wall clock in `timeZone` at `date`. */
+function wall(date: Date, timeZone = zone): Wall {
+  let format = formats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    });
+    formats.set(timeZone, format);
+  }
+  const parts: Record<string, number> = {};
+  for (const p of format.formatToParts(date)) parts[p.type] = Number(p.value);
+  return { year: parts.year!, month: parts.month!, day: parts.day!, hour: parts.hour!, minute: parts.minute! };
+}
+
+/** How far `timeZone`'s clock is ahead of UTC at `instant` (ms). */
+function offsetAt(instant: number, timeZone: string): number {
+  const w = wall(new Date(instant), timeZone);
+  return Date.UTC(w.year, w.month - 1, w.day, w.hour, w.minute) - Math.floor(instant / 60_000) * 60_000;
+}
+
+/**
+ * The instant a wall-clock time happens in `timeZone`. Fields may overflow
+ * (day 32 is next month). A time skipped by a daylight-saving change
+ * happens when the clock jumps.
+ */
+function fromWall(year: number, month: number, day: number, hour = 0, minute = 0, timeZone = zone): Date {
+  const target = Date.UTC(year, month - 1, day, hour, minute);
+  const guess = target - offsetAt(target, timeZone);
+  const offset = offsetAt(guess, timeZone);
+  return new Date(target - offset === guess ? guess : Math.max(guess, target - offset));
+}
+
+export function startOfDay(date: Date): Date {
+  const w = wall(date);
+  return fromWall(w.year, w.month, w.day);
+}
+
+/** The same wall time `days` later. */
 export function addDays(date: Date, days: number): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days, date.getHours(), date.getMinutes());
+  const w = wall(date);
+  return fromWall(w.year, w.month, w.day + days, w.hour, w.minute);
 }
 
 /** Monday 00:00 of the week holding `date`. */
 export function startOfWeek(date: Date): Date {
-  const day = startOfDay(date);
-  return addDays(day, -((day.getDay() + 6) % 7));
+  const w = wall(date);
+  const weekday = new Date(Date.UTC(w.year, w.month - 1, w.day)).getUTCDay();
+  return fromWall(w.year, w.month, w.day - ((weekday + 6) % 7));
 }
 
-/** `YYYY-MM-DD` of a local date. */
+/** `YYYY-MM-DD` of the local date. */
 export function isoDate(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const w = wall(date);
+  return `${w.year}-${pad(w.month)}-${pad(w.day)}`;
 }
 
-/** A local date from `YYYY-MM-DD`, or null. */
+/** Local midnight of `YYYY-MM-DD`, or null. */
 export function parseIsoDate(value: string | null): Date | null {
   const match = value?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return null;
-  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const date = fromWall(Number(match[1]), Number(match[2]), Number(match[3]));
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** The value of an `<input type="datetime-local">` for a local time. */
-export function toLocalInput(date: Date): string {
-  return `${isoDate(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+/** `YYYY-MM-DD` `days` after another (calendar arithmetic, no zone). */
+export function addDaysToIso(value: string, days: number): string {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! + days)).toISOString().slice(0, 10);
 }
 
-/** A local time from an `<input type="datetime-local">` value, or null. */
-export function fromLocalInput(value: string): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;
-  const date = new Date(value);
+/** The value of an `<input type="datetime-local">` for the wall time in `timeZone`. */
+export function toLocalInput(date: Date, timeZone = zone): string {
+  const w = wall(date, timeZone);
+  return `${w.year}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}`;
+}
+
+/** The instant an `<input type="datetime-local">` value means in `timeZone`, or null. */
+export function fromLocalInput(value: string, timeZone = zone): Date | null {
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (!match) return null;
+  const [, y, mo, d, h, mi] = match.map(Number);
+  const date = fromWall(y!, mo!, d!, h!, mi!, timeZone);
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
@@ -54,18 +136,33 @@ export function minutesInto(day: Date, time: Date): number {
   const start = startOfDay(day);
   if (time <= start) return 0;
   if (time >= addDays(start, 1)) return MINUTES_PER_DAY;
-  return time.getHours() * 60 + time.getMinutes();
+  const w = wall(time);
+  return w.hour * 60 + w.minute;
 }
 
-/** A local time on `day`, `minutes` after midnight (24:00 is the next midnight). */
+/** The local time on `day`, `minutes` after midnight (24:00 is the next midnight). */
 export function atMinutes(day: Date, minutes: number): Date {
-  const start = startOfDay(day);
-  if (minutes >= MINUTES_PER_DAY) return addDays(start, 1);
-  return new Date(start.getFullYear(), start.getMonth(), start.getDate(), Math.floor(minutes / 60), minutes % 60);
+  const w = wall(day);
+  if (minutes >= MINUTES_PER_DAY) return fromWall(w.year, w.month, w.day + 1);
+  return fromWall(w.year, w.month, w.day, Math.floor(minutes / 60), minutes % 60);
+}
+
+/** The local day of the month. */
+export function dayOfMonth(date: Date): number {
+  return wall(date).day;
 }
 
 export function formatTime(date: Date): string {
-  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: zone });
+}
+
+export function formatDate(date: Date, options: Intl.DateTimeFormatOptions): string {
+  return date.toLocaleDateString(undefined, { ...options, timeZone: zone });
+}
+
+/** A `YYYY-MM-DD` date for people, like "Thu, Dec 24". */
+export function formatIsoDate(value: string, options: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }): string {
+  return new Date(`${value}T12:00:00Z`).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
 }
 
 function pad(n: number): string {

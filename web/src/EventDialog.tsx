@@ -1,55 +1,77 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, type CalendarEvent, type EventInput, type ShowAs, type Visibility } from "./api.ts";
-import { fromLocalInput, toLocalInput } from "./dates.ts";
+import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
 
 export type DialogTarget = { kind: "new"; start: Date; end: Date } | { kind: "edit"; event: CalendarEvent };
 
 interface Props {
   target: DialogTarget;
+  /** Where new events are written: the User's zone. */
+  timeZone: string;
   /** Saves the fields; rejects with an ApiError to keep the dialog open. */
   onSave(fields: EventInput): Promise<void>;
   onDelete?(): Promise<void>;
   onClose(): void;
 }
 
-/** Creates or edits one event: title, time, location, description, busy/free, visibility. */
-export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
+/**
+ * Creates or edits one event: title, time (all-day dates, or a start and an
+ * end each in its own zone), location, description, busy/free, visibility.
+ * All-day dates are shown last day included; the API's end is the day after.
+ */
+export function EventDialog({ target, timeZone, onSave, onDelete, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const initial = target.kind === "edit" ? target.event : null;
   const [title, setTitle] = useState(initial?.title ?? "");
-  const [start, setStart] = useState(toLocalInput(initial ? new Date(initial.start) : (target as { start: Date }).start));
-  const [end, setEnd] = useState(toLocalInput(initial ? new Date(initial.end) : (target as { end: Date }).end));
+  const [allDay, setAllDay] = useState(initial?.allDay ?? false);
+  const [startZone, setStartZone] = useState(initial?.timeZone ?? timeZone);
+  const [endZone, setEndZone] = useState(initial?.endTimeZone ?? timeZone);
+  const [start, setStart] = useState(() => {
+    if (!initial) return toLocalInput((target as { start: Date }).start, startZone);
+    return initial.allDay ? `${initial.start}T09:00` : toLocalInput(new Date(initial.start), initial.timeZone);
+  });
+  const [end, setEnd] = useState(() => {
+    if (!initial) return toLocalInput((target as { end: Date }).end, endZone);
+    return initial.allDay ? `${addDaysToIso(initial.end, -1)}T10:00` : toLocalInput(new Date(initial.end), initial.endTimeZone);
+  });
   const [location, setLocation] = useState(initial?.location ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [showAs, setShowAs] = useState<ShowAs>(initial?.showAs ?? "busy");
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? "default");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const zones = useMemo(() => timeZones(timeZone, startZone, endZone), [timeZone, startZone, endZone]);
 
   useEffect(() => {
     const el = dialog.current;
     if (el && !el.open) el.showModal();
   }, []);
 
+  /** The times as the API wants them, or an error for the User. */
+  function times(): EventInput | string {
+    if (allDay) {
+      const first = start.slice(0, 10);
+      const last = end.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(first) || !/^\d{4}-\d{2}-\d{2}$/.test(last)) return "Enter a start and an end.";
+      if (last < first) return "The event must end after it starts.";
+      return { allDay: true, start: first, end: addDaysToIso(last, 1), timeZone: startZone, endTimeZone: endZone };
+    }
+    const startAt = fromLocalInput(start, startZone);
+    const endAt = fromLocalInput(end, endZone);
+    if (!startAt || !endAt) return "Enter a start and an end.";
+    if (endAt <= startAt) return "The event must end after it starts.";
+    return { allDay: false, start: startAt.toISOString(), end: endAt.toISOString(), timeZone: startZone, endTimeZone: endZone };
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const startAt = fromLocalInput(start);
-    const endAt = fromLocalInput(end);
-    if (!startAt || !endAt) return setError("Enter a start and an end.");
-    if (endAt <= startAt) return setError("The event must end after it starts.");
+    const when = times();
+    if (typeof when === "string") return setError(when);
     setBusy(true);
     setError(null);
     try {
-      await onSave({
-        title,
-        start: startAt.toISOString(),
-        end: endAt.toISOString(),
-        location,
-        description,
-        showAs,
-        visibility,
-      });
+      await onSave({ title, ...when, location, description, showAs, visibility });
     } catch (err) {
       setError(err instanceof ApiError && err.code === "invalid_event" ? "Check the event's details." : "Couldn't save. Try again.");
     } finally {
@@ -68,6 +90,10 @@ export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
     }
   }
 
+  // All-day inputs show the date part of the same state, so switching keeps the dates.
+  const dateOf = (value: string) => value.slice(0, 10);
+  const withDate = (value: string, date: string) => `${date}${value.slice(10) || "T09:00"}`;
+
   return (
     <dialog ref={dialog} className="event-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
@@ -76,16 +102,49 @@ export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
           Title
           <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder="(No title)" />
         </label>
-        <div className="row">
-          <label>
-            Start
-            <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
-          </label>
-          <label>
-            End
-            <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
-          </label>
-        </div>
+        <label className="check">
+          <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
+          All day
+        </label>
+        {allDay ? (
+          <div className="row">
+            <label>
+              Start
+              <input type="date" value={dateOf(start)} onChange={(e) => setStart(withDate(start, e.target.value))} required />
+            </label>
+            <label>
+              End
+              <input type="date" value={dateOf(end)} onChange={(e) => setEnd(withDate(end, e.target.value))} required />
+            </label>
+          </div>
+        ) : (
+          <>
+            <div className="row">
+              <label>
+                Start
+                <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
+              </label>
+              <div className="field">
+                <span aria-hidden>Time zone</span>
+                <ZoneSelect label="Time zone" zones={zones} value={startZone} onChange={(zone) => {
+                  // Moving the start's zone moves the end's along, unless the end has its own.
+                  if (endZone === startZone) setEndZone(zone);
+                  setStartZone(zone);
+                }} />
+              </div>
+            </div>
+            <div className="row">
+              <label>
+                End
+                <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
+              </label>
+              <div className="field">
+                <span aria-hidden>End time zone</span>
+                <ZoneSelect label="End time zone" zones={zones} value={endZone} onChange={setEndZone} />
+              </div>
+            </div>
+          </>
+        )}
         <label>
           Location
           <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={1000} />
@@ -132,5 +191,18 @@ export function EventDialog({ target, onSave, onDelete, onClose }: Props) {
         </div>
       </form>
     </dialog>
+  );
+}
+
+/** A picker of IANA zones. */
+export function ZoneSelect({ zones, value, onChange, label }: { zones: string[]; value: string; onChange(zone: string): void; label?: string }) {
+  return (
+    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+      {zones.map((zone) => (
+        <option key={zone} value={zone}>
+          {zone.replace(/_/g, " ")}
+        </option>
+      ))}
+    </select>
   );
 }

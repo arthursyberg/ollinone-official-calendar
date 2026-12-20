@@ -117,6 +117,40 @@ main {
   color: var(--fg);
 }
 
+/* All-day and multi-day events: bars across the day columns. */
+.all-day {
+  display: grid;
+  grid-template-columns: 56px repeat(7, 1fr);
+  row-gap: 2px;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-y: hidden;
+  scrollbar-gutter: stable;
+}
+
+.all-day-label {
+  grid-column: 1;
+  align-self: center;
+  padding-right: 6px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.all-day-event {
+  overflow: hidden;
+  margin: 0 2px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .week-body {
   flex: 1;
   overflow-y: auto;
@@ -201,6 +235,7 @@ main {
   font-weight: 500;
 }
 
+.event-dialog .field,
 .event-dialog label {
   display: flex;
   flex-direction: column;
@@ -225,6 +260,16 @@ main {
 .event-dialog .row {
   display: flex;
   gap: 12px;
+}
+
+.event-dialog label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.time-zone-setting {
+  max-width: 14em;
 }
 
 .event-dialog .actions {
