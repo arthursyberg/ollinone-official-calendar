@@ -49,6 +49,7 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
     ...options.config,
   };
   hub?.registerApp({ clientId: config.oidc.clientId, clientSecret: config.oidc.clientSecret, appUrl: config.appUrl });
-  const server = await startServer(config, { clock, log: () => {} });
+  // Streams check their session often, so a test sees one end quickly.
+  const server = await startServer(config, { clock, log: () => {}, liveHeartbeatMs: 200 });
   return { ...server, clock, config, browser: () => new Browser({ [config.appUrl]: server.url }) };
 }
