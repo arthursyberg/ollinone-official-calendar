@@ -1,6 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgendaView } from "./AgendaView.tsx";
-import { api, canEditEvents, offlineState, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type Task, type TaskInput, type ViewSettings } from "./api.ts";
+import {
+  api,
+  canEditEvents,
+  offlineState,
+  type CalendarEvent,
+  type CalendarInfo,
+  type CalendarInput,
+  type EventInput,
+  type Occurrence,
+  type OccurrenceTarget,
+  type Scope,
+  type Task,
+  type TaskInput,
+  type ViewSettings,
+} from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
@@ -10,6 +24,7 @@ import { useEventDrag, withPreview } from "./eventDrag.ts";
 import { useLiveUpdates } from "./live.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
+import { ScopeDialog } from "./ScopeDialog.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { TaskDialog, type TaskDialogTarget } from "./TaskDialog.tsx";
 import type { TaskProps } from "./TaskItem.tsx";
@@ -23,6 +38,12 @@ import { YearView } from "./YearView.tsx";
 
 export interface Boot {
   user: { sub: string; username: string; timeZone: string };
+}
+
+interface ScopeQuestion {
+  action: "edit" | "delete";
+  allowThis: boolean;
+  answer(scope: Scope | null): void;
 }
 
 /** How often the now line moves. */
@@ -65,6 +86,8 @@ export function App({ boot }: { boot: Boot }) {
   const [taskDialog, setTaskDialog] = useState<TaskDialogTarget | null>(null);
   /** An event shown read-only (the User views its shared calendar). */
   const [details, setDetails] = useState<CalendarEvent | null>(null);
+  /** The question "which occurrences?" while it's open, and how to answer it. */
+  const [scopeQuestion, setScopeQuestion] = useState<ScopeQuestion | null>(null);
 
   /** The User's last change, which Undo reverts, and what the status bar says. */
   const [lastChange, setLastChange] = useState<Change | null>(null);
@@ -147,9 +170,16 @@ export function App({ boot }: { boot: Boot }) {
   const drag = useEventDrag({
     async onCommit(occurrence, start, end) {
       try {
-        const before = await api.event(occurrence.eventId);
-        await api.updateEvent(occurrence.eventId, { start: start.toISOString(), end: end.toISOString() });
-        record(undoable.edited(before, "Event moved"));
+        const times = { start: start.toISOString(), end: end.toISOString() };
+        if (occurrence.originalStart) {
+          // One occurrence of a repeating event: which ones move?
+          const scope = await askScope("edit");
+          if (scope) await changeOccurrence(occurrence.eventId, times, { occurrence: occurrence.originalStart, scope }, "Event moved");
+        } else {
+          const before = await api.event(occurrence.eventId);
+          await api.updateEvent(occurrence.eventId, times);
+          record(undoable.edited(before, "Event moved"));
+        }
       } catch {
         setStatus("Couldn't move the event.");
       } finally {
@@ -182,7 +212,7 @@ export function App({ boot }: { boot: Boot }) {
 
   async function open(occurrence: Occurrence) {
     if (occurrence.busyOnly) return;
-    const event = await api.event(occurrence.eventId);
+    const event = await api.event(occurrence.eventId, occurrence.originalStart);
     // Viewers of a shared calendar read events; only owners and editors change them.
     if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
     else setDialog({ kind: "edit", event });
@@ -202,10 +232,42 @@ export function App({ boot }: { boot: Boot }) {
     await Promise.all([reloadCalendars(), reload()]);
   }
 
+  /** Asks which occurrences of a repeating event a change means; null if the User cancels. */
+  function askScope(action: "edit" | "delete", allowThis = true): Promise<Scope | null> {
+    return new Promise((resolve) =>
+      setScopeQuestion({
+        action,
+        allowThis,
+        answer(scope) {
+          setScopeQuestion(null);
+          resolve(scope);
+        },
+      }),
+    );
+  }
+
+  /**
+   * Changes occurrences of a repeating event, remembering the whole series
+   * as it was (and the series "following" splits off) for Undo.
+   */
+  async function changeOccurrence(id: string, changes: EventInput, target: OccurrenceTarget, message: string) {
+    const series = await api.event(id);
+    const changed = await api.updateEvent(id, changes, target);
+    record(undoable.edited(series, message, changed.id !== id ? changed : undefined));
+  }
+
   async function save(fields: EventInput) {
     if (!dialog) return;
     if (dialog.kind === "new") {
       record(undoable.created(await api.createEvent(fields)));
+    } else if (dialog.event.originalStart) {
+      // One occurrence of a repeating event: which ones does the change
+      // mean? A new rule or calendar can't apply to one occurrence alone.
+      const { rrule, calendarId, ...rest } = fields;
+      const seriesWide = rrule !== dialog.event.rrule || (calendarId !== undefined && calendarId !== dialog.event.calendarId);
+      const scope = await askScope("edit", !seriesWide);
+      if (!scope) return;
+      await changeOccurrence(dialog.event.id, scope === "this" ? rest : fields, { occurrence: dialog.event.originalStart, scope }, "Event saved");
     } else {
       await api.updateEvent(dialog.event.id, fields);
       record(undoable.edited(dialog.event));
@@ -216,8 +278,16 @@ export function App({ boot }: { boot: Boot }) {
 
   async function remove() {
     if (dialog?.kind !== "edit") return;
-    await api.deleteEvent(dialog.event.id);
-    record(undoable.deleted(dialog.event));
+    if (dialog.event.originalStart) {
+      const scope = await askScope("delete");
+      if (!scope) return;
+      const series = await api.event(dialog.event.id);
+      await api.deleteEvent(dialog.event.id, { occurrence: dialog.event.originalStart, scope });
+      record(undoable.deleted(series));
+    } else {
+      await api.deleteEvent(dialog.event.id);
+      record(undoable.deleted(dialog.event));
+    }
     setDialog(null);
     await reload();
   }
@@ -468,7 +538,7 @@ export function App({ boot }: { boot: Boot }) {
       )}
       {dialog && (
         <EventDialog
-          key={dialog.kind === "edit" ? dialog.event.id : "new"}
+          key={dialog.kind === "edit" ? `${dialog.event.id}@${dialog.event.originalStart ?? ""}` : "new"}
           target={dialog}
           timeZone={timeZone}
           calendars={calendarList.filter(canEditEvents)}
@@ -477,6 +547,14 @@ export function App({ boot }: { boot: Boot }) {
           onDuplicate={dialog.kind === "edit" ? duplicate : undefined}
           onClose={() => setDialog(null)}
           me={boot.user.sub}
+        />
+      )}
+      {scopeQuestion && (
+        <ScopeDialog
+          action={scopeQuestion.action}
+          allowThis={scopeQuestion.allowThis}
+          onChoose={scopeQuestion.answer}
+          onCancel={() => scopeQuestion.answer(null)}
         />
       )}
     </div>

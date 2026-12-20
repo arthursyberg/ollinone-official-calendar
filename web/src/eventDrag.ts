@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { Occurrence } from "./api.ts";
+import { occurrenceKey, type Occurrence } from "./api.ts";
 import { MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.ts";
 
 /**
@@ -23,7 +23,8 @@ export const SNAP_MINUTES = 15;
 const THRESHOLD_PX = 4;
 
 export interface DragPreview {
-  eventId: string;
+  /** The `occurrenceKey` of the occurrence being dragged (one repeating event has many). */
+  key: string;
   start: Date;
   end: Date;
 }
@@ -82,10 +83,10 @@ export function useEventDrag({ onCommit }: Options) {
         if (cell.minutes === null) return null;
         const minEnd = new Date(start.getTime() + SNAP_MINUTES * 60_000);
         const moved = shift(end, days, minutes);
-        return { eventId: g.occurrence.eventId, start, end: moved < minEnd ? minEnd : moved };
+        return { key: occurrenceKey(g.occurrence), start, end: moved < minEnd ? minEnd : moved };
       }
       const movedStart = shift(start, days, minutes);
-      return { eventId: g.occurrence.eventId, start: movedStart, end: new Date(movedStart.getTime() + (end.getTime() - start.getTime())) };
+      return { key: occurrenceKey(g.occurrence), start: movedStart, end: new Date(movedStart.getTime() + (end.getTime() - start.getTime())) };
     }
 
     function onMove(e: PointerEvent) {
@@ -156,7 +157,7 @@ export function useEventDrag({ onCommit }: Options) {
 export function withPreview(occurrences: Occurrence[], preview: DragPreview | null): Occurrence[] {
   if (!preview) return occurrences;
   return occurrences.map((o) =>
-    o.eventId === preview.eventId ? { ...o, start: preview.start.toISOString(), end: preview.end.toISOString() } : o,
+    occurrenceKey(o) === preview.key ? { ...o, start: preview.start.toISOString(), end: preview.end.toISOString() } : o,
   );
 }
 

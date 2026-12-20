@@ -853,6 +853,63 @@ button:disabled {
   white-space: pre-wrap;
 }
 
+/* How an event repeats (RepeatFields), and which occurrences a change means (ScopeDialog). */
+.event-dialog fieldset.repeat {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.event-dialog .repeat .inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.event-dialog .repeat .inline input {
+  width: 5em;
+}
+
+.event-dialog .weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.event-dialog .weekdays label.check,
+.scope-dialog label.check {
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.event-dialog label.check input {
+  width: auto;
+}
+
+.scope-dialog [role="radiogroup"] {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.event-dialog .hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 /* Tasks: a tick box and a title; completed ones fade. */
 .task {
   display: flex;
