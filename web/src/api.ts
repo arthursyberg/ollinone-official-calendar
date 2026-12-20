@@ -56,6 +56,16 @@ export interface Occurrence {
 
 export type EventInput = Partial<Omit<CalendarEvent, "id">>;
 
+/** The User's view settings (src/settings.ts on the server). Days count from Sunday (0). */
+export interface ViewSettings {
+  weekStart: number;
+  showWeekends: boolean;
+  /** `HH:MM`; `end` may be `24:00`. */
+  workingHours: { start: string; end: string; days: number[] };
+  secondTimeZone: string | null;
+  customDays: number;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -99,4 +109,6 @@ export const api = {
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
   updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
   deleteEvent: (id: string) => call<void>("DELETE", `/events/${encodeURIComponent(id)}`),
+  settings: () => call<ViewSettings>("GET", "/settings"),
+  updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
 };
