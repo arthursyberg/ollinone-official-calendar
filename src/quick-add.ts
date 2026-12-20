@@ -576,7 +576,6 @@ function matchLocation(ctx: Context, i: number): number {
   if (w === undefined || t === undefined || ctx.found.location !== undefined) return 0;
   let start: number;
   if (w === "at" || w === "@") start = i + 1;
-  else if (t.startsWith("@") && t.length > 1 && w === "@") start = i + 1;
   else if (w === "in" && /^[A-Z]/.test(ctx.tokens[i + 1]?.text ?? "") && MONTHS[word(ctx, i + 1)!] === undefined) start = i + 1;
   else return 0;
   let end = start;
