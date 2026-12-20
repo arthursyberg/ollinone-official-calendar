@@ -313,7 +313,8 @@ test("this and following keeps the changed occurrences after the split", async (
   await api("PATCH", at(event.id, day(5), "this"), { title: "Retro" });
   await api("DELETE", at(event.id, day(4), "this"));
 
-  await api("PATCH", at(event.id, day(3), "following"), { location: "Room 3" });
+  // The series' own rule, sent back as a form does, keeps the rule.
+  await api("PATCH", at(event.id, day(3), "following"), { location: "Room 3", rrule: "FREQ=DAILY;COUNT=5" });
 
   const found = await occurrences(...JUNE);
   expect(found.map((o) => [o.title, o.start, o.location])).toEqual([
