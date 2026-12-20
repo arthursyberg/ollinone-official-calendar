@@ -1,7 +1,8 @@
 import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
+import { canEditEvents, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
-import { atMinutes, dayOfMonth, dayOfWeek, formatDate, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
+import { atMinutes, dayOfWeek, formatDate, formatDay, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
+import { t } from "./i18n.ts";
 import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 import { hhmmMinutes } from "./WeekView.tsx";
 
@@ -69,19 +70,22 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
             return (
               <div key={date} className={classes.filter(Boolean).join(" ")} role="gridcell" data-date={date} onClick={(e) => createAt(e, day)}>
                 <button type="button" className="month-date" aria-label={formatDate(day)} onClick={() => onOpenDay(day)}>
-                  {dayOfMonth(day)}
+                  {formatDay(day)}
                 </button>
                 {taskProps && <DayTasks date={date} {...taskProps} />}
                 {shown.map((o) => {
-                  const title = o.title || "(No title)";
+                  const title = o.title || t("event.noTitle");
+                  const editable = canEditEvents(calendars.get(o.calendarId));
                   const start = new Date(o.start);
                   const time = o.allDay || start < day ? "" : formatTime(start);
-                  const when = o.allDay ? "all day" : `${formatTime(start)} – ${formatTime(new Date(o.end))}`;
+                  const when = o.allDay ? t("event.allDayLower") : t("event.range", { start: formatTime(start), end: formatTime(new Date(o.end)) });
                   return (
                     <button
                       key={o.eventId}
                       type="button"
                       className="chip"
+                      data-event-id={editable ? o.eventId : undefined}
+                      aria-describedby={editable ? "event-keys-help" : undefined}
                       aria-label={[title, when, o.location].filter(Boolean).join(", ")}
                       onClick={() => onOpen(o)}
                       onPointerDown={(e) => onEventPointerDown(e, o)}
@@ -94,7 +98,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                 })}
                 {shown.length < events.length && (
                   <button type="button" className="more" onClick={() => onOpenDay(day)}>
-                    +{events.length - shown.length} more
+                    {t("month.more", { count: events.length - shown.length })}
                   </button>
                 )}
               </div>

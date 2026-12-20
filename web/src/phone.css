@@ -1,0 +1,155 @@
+/* The keyboard shortcut list, and the phone layout. Loaded after styles.css. */
+
+.shortcuts-dialog h3 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 16px 0 6px;
+}
+
+.shortcuts-dialog dl {
+  margin: 0;
+}
+
+.shortcut {
+  display: flex;
+  gap: 12px;
+  padding: 3px 0;
+}
+
+.shortcut dt {
+  flex: 0 0 9em;
+}
+
+.shortcut dd {
+  margin: 0;
+}
+
+kbd {
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  padding: 0 5px;
+}
+
+/* Only phones have a menu button (below). */
+.menu-button {
+  display: none;
+}
+
+/*
+ * Phones: the sidebar becomes a drawer behind the menu button, the header
+ * wraps, dialogs fill the width, and things to tap are at least 44 px.
+ * Keep the width in step with PHONE in App.tsx.
+ */
+@media (max-width: 640px) {
+  .app {
+    height: 100dvh;
+  }
+
+  .top {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 8px;
+  }
+
+  .top h1 {
+    font-size: 16px;
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .nav {
+    flex: 1 1 100%;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .menu-button {
+    display: inline-block;
+  }
+
+  .views {
+    flex: 1 1 100%;
+    display: flex;
+    overflow-x: auto;
+  }
+
+  .views button {
+    flex: 1 0 auto;
+  }
+
+  .account {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
+  .account select {
+    max-width: 10em;
+  }
+
+  .username {
+    display: none;
+  }
+
+  button,
+  .account select {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* Events and days inside the views keep their drawn size. */
+  main button {
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .body {
+    position: relative;
+  }
+
+  .sidebar {
+    display: none;
+  }
+
+  .sidebar.open {
+    display: block;
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(300px, 85vw);
+    z-index: 5;
+    background: var(--bg);
+    box-shadow: 0 8px 32px rgb(0 0 0 / 30%);
+  }
+
+  .event-dialog,
+  .calendar-dialog {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 100dvh;
+    margin: auto 0 0;
+    border-radius: 12px 12px 0 0;
+    padding: 16px;
+  }
+
+  .event-dialog .row,
+  .calendar-dialog .row {
+    flex-direction: column;
+  }
+
+  .calendar-actions {
+    opacity: 1;
+  }
+
+  .status-bar {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    bottom: 8px;
+  }
+}

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import { personName, type CalendarEvent, type CalendarInfo } from "./api.ts";
 import { addDaysToIso, formatDate, formatIsoDate, formatTime } from "./dates.ts";
+import { t } from "./i18n.ts";
 
 const LONG: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
 
@@ -24,24 +25,24 @@ export function EventDetails({ event, calendar, onClose }: Props) {
 
   return (
     <dialog ref={dialog} className="event-dialog event-details" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
-      <h2 id={titleId}>{event.title || "(No title)"}</h2>
+      <h2 id={titleId}>{event.title || t("event.noTitle")}</h2>
       <p>
         {event.allDay
-          ? `All day, ${formatIsoDate(event.start, LONG)}${event.end > addDaysToIso(event.start, 1) ? ` – ${formatIsoDate(addDaysToIso(event.end, -1), LONG)}` : ""}`
-          : `${formatDate(start, LONG)}, ${formatTime(start)} – ${formatTime(end)}`}
+          ? t("eventDetails.allDay", { dates: event.end > addDaysToIso(event.start, 1) ? t("event.range", { start: formatIsoDate(event.start, LONG), end: formatIsoDate(addDaysToIso(event.end, -1), LONG) }) : formatIsoDate(event.start, LONG) })
+          : t("eventDetails.timed", { date: formatDate(start, LONG), start: formatTime(start), end: formatTime(end) })}
       </p>
       {event.location && <p>{event.location}</p>}
       {event.description && <p className="description">{event.description}</p>}
-      <p className="hint">Created by {personName(event.createdBy)}</p>
+      <p className="hint">{t("dialog.createdBy", { name: personName(event.createdBy) })}</p>
       {calendar && (
         <p className="hint">
-          {calendar.name} ({personName(calendar.owner)}) · {event.showAs === "free" ? "Free" : "Busy"}
+          {t("eventDetails.calendar", { calendar: calendar.name, owner: personName(calendar.owner), showAs: event.showAs === "free" ? t("eventDialog.free") : t("eventDialog.busy") })}
         </p>
       )}
       <div className="actions">
         <span className="spacer" />
         <button type="button" onClick={onClose} autoFocus>
-          Close
+          {t("dialog.close")}
         </button>
       </div>
     </dialog>
