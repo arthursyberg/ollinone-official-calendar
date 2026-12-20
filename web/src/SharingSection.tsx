@@ -1,13 +1,9 @@
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { api, ApiError, type Person, type Share, type SharedRole } from "./api.ts";
+import { t } from "./i18n.ts";
 
-export const ROLE_LABELS: Record<SharedRole, string> = {
-  editor: "Make changes to events",
-  viewer: "See all event details",
-  freebusy: "See only free/busy",
-};
-
-const ROLES = Object.keys(ROLE_LABELS) as SharedRole[];
+/** The roles an owner can give, named by `role.<role>` in the catalog. */
+const ROLES: SharedRole[] = ["editor", "viewer", "freebusy"];
 
 /**
  * The owner's sharing controls in a calendar's settings: who it's shared
@@ -26,7 +22,7 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    api.shares(calendarId).then(setShares, () => setMessage("Couldn't load who this calendar is shared with."));
+    api.shares(calendarId).then(setShares, () => setMessage(t("sharing.loadFailed")));
   }, [calendarId]);
 
   useEffect(() => {
@@ -71,12 +67,12 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
         const share = await api.share(calendarId, username, role);
         setShares((list) => [...list.filter((s) => s.sub !== share.sub), share]);
         setQuery("");
-      }, "Couldn't share. Try again.");
+      }, t("sharing.failed"));
     } catch (err) {
       if (err instanceof ApiError && err.code === "unknown_user") {
-        setMessage(`Calendar doesn't know ${username} yet: ${username} must open Calendar once before you can share with them.`);
+        setMessage(t("sharing.unknownUser", { username }));
       } else if (err instanceof ApiError && err.code === "invalid_share") {
-        setMessage("You can't share a calendar with yourself.");
+        setMessage(t("sharing.self"));
       }
     }
   }
@@ -85,14 +81,14 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
     await run(async () => {
       const changed = await api.changeShare(calendarId, share.sub, next);
       setShares((list) => list.map((s) => (s.sub === changed.sub ? changed : s)));
-    }, "Couldn't change access. Try again.").catch(() => {});
+    }, t("sharing.changeFailed")).catch(() => {});
   }
 
   async function remove(share: Share) {
     await run(async () => {
       await api.unshare(calendarId, share.sub);
       setShares((list) => list.filter((s) => s.sub !== share.sub));
-    }, "Couldn't stop sharing. Try again.").catch(() => {});
+    }, t("sharing.stopFailed")).catch(() => {});
   }
 
   function pick(person: Person) {
@@ -123,25 +119,25 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
 
   return (
     <section className="sharing" aria-labelledby={headingId}>
-      <h3 id={headingId}>Share with people</h3>
+      <h3 id={headingId}>{t("sharing.heading")}</h3>
       {shares.length > 0 && (
         <ul className="shares">
           {shares.map((share) => (
             <li key={share.sub}>
               <span className="share-name">{share.username}</span>
               <select
-                aria-label={`Role for ${share.username}`}
+                aria-label={t("sharing.roleFor", { username: share.username })}
                 value={share.role}
                 disabled={busy}
                 onChange={(e) => change(share, e.target.value as SharedRole)}
               >
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
+                    {t(`role.${r}`)}
                   </option>
                 ))}
               </select>
-              <button type="button" className="icon" aria-label={`Stop sharing with ${share.username}`} disabled={busy} onClick={() => remove(share)}>
+              <button type="button" className="icon" aria-label={t("sharing.stop", { username: share.username })} disabled={busy} onClick={() => remove(share)}>
                 ×
               </button>
             </li>
@@ -152,12 +148,12 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
         <div className="autocomplete">
           <input
             role="combobox"
-            aria-label="Share with"
+            aria-label={t("sharing.with")}
             aria-autocomplete="list"
             aria-expanded={open}
             aria-controls={listId}
             aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
-            placeholder="Username"
+            placeholder={t("sharing.username")}
             value={query}
             autoComplete="off"
             onChange={(e) => setQuery(e.target.value)}
@@ -181,17 +177,17 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
           )}
         </div>
         <label>
-          Permission
+          {t("sharing.permission")}
           <select value={role} onChange={(e) => setRole(e.target.value as SharedRole)}>
             {ROLES.map((r) => (
               <option key={r} value={r}>
-                {ROLE_LABELS[r]}
+                {t(`role.${r}`)}
               </option>
             ))}
           </select>
         </label>
         <button type="button" onClick={add} disabled={busy || query.trim() === ""}>
-          Share
+          {t("sharing.share")}
         </button>
       </div>
       {message && (

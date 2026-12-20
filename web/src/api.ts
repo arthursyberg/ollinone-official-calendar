@@ -3,6 +3,7 @@
  * through `call`, which sends the browser back through sign-in when the
  * session has ended.
  */
+import { t } from "./i18n.ts";
 
 export interface CalendarInfo {
   id: string;
@@ -19,7 +20,7 @@ export interface CalendarInfo {
 
 /** What to show for someone who may have been erased (User Deletion). */
 export function personName(person: Person | null | undefined): string {
-  return person ? person.username : "deleted user";
+  return person ? person.username : t("person.deleted");
 }
 
 export type SharedRole = "editor" | "viewer" | "freebusy";
@@ -240,7 +241,7 @@ export const api = {
       `/occurrences?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), timeZone })}`,
     ).then((r) =>
       // Busy blocks come without id or title: give them a key and a label every view can show.
-      r.occurrences.map((o, i) => (o.busyOnly ? { ...o, eventId: `busy-${i}`, title: "Busy" } : o)),
+      r.occurrences.map((o, i) => (o.busyOnly ? { ...o, eventId: `busy-${i}`, title: t("event.busy") } : o)),
     ),
   /** An event, or with `occurrence` one occurrence of a repeating event. */
   event: (id: string, occurrence?: string) => call<CalendarEvent>("GET", eventPath(id, occurrence ? { occurrence } : undefined)),

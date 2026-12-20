@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, type Task, type TaskInput } from "./api.ts";
+import { t } from "./i18n.ts";
 
 export type TaskDialogTarget = { kind: "new"; dueDate: string | null } | { kind: "edit"; task: Task };
 
@@ -30,13 +31,13 @@ export function TaskDialog({ target, onSave, onDelete, onClose }: Props) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (dueTime && !dueDate) return setError("A due time needs a due date.");
+    if (dueTime && !dueDate) return setError(t("taskDialog.timeNeedsDate"));
     setBusy(true);
     setError(null);
     try {
       await onSave({ title, notes, dueDate: dueDate || null, dueTime: dueDate && dueTime ? dueTime : null });
     } catch (err) {
-      setError(err instanceof ApiError && err.code === "invalid_task" ? "Check the task's details." : "Couldn't save. Try again.");
+      setError(err instanceof ApiError && err.code === "invalid_task" ? t("taskDialog.invalid") : t("dialog.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -48,7 +49,7 @@ export function TaskDialog({ target, onSave, onDelete, onClose }: Props) {
     try {
       await onDelete();
     } catch {
-      setError("Couldn't delete. Try again.");
+      setError(t("dialog.deleteFailed"));
       setBusy(false);
     }
   }
@@ -56,23 +57,23 @@ export function TaskDialog({ target, onSave, onDelete, onClose }: Props) {
   return (
     <dialog ref={dialog} className="event-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
-        <h2 id={titleId}>{target.kind === "new" ? "New task" : "Edit task"}</h2>
+        <h2 id={titleId}>{target.kind === "new" ? t("taskDialog.new") : t("taskDialog.edit")}</h2>
         <label>
-          Title
-          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder="(No title)" />
+          {t("dialog.title")}
+          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder={t("event.noTitle")} />
         </label>
         <div className="row">
           <label>
-            Due date
+            {t("taskDialog.dueDate")}
             <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
           </label>
           <label>
-            Due time
+            {t("taskDialog.dueTime")}
             <input type="time" value={dueTime} onChange={(e) => setDueTime(e.target.value)} />
           </label>
         </div>
         <label>
-          Notes
+          {t("taskDialog.notes")}
           <textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={20000} rows={4} />
         </label>
         {error && (
@@ -83,15 +84,15 @@ export function TaskDialog({ target, onSave, onDelete, onClose }: Props) {
         <div className="actions">
           {onDelete && (
             <button type="button" className="danger" onClick={remove} disabled={busy}>
-              Delete
+              {t("dialog.delete")}
             </button>
           )}
           <span className="spacer" />
           <button type="button" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("dialog.cancel")}
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            Save
+            {t("dialog.save")}
           </button>
         </div>
       </form>

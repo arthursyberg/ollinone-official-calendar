@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, occurrenceKey, type CalendarInfo, type Occurrence } from "./api.ts";
 import { formatDate, formatIsoDate, formatTime } from "./dates.ts";
+import { t } from "./i18n.ts";
 import "./search.css";
 
 interface Props {
@@ -58,18 +59,18 @@ export function SearchBox({ calendars, onPick }: Props) {
           search();
         }}
       >
-        <input type="search" aria-label="Search events" placeholder="Search" value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
+        <input type="search" aria-label={t("search.label")} placeholder={t("search.placeholder")} value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
       </form>
       {found && (
-        <section className="search-results" role="region" aria-label="Search results">
+        <section className="search-results" role="region" aria-label={t("search.results")}>
           {"error" in found ? (
-            <p className="empty">Couldn't search. Try again.</p>
+            <p className="empty">{t("search.failed")}</p>
           ) : found.results.length === 0 ? (
-            <p className="empty">No events found for “{found.query}”.</p>
+            <p className="empty">{t("search.none", { query: found.query })}</p>
           ) : (
             <ul>
               {found.results.map((o) => {
-                const title = o.title || "(No title)";
+                const title = o.title || t("event.noTitle");
                 const when = describeWhen(o);
                 return (
                   <li key={occurrenceKey(o)}>
@@ -83,8 +84,8 @@ export function SearchBox({ calendars, onPick }: Props) {
                       }}
                     >
                       <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
-                      <span className="search-title">{title}</span>
-                      <span className="search-when">{when}</span>
+                      <span className="search-title">{title}</span>{" "}
+                      <span className="search-when">{when}</span>{" "}
                       {o.location && <span className="search-location">{o.location}</span>}
                     </button>
                   </li>
@@ -103,5 +104,5 @@ function describeWhen(o: Occurrence): string {
   const day = { weekday: "short", month: "short", day: "numeric", year: "numeric" } as const;
   if (o.allDay) return formatIsoDate(o.start, day);
   const start = new Date(o.start);
-  return `${formatDate(start, day)}, ${formatTime(start)}`;
+  return t("search.when", { date: formatDate(start, day), time: formatTime(start) });
 }

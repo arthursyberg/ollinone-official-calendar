@@ -1,4 +1,5 @@
-import { addDays, dayOfMonth, formatDate, isoDate, monthOf, startOfMonth, startOfWeek, weekdayName } from "./dates.ts";
+import { addDays, formatDate, formatDay, isoDate, monthOf, startOfMonth, startOfWeek, weekdayName } from "./dates.ts";
+import { t } from "./i18n.ts";
 
 interface Props {
   /** Any day in the month to show. */
@@ -48,7 +49,7 @@ export function MonthTable({ month, weekStart, selected, today, counts, dataDate
               if (monthOf(day) !== monthOf(first)) return <td key={isoDate(day)} />;
               const date = isoDate(day);
               const count = counts?.get(date) ?? 0;
-              const name = count > 0 ? `${formatDate(day)}, ${count} ${count === 1 ? "event" : "events"}` : formatDate(day);
+              const name = count > 0 ? t("monthTable.events", { date: formatDate(day), count }) : formatDate(day);
               const classes = ["day-button", date === isoDate(today) && "today", count > 0 && "busy"].filter(Boolean).join(" ");
               return (
                 <td key={date}>
@@ -60,7 +61,7 @@ export function MonthTable({ month, weekStart, selected, today, counts, dataDate
                     data-date={dataDates ? date : undefined}
                     onClick={() => onPick(day)}
                   >
-                    {dayOfMonth(day)}
+                    {formatDay(day)}
                   </button>
                 </td>
               );

@@ -1,6 +1,7 @@
 import { occurrenceKey, type CalendarInfo, type Occurrence, type Task } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { addDays, formatDate, formatTime, isoDate } from "./dates.ts";
+import { t } from "./i18n.ts";
 import { tasksOn, TaskItem, type TaskProps } from "./TaskItem.tsx";
 
 interface Props {
@@ -26,7 +27,7 @@ export function AgendaView({ start, end, occurrences, calendars, onOpen, taskPro
 
   return (
     <div className="agenda" data-view>
-      {days.length === 0 && <p className="empty">Nothing planned for these days.</p>}
+      {days.length === 0 && <p className="empty">{t("agenda.empty")}</p>}
       {days.map(({ day, events, tasks }) => (
         <section key={isoDate(day)} className="agenda-day" aria-labelledby={`agenda-${isoDate(day)}`}>
           <h2 id={`agenda-${isoDate(day)}`}>{formatDate(day, { weekday: "long", day: "numeric", month: "long" })}</h2>
@@ -38,14 +39,14 @@ export function AgendaView({ start, end, occurrences, calendars, onOpen, taskPro
                 </li>
               ))}
             {events.map((o) => {
-              const title = o.title || "(No title)";
-              const time = o.allDay ? "All day" : `${formatTime(new Date(o.start))} – ${formatTime(new Date(o.end))}`;
+              const title = o.title || t("event.noTitle");
+              const time = o.allDay ? t("event.allDay") : t("event.range", { start: formatTime(new Date(o.start)), end: formatTime(new Date(o.end)) });
               return (
                 <li key={occurrenceKey(o)}>
                   <button type="button" className="agenda-event" aria-label={[title, time, o.location].filter(Boolean).join(", ")} onClick={() => onOpen(o)}>
                     <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
-                    <span className="agenda-time">{time}</span>
-                    <span className="agenda-title">{title}</span>
+                    <span className="agenda-title">{title}</span>{" "}
+                    <span className="agenda-time">{time}</span>{" "}
                     {o.location && <span className="agenda-location">{o.location}</span>}
                   </button>
                 </li>
