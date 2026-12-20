@@ -1,0 +1,99 @@
+import type { MouseEvent } from "react";
+import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
+import { byStart, occursOn } from "./all-day.ts";
+import { atMinutes, dayOfMonth, dayOfWeek, formatDate, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
+import { hhmmMinutes } from "./WeekView.tsx";
+
+/** Events listed in a cell before "+n more". */
+const MAX_CHIPS = 3;
+
+interface Props {
+  /** The cells, in order: whole weeks, without weekends if the User hides them. */
+  days: Date[];
+  /** Any day of the month shown; days of other months are dimmed. */
+  month: Date;
+  settings: ViewSettings;
+  now: Date;
+  occurrences: Occurrence[];
+  calendars: Map<string, CalendarInfo>;
+  onOpenDay(date: Date): void;
+  onOpen(occurrence: Occurrence): void;
+  onCreate(start: Date, end: Date): void;
+}
+
+/**
+ * The month as weeks of day cells, each listing its events. Click a date
+ * to open that day, an event to open it, or empty space to create an event
+ * at the start of the working day.
+ */
+export function MonthView({ days, month, settings, now, occurrences, calendars, onOpenDay, onOpen, onCreate }: Props) {
+  const perWeek = settings.showWeekends ? 7 : 5;
+  const weeks: Date[][] = [];
+  for (let i = 0; i < days.length; i += perWeek) weeks.push(days.slice(i, i + perWeek));
+  const sorted = [...occurrences].sort(byStart);
+
+  function createAt(e: MouseEvent, day: Date) {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const start = hhmmMinutes(settings.workingHours.start);
+    onCreate(atMinutes(day, start), atMinutes(day, Math.min(start + 60, 24 * 60)));
+  }
+
+  return (
+    <div
+      className="month"
+      role="grid"
+      aria-label={formatDate(month, { month: "long", year: "numeric" })}
+      data-view
+      style={{ gridTemplateRows: `auto repeat(${weeks.length}, 1fr)` }}
+    >
+      <div className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, 1fr)` }}>
+        {weeks[0]!.map((day) => (
+          <div key={dayOfWeek(day)} className="month-head" role="columnheader" aria-label={weekdayName(dayOfWeek(day))}>
+            {weekdayName(dayOfWeek(day), "short")}
+          </div>
+        ))}
+      </div>
+      {weeks.map((week) => (
+        <div key={isoDate(week[0]!)} className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, 1fr)` }}>
+          {week.map((day) => {
+            const date = isoDate(day);
+            const events = sorted.filter((o) => occursOn(o, day));
+            const shown = events.length > MAX_CHIPS ? events.slice(0, MAX_CHIPS - 1) : events;
+            const classes = ["month-cell", monthOf(day) !== monthOf(month) && "other-month", date === isoDate(now) && "today"];
+            return (
+              <div key={date} className={classes.filter(Boolean).join(" ")} role="gridcell" data-date={date} onClick={(e) => createAt(e, day)}>
+                <button type="button" className="month-date" aria-label={formatDate(day)} onClick={() => onOpenDay(day)}>
+                  {dayOfMonth(day)}
+                </button>
+                {shown.map((o) => {
+                  const title = o.title || "(No title)";
+                  const start = new Date(o.start);
+                  const time = o.allDay || start < day ? "" : formatTime(start);
+                  const when = o.allDay ? "all day" : `${formatTime(start)} – ${formatTime(new Date(o.end))}`;
+                  return (
+                    <button
+                      key={o.eventId}
+                      type="button"
+                      className="chip"
+                      aria-label={[title, when, o.location].filter(Boolean).join(", ")}
+                      onClick={() => onOpen(o)}
+                    >
+                      <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
+                      {time && <span className="chip-time">{time}</span>}
+                      <span className="chip-title">{title}</span>
+                    </button>
+                  );
+                })}
+                {shown.length < events.length && (
+                  <button type="button" className="more" onClick={() => onOpenDay(day)}>
+                    +{events.length - shown.length} more
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}

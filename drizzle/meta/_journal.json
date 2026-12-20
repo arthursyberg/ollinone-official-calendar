@@ -26,8 +26,22 @@
     {
       "idx": 3,
       "version": "7",
-      "when": 1797735197310,
-      "tag": "0003_time_zones",
+      "when": 1797734006976,
+      "tag": "0003_view_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797736352658,
+      "tag": "0004_sharing",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797736548593,
+      "tag": "0005_time_zones",
       "breakpoints": true
     }
   ]
