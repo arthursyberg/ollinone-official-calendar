@@ -146,6 +146,6 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
 }
 
 /** Sessions are stored by a hash of the cookie, so the table holds no usable cookies. */
-function sessionId(cookie: string): string {
+export function sessionId(cookie: string): string {
   return createHash("sha256").update(cookie).digest("base64url");
 }

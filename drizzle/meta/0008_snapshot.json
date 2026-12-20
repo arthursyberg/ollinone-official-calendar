@@ -1,5 +1,5 @@
 {
-  "id": "e72feb76-78b7-4d4f-82fc-9a800a686c49",
+  "id": "f6b4fda3-708d-4f71-95d4-bc034f942b85",
   "prevId": "f15ce264-dfb3-452d-bcf0-bb09dce45dfd",
   "version": "7",
   "dialect": "postgresql",
@@ -52,37 +52,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "calendar_preferences_sub_users_sub_fk": {
           "name": "calendar_preferences_sub_users_sub_fk",
           "tableFrom": "calendar_preferences",
-          "tableTo": "users",
           "columnsFrom": [
             "sub"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "sub"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "calendar_preferences_calendar_id_calendars_id_fk": {
           "name": "calendar_preferences_calendar_id_calendars_id_fk",
           "tableFrom": "calendar_preferences",
-          "tableTo": "calendars",
           "columnsFrom": [
             "calendar_id"
           ],
+          "tableTo": "calendars",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -140,37 +140,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "calendar_shares_calendar_id_calendars_id_fk": {
           "name": "calendar_shares_calendar_id_calendars_id_fk",
           "tableFrom": "calendar_shares",
-          "tableTo": "calendars",
           "columnsFrom": [
             "calendar_id"
           ],
+          "tableTo": "calendars",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "calendar_shares_sub_users_sub_fk": {
           "name": "calendar_shares_sub_users_sub_fk",
           "tableFrom": "calendar_shares",
-          "tableTo": "users",
           "columnsFrom": [
             "sub"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "sub"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {
@@ -249,9 +249,9 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         },
         "calendars_one_default_idx": {
           "name": "calendars_one_default_idx",
@@ -264,89 +264,28 @@
             }
           ],
           "isUnique": true,
-          "where": "\"calendars\".\"is_default\"",
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "where": "\"calendars\".\"is_default\"",
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "calendars_owner_sub_users_sub_fk": {
           "name": "calendars_owner_sub_users_sub_fk",
           "tableFrom": "calendars",
-          "tableTo": "users",
           "columnsFrom": [
             "owner_sub"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "sub"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.event_exceptions": {
-      "name": "event_exceptions",
-      "schema": "",
-      "columns": {
-        "event_id": {
-          "name": "event_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "original_start": {
-          "name": "original_start",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cancelled": {
-          "name": "cancelled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "changes": {
-          "name": "changes",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "event_exceptions_event_id_events_id_fk": {
-          "name": "event_exceptions_event_id_events_id_fk",
-          "tableFrom": "event_exceptions",
-          "tableTo": "events",
-          "columnsFrom": [
-            "event_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "event_exceptions_event_id_original_start_pk": {
-          "name": "event_exceptions_event_id_original_start_pk",
-          "columns": [
-            "event_id",
-            "original_start"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -434,12 +373,6 @@
           "notNull": true,
           "default": "'default'"
         },
-        "rrule": {
-          "name": "rrule",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -477,37 +410,37 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "events_calendar_id_calendars_id_fk": {
           "name": "events_calendar_id_calendars_id_fk",
           "tableFrom": "events",
-          "tableTo": "calendars",
           "columnsFrom": [
             "calendar_id"
           ],
+          "tableTo": "calendars",
           "columnsTo": [
             "id"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         },
         "events_created_by_users_sub_fk": {
           "name": "events_created_by_users_sub_fk",
           "tableFrom": "events",
-          "tableTo": "users",
           "columnsFrom": [
             "created_by"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "sub"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "set null"
         }
       },
       "compositePrimaryKeys": {},
@@ -569,24 +502,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "sessions_sub_users_sub_fk": {
           "name": "sessions_sub_users_sub_fk",
           "tableFrom": "sessions",
-          "tableTo": "users",
           "columnsFrom": [
             "sub"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "sub"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -711,24 +644,24 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
+          "with": {},
           "method": "btree",
-          "with": {}
+          "concurrently": false
         }
       },
       "foreignKeys": {
         "tasks_owner_sub_users_sub_fk": {
           "name": "tasks_owner_sub_users_sub_fk",
           "tableFrom": "tasks",
-          "tableTo": "users",
           "columnsFrom": [
             "owner_sub"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "sub"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -832,15 +765,15 @@
         "view_settings_sub_users_sub_fk": {
           "name": "view_settings_sub_users_sub_fk",
           "tableFrom": "view_settings",
-          "tableTo": "users",
           "columnsFrom": [
             "sub"
           ],
+          "tableTo": "users",
           "columnsTo": [
             "sub"
           ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
+          "onUpdate": "no action",
+          "onDelete": "cascade"
         }
       },
       "compositePrimaryKeys": {},
@@ -852,10 +785,10 @@
   },
   "enums": {},
   "schemas": {},
+  "views": {},
   "sequences": {},
   "roles": {},
   "policies": {},
-  "views": {},
   "_meta": {
     "columns": {},
     "schemas": {},

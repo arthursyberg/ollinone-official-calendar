@@ -64,6 +64,22 @@ export class Browser {
     );
   }
 
+  /**
+   * Opens a Server-Sent Events stream the way `EventSource` does (GET,
+   * `accept: text/event-stream`, the browser's cookies). Unlike
+   * `EventSource` it never reconnects: a test sees the stream end.
+   */
+  async events(url: string): Promise<EventStream> {
+    const current = new URL(url);
+    const abort = new AbortController();
+    const res = await fetch(this.#real(current), {
+      headers: { accept: "text/event-stream", cookie: this.#cookieHeader(current.origin) },
+      signal: abort.signal,
+    });
+    this.#store(current.origin, res.headers.getSetCookie());
+    return new EventStream(res, abort);
+  }
+
   /** The value of a cookie this browser holds for `origin`, if any. */
   cookie(origin: string, name: string): string | undefined {
     const cookie = this.#cookies.get(new URL(origin).origin)?.get(name);
@@ -129,4 +145,125 @@ export class Browser {
       else jar.set(name, { value, expiresAt });
     }
   }
+}
+
+/** One Server-Sent Event: its `event` name (default "message") and `data`. */
+export interface ServerSentEvent {
+  event: string;
+  data: string;
+}
+
+/**
+ * A Server-Sent Events stream as a test reads it: wait for the next event,
+ * check that none comes, or see the stream end.
+ */
+export class EventStream {
+  readonly status: number;
+  readonly headers: Headers;
+  #abort: AbortController;
+  #queue: ServerSentEvent[] = [];
+  #waiters: (() => void)[] = [];
+  #ended = false;
+  #refusedBody = "";
+  /** Resolves when the server ends the stream (or the test closes it). */
+  readonly ended: Promise<void>;
+
+  constructor(res: Response, abort: AbortController) {
+    this.status = res.status;
+    this.headers = res.headers;
+    this.#abort = abort;
+    this.ended = this.#read(res).finally(() => {
+      this.#ended = true;
+      this.#wake();
+    });
+  }
+
+  /** The body of a stream that was refused (not 200). */
+  async body(): Promise<string> {
+    await this.ended;
+    return this.#refusedBody;
+  }
+
+  /** The next event, or null if the stream ends or `timeoutMs` passes first. */
+  async next(timeoutMs = 5000): Promise<ServerSentEvent | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.#queue.length === 0 && !this.#ended && Date.now() < deadline) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, deadline - Date.now());
+        this.#waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    return this.#queue.shift() ?? null;
+  }
+
+  /** The next event named `event`, skipping others; null if none comes within `timeoutMs`. */
+  async nextOf(event: string, timeoutMs = 5000): Promise<ServerSentEvent | null> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const e = await this.next(Math.max(0, deadline - Date.now()));
+      if (e === null || e.event === event) return e;
+    }
+  }
+
+  /** Every event that arrives within `ms`. */
+  async collect(ms: number): Promise<ServerSentEvent[]> {
+    const deadline = Date.now() + ms;
+    const seen: ServerSentEvent[] = [];
+    for (;;) {
+      const e = await this.next(Math.max(0, deadline - Date.now()));
+      if (e === null) return seen;
+      seen.push(e);
+    }
+  }
+
+  close(): void {
+    this.#abort.abort();
+  }
+
+  #wake() {
+    for (const wake of this.#waiters.splice(0)) wake();
+  }
+
+  async #read(res: Response) {
+    if (res.status !== 200 || !res.body) {
+      this.#refusedBody = await res.text().catch(() => "");
+      return;
+    }
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for await (const chunk of res.body) {
+        buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+        let match: RegExpExecArray | null;
+        while ((match = /\r?\n\r?\n/.exec(buffer))) {
+          const event = parseEvent(buffer.slice(0, match.index));
+          buffer = buffer.slice(match.index + match[0].length);
+          if (event) {
+            this.#queue.push(event);
+            this.#wake();
+          }
+        }
+      }
+    } catch {
+      // Closed by the test, or the connection dropped: either way it ended.
+    }
+  }
+}
+
+function parseEvent(block: string): ServerSentEvent | null {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (line === "" || line.startsWith(":")) continue;
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+    if (field === "event") event = value;
+    if (field === "data") data.push(value);
+  }
+  // A block of only comments or `retry:` dispatches nothing.
+  return data.length === 0 ? null : { event, data: data.join("\n") };
 }

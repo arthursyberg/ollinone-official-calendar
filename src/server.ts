@@ -6,7 +6,7 @@ import { createApp, type AppDeps } from "./app.ts";
 import type { Config } from "./config.ts";
 import { migrateWhenReachable } from "./db/migrate.ts";
 
-export type ServerDeps = Omit<AppDeps, "db">;
+export type ServerDeps = Omit<AppDeps, "db" | "signal">;
 
 export interface RunningServer {
   url: string;
@@ -28,7 +28,8 @@ export async function startServer(config: Config, deps: ServerDeps): Promise<Run
   // An idle client losing its connection must not crash the process.
   pool.on("error", (error) => deps.log(`database connection lost: ${error.message}`));
 
-  const app = createApp(config, { ...deps, db: pool });
+  const stopping = new AbortController();
+  const app = createApp(config, { ...deps, db: pool, signal: stopping.signal });
   const server = createAdaptorServer({ fetch: app.fetch }) as Server;
 
   await new Promise<void>((resolve, reject) => {
@@ -40,7 +41,6 @@ export async function startServer(config: Config, deps: ServerDeps): Promise<Run
   });
   const { port } = server.address() as AddressInfo;
 
-  const stopping = new AbortController();
   const ready = migrateWhenReachable(pool, { signal: stopping.signal, log: deps.log });
 
   let stopped: Promise<void> | undefined;

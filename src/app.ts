@@ -14,6 +14,7 @@ import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { createEvents } from "./events.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
+import { createLive } from "./live.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
 import { homePage } from "./pages.ts";
@@ -26,6 +27,10 @@ export interface AppDeps {
   clock: Clock;
   log: (message: string) => void;
   db: pg.Pool;
+  /** Aborts when the server stops (ends live update streams). */
+  signal?: AbortSignal;
+  /** How often live update streams check their session and send a keep-alive; 25 s unless set. */
+  liveHeartbeatMs?: number;
 }
 
 /** Calendar's HTTP surface. */
@@ -38,6 +43,13 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const settings = createSettings(db);
   const tasks = createTasks(db, deps.clock);
   const web = createWebApp();
+  const live = createLive({
+    pool: deps.db,
+    sessions,
+    log: deps.log,
+    heartbeatMs: deps.liveHeartbeatMs ?? 25_000,
+    signal: deps.signal,
+  });
   const app = new Hono<AuthEnv>();
 
   // Answers as soon as the server listens: never touches the Hub or the
@@ -94,6 +106,8 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api", eventRoutes({ events }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
+  // Live updates (Server-Sent Events); see src/live.ts.
+  app.get("/api/updates", (c) => live.stream(c, c.get("user"), c.get("session")));
 
   return app;
 }

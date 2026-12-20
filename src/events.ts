@@ -244,11 +244,24 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       .update(events)
       .set({ calendarId: stored.master.calendarId, ...columns(stored.master), updatedAt: clock.now() })
       .where(eq(events.id, stored.master.id));
-    await tx.delete(eventExceptions).where(eq(eventExceptions.eventId, stored.master.id));
-    if (stored.exceptions.length > 0) {
-      await tx.insert(eventExceptions).values(
-        stored.exceptions.map((e) => ({ eventId: stored.master.id, originalStart: e.originalStart, cancelled: e.cancelled, changes: toJson(e.changes) })),
-      );
+    // Only rows that change are written, so live updates hear of real changes only.
+    const before = new Map(
+      ((await exceptionsOf([stored.master.id], tx)).get(stored.master.id) ?? []).map((e) => [e.originalStart.getTime(), e]),
+    );
+    for (const exception of stored.exceptions) {
+      const old = before.get(exception.originalStart.getTime());
+      before.delete(exception.originalStart.getTime());
+      const row = { cancelled: exception.cancelled, changes: toJson(exception.changes) };
+      if (old && old.cancelled === row.cancelled && JSON.stringify(toJson(old.changes)) === JSON.stringify(row.changes)) continue;
+      await tx
+        .insert(eventExceptions)
+        .values({ eventId: stored.master.id, originalStart: exception.originalStart, ...row })
+        .onConflictDoUpdate({ target: [eventExceptions.eventId, eventExceptions.originalStart], set: row });
+    }
+    for (const gone of before.values()) {
+      await tx
+        .delete(eventExceptions)
+        .where(and(eq(eventExceptions.eventId, stored.master.id), eq(eventExceptions.originalStart, gone.originalStart)));
     }
   }
 
