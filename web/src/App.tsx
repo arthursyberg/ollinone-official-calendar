@@ -4,6 +4,7 @@ import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx"
 import { CalendarList } from "./CalendarList.tsx";
 import { addDays, browserTimeZone, isoDate, parseIsoDate, startOfWeek } from "./dates.ts";
 import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
+import { useEventDrag, withPreview } from "./eventDrag.ts";
 import { WeekView } from "./WeekView.tsx";
 
 export interface Boot {
@@ -42,6 +43,17 @@ export function App({ boot }: { boot: Boot }) {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  const drag = useEventDrag({
+    async onCommit(occurrence, start, end) {
+      try {
+        await api.updateEvent(occurrence.eventId, { start: start.toISOString(), end: end.toISOString() });
+      } finally {
+        await reload();
+        drag.clearPreview();
+      }
+    },
+  });
 
   useEffect(() => {
     const onPop = () => setWeekStart(startOfWeek(dateFromUrl()));
@@ -148,10 +160,11 @@ export function App({ boot }: { boot: Boot }) {
         <main>
           <WeekView
             weekStart={weekStart}
-            occurrences={shown}
+            occurrences={withPreview(shown, drag.preview)}
             calendars={calendars}
             onCreate={(start, end) => setDialog({ kind: "new", start, end })}
             onOpen={open}
+            onEventPointerDown={drag.onEventPointerDown}
           />
         </main>
       </div>

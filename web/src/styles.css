@@ -422,3 +422,16 @@ button:disabled {
   opacity: 0.5;
   cursor: default;
 }
+
+.event {
+  touch-action: none;
+}
+
+.resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  cursor: ns-resize;
+}

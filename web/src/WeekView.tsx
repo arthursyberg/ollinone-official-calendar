@@ -15,6 +15,8 @@ interface Props {
   /** The User dragged (or clicked) out a new event's time. */
   onCreate(start: Date, end: Date): void;
   onOpen(occurrence: Occurrence): void;
+  /** Starts dragging an event (see eventDrag.ts). */
+  onEventPointerDown(e: ReactPointerEvent<HTMLElement>, occurrence: Occurrence): void;
 }
 
 interface Draft {
@@ -28,9 +30,10 @@ interface Draft {
 
 /**
  * Seven day columns of 24 hours. Drag across a column to create an event;
- * click an event to open it. Overlapping events sit side by side.
+ * click an event to open it, drag it to move it, drag its bottom edge to
+ * resize it. Overlapping events sit side by side.
  */
-export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }: Props) {
+export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen, onEventPointerDown }: Props) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const scroller = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -103,6 +106,7 @@ export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }
                 role="gridcell"
                 aria-label={day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
                 data-date={date}
+                data-time-grid
                 onPointerDown={(e) => onPointerDown(e, day)}
                 onPointerMove={onPointerMove}
                 onPointerUp={() => onPointerUp(day)}
@@ -127,9 +131,11 @@ export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }
                         background: calendars.get(o.calendarId)?.color ?? "#4f6bed",
                       }}
                       onClick={() => onOpen(o)}
+                      onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
                       <span className="event-title">{title}</span>
                       <span className="event-time">{time}</span>
+                      {item.end <= addDays(day, 1) && <span className="resize-handle" data-resize aria-hidden="true" />}
                     </button>
                   );
                 })}
