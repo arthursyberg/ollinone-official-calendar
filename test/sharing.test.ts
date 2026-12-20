@@ -68,7 +68,7 @@ async function share(owner: Browser, calendarId: string, username: string, role:
 
 const WEEK = new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-22T00:00:00Z", timeZone: "UTC" });
 
-async function createEvent(browser: Browser, calendarId: string, fields: Record<string, unknown> = {}) {
+async function createEvent(browser: Browser, calendarId?: string, fields: Record<string, unknown> = {}) {
   const res = await api(browser, "POST", "/events", {
     title: "Review",
     start: "2026-06-16T09:00:00Z",
@@ -102,4 +102,60 @@ test("a calendar shared with a viewer appears in their sidebar with its owner, e
   expect(list[1]).toMatchObject({ id: work.id, role: "viewer", isDefault: false, color: "#0b8043", owner: { sub: ana.sub, username: "ana" } });
   expect(list[0]).toMatchObject({ role: "owner", owner: { sub: ben.sub, username: "ben" } });
   expect((await occurrences(ben.browser)).map((o) => [o.title, o.location])).toEqual([["Review", "Room 4"]]);
+});
+
+test("an editor manages the calendar's events, but only the owner renames, deletes or shares it", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  await signedIn("cy");
+  const work = await createCalendar(ana.browser, { name: "Work" });
+  const anas = await createEvent(ana.browser, work.id);
+  await share(ana.browser, work.id, "ben", "editor");
+
+  const bens = await createEvent(ben.browser, work.id, { title: "Planning" });
+  expect(bens.calendarId).toBe(work.id);
+  expect((await api(ben.browser, "PATCH", `/events/${anas.id}`, { title: "Review (moved)" })).status).toBe(200);
+  expect((await api(ben.browser, "DELETE", `/events/${bens.id}`)).status).toBe(204);
+  expect((await occurrences(ana.browser)).map((o) => o.title)).toEqual(["Review (moved)"]);
+
+  for (const [method, path, body] of [
+    ["PATCH", `/calendars/${work.id}`, { name: "Ben's now" }],
+    ["PATCH", `/calendars/${work.id}`, { description: "Mine" }],
+    ["PATCH", `/calendars/${work.id}`, { isDefault: true }],
+    ["DELETE", `/calendars/${work.id}`, undefined],
+    ["GET", `/calendars/${work.id}/shares`, undefined],
+    ["POST", `/calendars/${work.id}/shares`, { username: "cy", role: "viewer" }],
+    ["PUT", `/calendars/${work.id}/shares/${ben.sub}`, { role: "viewer" }],
+  ] as const) {
+    const res = await api(ben.browser, method, path, body);
+    expect([method, path, res.status]).toEqual([method, path, 403]);
+    expect(JSON.parse(res.body)).toEqual({ error: "forbidden" });
+  }
+  expect((await calendars(ana.browser))[1]).toMatchObject({ name: "Work", description: "" });
+  // Events without a calendar still land in Ben's own default.
+  expect((await createEvent(ben.browser)).calendarId).not.toBe(work.id);
+});
+
+test("a viewer reads events but can't create, change or delete them", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const work = await createCalendar(ana.browser, { name: "Work" });
+  const review = await createEvent(ana.browser, work.id, { description: "Agenda" });
+  await share(ana.browser, work.id, "ben", "viewer");
+
+  const res = await api(ben.browser, "GET", `/events/${review.id}`);
+  expect(res.status).toBe(200);
+  expect(JSON.parse(res.body)).toMatchObject({ title: "Review", description: "Agenda" });
+  expect((await api(ben.browser, "PATCH", `/events/${review.id}`, { title: "Mine" })).status).toBe(403);
+  expect((await api(ben.browser, "DELETE", `/events/${review.id}`)).status).toBe(403);
+  const create = await api(ben.browser, "POST", "/events", {
+    title: "Sneaky",
+    start: "2026-06-16T11:00:00Z",
+    end: "2026-06-16T12:00:00Z",
+    timeZone: "UTC",
+    calendarId: work.id,
+  });
+  expect(create.status).toBe(403);
+  expect(JSON.parse(create.body)).toEqual({ error: "forbidden" });
+  expect((await occurrences(ana.browser)).map((o) => o.title)).toEqual(["Review"]);
 });
