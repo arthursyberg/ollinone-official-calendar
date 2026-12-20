@@ -5,6 +5,7 @@ import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
 import { meRoutes } from "./api/me.ts";
 import { peopleRoutes } from "./api/people.ts";
+import { quickAddRoutes } from "./api/quick-add.ts";
 import { settingsRoutes } from "./api/settings.ts";
 import { taskRoutes } from "./api/tasks.ts";
 import { shareRoutes } from "./api/shares.ts";
@@ -102,7 +103,9 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/me", meRoutes({ db }));
   app.route("/api/calendars", calendarRoutes({ calendars }));
   app.route("/api/calendars", shareRoutes({ calendars }));
-  app.route("/api/people", peopleRoutes({ people: createPeople(db) }));
+  const people = createPeople(db);
+  app.route("/api/people", peopleRoutes({ people }));
+  app.route("/api/quick-add", quickAddRoutes({ clock: deps.clock, people }));
   app.route("/api", eventRoutes({ events }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
