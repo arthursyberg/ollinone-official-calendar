@@ -153,6 +153,30 @@ test("an all-day event is on the same dates whatever the User's zone", async () 
   expect(holiday.x + holiday.width).toBeCloseTo(wednesday.x + wednesday.width, -1);
 });
 
+test("month, agenda and year views put all-day events on their dates", async () => {
+  // Written in Tokyo; the User is in New York, where 00:00 Tokyo is the day before.
+  await createEvent({ title: "Conference", allDay: true, start: "2026-06-16", end: "2026-06-18", timeZone: "Asia/Tokyo" });
+
+  await page.goto(`${calendar.config.appUrl}/?view=month&date=2026-06-16`);
+  const cell = (date: string) => page.locator(`[data-date="${date}"]`).getByRole("button", { name: /^Conference/ });
+  await cell("2026-06-16").waitFor();
+  expect(await cell("2026-06-15").count()).toBe(0);
+  expect(await cell("2026-06-17").getAttribute("aria-label")).toMatch(/all day/);
+  expect(await cell("2026-06-18").count()).toBe(0);
+
+  await page.goto(`${calendar.config.appUrl}/?view=agenda&date=2026-06-15`);
+  await page.getByRole("button", { name: /^Conference/ }).first().waitFor();
+  const days = await page.locator("section.agenda-day").evaluateAll((sections) =>
+    sections.filter((s) => s.textContent?.includes("Conference")).map((s) => s.getAttribute("aria-labelledby")),
+  );
+  expect(days).toEqual(["agenda-2026-06-16", "agenda-2026-06-17"]);
+
+  await page.goto(`${calendar.config.appUrl}/?view=year&date=2026-06-16`);
+  await expect.poll(() => page.locator('[data-date="2026-06-16"]').getAttribute("aria-label")).toMatch(/1 event/);
+  expect(await page.locator('[data-date="2026-06-15"]').getAttribute("aria-label")).not.toMatch(/event/);
+  expect(await page.locator('[data-date="2026-06-18"]').getAttribute("aria-label")).not.toMatch(/event/);
+});
+
 test("the dialog creates an all-day event over the dates chosen", async () => {
   await openWeek();
   await page.mouse.click((await boxOf(day("2026-06-16"))).x + 20, await yAt("2026-06-16", "09:00"));
