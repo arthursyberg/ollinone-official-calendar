@@ -41,6 +41,8 @@ self.addEventListener("fetch", (event) => {
     event.waitUntil(wipe());
     return;
   }
+  // The live updates stream never ends: pass it straight through, uncached.
+  if (url.pathname === "/api/updates") return;
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(api(request));
     return;
@@ -55,8 +57,15 @@ self.addEventListener("fetch", (event) => {
   }
 });
 
+/**
+ * Bumped by every wipe: an answer fetched before a wipe (a refetch still in
+ * flight at sign-out, say) is never kept after it.
+ */
+let generation = 0;
+
 /** Deletes every copy this worker keeps. */
 async function wipe() {
+  generation++;
   for (const name of await caches.keys()) await caches.delete(name);
 }
 
@@ -67,6 +76,7 @@ function sessionEnded(response) {
 
 /** The page (`/`): from the network, the last copy when offline. */
 async function page(request) {
+  const started = generation;
   let response;
   try {
     response = await fetch(request);
@@ -75,16 +85,17 @@ async function page(request) {
     return copy ?? Response.error();
   }
   if (sessionEnded(response)) await wipe();
-  else await keepShell(response.clone());
+  else await keepShell(response.clone(), started);
   return response;
 }
 
 /** Keeps a copy of the shell, only if it is one (a signed-in User's app). */
-async function keepShell(response) {
+async function keepShell(response, started) {
   if (response.status !== 200 || response.redirected) return;
   const html = await response.text();
   if (!html.includes('<script id="boot"')) return;
   const cache = await caches.open(SHELL_CACHE);
+  if (started !== generation) return;
   await cache.put("/", new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }));
   // The shell's own files, so it can start offline.
   const files = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
@@ -93,6 +104,7 @@ async function keepShell(response) {
 
 /** API calls: from the network; GETs fall back to the last answer seen when offline. */
 async function api(request) {
+  const started = generation;
   let response;
   try {
     response = await fetch(request);
@@ -107,13 +119,14 @@ async function api(request) {
   if (sessionEnded(response)) {
     await wipe();
   } else if (request.method === "GET" && response.status === 200) {
-    await keepData(request, response.clone());
+    await keepData(request, response.clone(), started);
   }
   return response;
 }
 
-async function keepData(request, response) {
+async function keepData(request, response, started) {
   const cache = await caches.open(DATA_CACHE);
+  if (started !== generation) return;
   // Delete first so the newest answer moves to the end of the list.
   await cache.delete(request);
   await cache.put(request, response);
@@ -142,7 +155,8 @@ async function file(request) {
 /** At install, keeps the shell if a User is signed in, so the first visit already works offline. */
 async function precacheShell() {
   try {
-    await keepShell(await fetch("/", { credentials: "same-origin", redirect: "manual" }));
+    const started = generation;
+    await keepShell(await fetch("/", { credentials: "same-origin", redirect: "manual" }), started);
   } catch {
     // Offline or signed out: the shell is kept at the next visit.
   }

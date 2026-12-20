@@ -21,6 +21,7 @@ import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.t
 import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
+import { useLiveUpdates } from "./live.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { ScopeDialog } from "./ScopeDialog.tsx";
@@ -97,7 +98,14 @@ export function App({ boot }: { boot: Boot }) {
     setStatus(change.message);
   }
 
-  const reloadCalendars = useCallback(async () => setCalendarList(await api.calendars()), []);
+  // Live updates fetch the list at any moment: keep only the newest
+  // request's answer, and drop answers older than a change made here.
+  const calendarsVersion = useRef(0);
+  const reloadCalendars = useCallback(async () => {
+    const version = ++calendarsVersion.current;
+    const list = await api.calendars();
+    if (version === calendarsVersion.current) setCalendarList(list);
+  }, []);
 
   useEffect(() => {
     reloadCalendars();
@@ -179,6 +187,13 @@ export function App({ boot }: { boot: Boot }) {
         drag.clearPreview();
       }
     },
+  });
+
+  // Someone (maybe this User elsewhere) changed something this User sees.
+  const live = useLiveUpdates(() => {
+    reloadCalendars();
+    reload();
+    reloadTasks();
   });
 
   useEffect(() => {
@@ -325,6 +340,7 @@ export function App({ boot }: { boot: Boot }) {
   }
 
   async function toggleCalendar(calendar: CalendarInfo, show: boolean) {
+    calendarsVersion.current++;
     setCalendarList((list) => list.map((c) => (c.id === calendar.id ? { ...c, hidden: !show } : c)));
     try {
       await api.updateCalendar(calendar.id, { hidden: !show });
@@ -339,6 +355,7 @@ export function App({ boot }: { boot: Boot }) {
     const to = from + by;
     if (from < 0 || to < 0 || to >= ids.length) return;
     [ids[from], ids[to]] = [ids[to]!, ids[from]!];
+    calendarsVersion.current++;
     setCalendarList(ids.map((id) => calendars.get(id)!));
     try {
       await api.reorderCalendars(ids);
@@ -398,7 +415,7 @@ export function App({ boot }: { boot: Boot }) {
   const period = settings ? periodName(view, settings) : "";
 
   return (
-    <div className="app">
+    <div className="app" data-live={live}>
       <header className="top">
         <div className="nav">
           <button type="button" onClick={() => goTo(new Date())}>

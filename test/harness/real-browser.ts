@@ -73,5 +73,155 @@ export async function openPage(
     await route.fulfill({ status: res.status, headers: responseHeaders, body: Buffer.from(await res.arrayBuffer()) });
   });
 
+  await bridgeEventSource(context, calendar);
   return { page: await context.newPage(), context };
+}
+
+type BridgeRequest = { action: "open"; id: number; url: string } | { action: "close"; id: number };
+type BridgeMessage =
+  | { type: "open" }
+  | { type: "message"; event: string; data: string }
+  | { type: "end"; retry: number }
+  | { type: "fail" };
+
+/**
+ * Server-Sent Events, through the harness. Routed requests are answered
+ * only once their whole body is in, which a stream never is, so the page's
+ * `EventSource` is replaced by one that behaves the same (open, named
+ * events, reconnecting after the server ends the stream, failing for good
+ * on any status but 200) while the harness holds the real stream to
+ * Calendar, carrying the context's current session cookie.
+ */
+async function bridgeEventSource(context: BrowserContext, calendar: RunningCalendar) {
+  const appOrigin = new URL(calendar.config.appUrl).origin;
+  const open = new Map<number, AbortController>();
+  context.on("close", () => {
+    for (const abort of open.values()) abort.abort();
+    open.clear();
+  });
+
+  await context.exposeBinding("__harnessEventSource", async ({ page }, request: BridgeRequest) => {
+    if (request.action === "close") {
+      open.get(request.id)?.abort();
+      open.delete(request.id);
+      return;
+    }
+    const deliver = (message: BridgeMessage) =>
+      page
+        .evaluate(([id, m]) => (globalThis as unknown as { __harnessEventSourceDeliver(id: number, m: unknown): void }).__harnessEventSourceDeliver(id, m), [request.id, message] as const)
+        .catch(() => {});
+    const abort = new AbortController();
+    open.get(request.id)?.abort();
+    open.set(request.id, abort);
+    const url = new URL(request.url);
+    if (url.origin !== appOrigin) return deliver({ type: "fail" });
+    const cookies = await context.cookies(appOrigin);
+    const cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
+    void (async () => {
+      let retry = 3000;
+      try {
+        const res = await fetch(`${calendar.url}${url.pathname}${url.search}`, {
+          headers: { accept: "text/event-stream", cookie },
+          signal: abort.signal,
+        });
+        if (res.status !== 200 || !res.body) {
+          await res.body?.cancel();
+          return deliver({ type: "fail" });
+        }
+        await deliver({ type: "open" });
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for await (const chunk of res.body) {
+          buffer += decoder.decode(chunk as Uint8Array, { stream: true });
+          let match: RegExpExecArray | null;
+          while ((match = /\r?\n\r?\n/.exec(buffer))) {
+            const block = buffer.slice(0, match.index);
+            buffer = buffer.slice(match.index + match[0].length);
+            let event = "message";
+            const data: string[] = [];
+            for (const line of block.split(/\r?\n/)) {
+              if (line.startsWith(":")) continue;
+              const colon = line.indexOf(":");
+              const field = colon < 0 ? line : line.slice(0, colon);
+              const value = colon < 0 ? "" : line.slice(colon + 1).replace(/^ /, "");
+              if (field === "event") event = value;
+              if (field === "data") data.push(value);
+              if (field === "retry" && /^\d+$/.test(value)) retry = Number(value);
+            }
+            if (data.length > 0) await deliver({ type: "message", event, data: data.join("\n") });
+          }
+        }
+      } catch {
+        if (abort.signal.aborted) return;
+      }
+      if (!abort.signal.aborted) await deliver({ type: "end", retry });
+    })();
+  });
+
+  await context.addInitScript(() => {
+    type Message = { type: "open" } | { type: "message"; event: string; data: string } | { type: "end"; retry: number } | { type: "fail" };
+    const w = globalThis as unknown as {
+      __harnessEventSource(request: unknown): Promise<void>;
+      __harnessEventSourceDeliver(id: number, message: Message): void;
+      EventSource: unknown;
+      location: { href: string; origin: string };
+    };
+    const sources = new Map<number, HarnessEventSource>();
+    let nextId = 0;
+    class HarnessEventSource extends EventTarget {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSED = 2;
+      readonly CONNECTING = 0;
+      readonly OPEN = 1;
+      readonly CLOSED = 2;
+      readonly url: string;
+      readonly withCredentials = false;
+      readyState = 0;
+      onopen: ((e: Event) => void) | null = null;
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: Event) => void) | null = null;
+      readonly id = ++nextId;
+      constructor(url: string | URL) {
+        super();
+        this.url = new URL(url, w.location.href).href;
+        sources.set(this.id, this);
+        this.connect();
+      }
+      connect() {
+        void w.__harnessEventSource({ action: "open", id: this.id, url: this.url });
+      }
+      close() {
+        this.readyState = 2;
+        sources.delete(this.id);
+        void w.__harnessEventSource({ action: "close", id: this.id });
+      }
+      fire(event: Event) {
+        this.dispatchEvent(event);
+        const handler = (this as unknown as Record<string, unknown>)[`on${event.type}`];
+        if (typeof handler === "function") handler.call(this, event);
+      }
+    }
+    w.__harnessEventSourceDeliver = (id, m) => {
+      const source = sources.get(id);
+      if (!source) return;
+      if (m.type === "open") {
+        source.readyState = 1;
+        source.fire(new Event("open"));
+      } else if (m.type === "message") {
+        source.fire(new MessageEvent(m.event, { data: m.data, origin: w.location.origin }));
+      } else if (m.type === "end") {
+        source.readyState = 0;
+        source.fire(new Event("error"));
+        setTimeout(() => {
+          if (source.readyState !== 2) source.connect();
+        }, m.retry);
+      } else {
+        source.readyState = 2;
+        sources.delete(id);
+        source.fire(new Event("error"));
+      }
+    };
+    w.EventSource = HarnessEventSource;
+  });
 }

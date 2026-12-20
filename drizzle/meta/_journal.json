@@ -61,8 +61,15 @@
     {
       "idx": 8,
       "version": "7",
-      "when": 1797758507834,
-      "tag": "0008_recurrence",
+      "when": 1797757866892,
+      "tag": "0008_live_updates",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797775930680,
+      "tag": "0009_recurrence",
       "breakpoints": true
     }
   ]
