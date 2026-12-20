@@ -98,5 +98,6 @@ export const api = {
   event: (id: string) => call<CalendarEvent>("GET", `/events/${encodeURIComponent(id)}`),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
   updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
+  duplicateEvent: (id: string) => call<CalendarEvent>("POST", `/events/${encodeURIComponent(id)}/duplicate`, {}),
   deleteEvent: (id: string) => call<void>("DELETE", `/events/${encodeURIComponent(id)}`),
 };

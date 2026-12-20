@@ -52,7 +52,6 @@ export function useEventDrag({ onCommit }: Options) {
 
   const onEventPointerDown = useCallback((e: ReactPointerEvent<HTMLElement>, occurrence: Occurrence) => {
     if (e.button !== 0) return;
-    suppressClick.current = false;
     const cell = dayAt(e.clientX, e.clientY);
     if (!cell) return;
     e.preventDefault();
@@ -102,8 +101,9 @@ export function useEventDrag({ onCommit }: Options) {
       const g = gesture.current;
       gesture.current = null;
       if (!g?.dragging) return;
-      // The click that follows a drag isn't a click on the event (cleared
-      // at the next press if no click comes).
+      // The click that follows a drag isn't a click on the event. If none
+      // comes (the event moved away from under the pointer), the next
+      // press clears this.
       suppressClick.current = true;
       const next = newTimes(g, e.clientX, e.clientY);
       const unchanged =
@@ -115,6 +115,10 @@ export function useEventDrag({ onCommit }: Options) {
       // The preview stays until the caller has saved and reloaded (`clearPreview`).
       setPreview(next);
       commit.current(g.occurrence, next.start, next.end);
+    }
+
+    function onAnyPointerDown() {
+      suppressClick.current = false;
     }
 
     function onCancel() {
@@ -132,11 +136,13 @@ export function useEventDrag({ onCommit }: Options) {
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("pointerdown", onAnyPointerDown, true);
     window.addEventListener("click", onClick, true);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("pointerdown", onAnyPointerDown, true);
       window.removeEventListener("click", onClick, true);
     };
   }, []);
