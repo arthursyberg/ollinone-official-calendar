@@ -1,5 +1,5 @@
 {
-  "id": "26839f6c-c45b-42d3-bc58-9cc7aef23bf3",
+  "id": "3fe634ac-8cc6-4249-9a29-a1e67d5134f1",
   "prevId": "352e7ac9-b97c-4a39-9aab-b8df06f96e16",
   "version": "7",
   "dialect": "postgresql",
@@ -237,6 +237,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "end_time_zone": {
+          "name": "end_time_zone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "all_day": {
+          "name": "all_day",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "location": {
           "name": "location",
