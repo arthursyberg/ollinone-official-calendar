@@ -93,6 +93,19 @@ kbd {
     max-width: 10em;
   }
 
+  .search input {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .search-results {
+    position: fixed;
+    top: auto;
+    left: 8px;
+    right: 8px;
+    width: auto;
+  }
+
   .username {
     display: none;
   }

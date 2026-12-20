@@ -30,6 +30,7 @@ import { useLiveUpdates } from "./live.ts";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { ScopeDialog } from "./ScopeDialog.tsx";
+import { SearchBox } from "./SearchBox.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
 import { TaskDialog, type TaskDialogTarget } from "./TaskDialog.tsx";
 import type { TaskProps } from "./TaskItem.tsx";
@@ -238,6 +239,12 @@ export function App({ boot }: { boot: Boot }) {
     else setDialog({ kind: "edit", event });
   }
 
+  /** A search result: show its day, then open it. */
+  function showFound(occurrence: Occurrence) {
+    goTo(occurrence.allDay ? parseIsoDate(occurrence.start)! : new Date(occurrence.start));
+    open(occurrence);
+  }
+
   async function saveSharedColor(color: string) {
     if (calendarDialog?.kind !== "edit") return;
     await api.updateCalendar(calendarDialog.calendar.id, { color });
@@ -431,6 +438,8 @@ export function App({ boot }: { boot: Boot }) {
 
   async function toggleTask(task: Task, completed: boolean) {
     const mark = (list: Task[]) => list.map((t) => (t.id === task.id ? { ...t, completed } : t));
+    // A reload already in flight read the old state: drop it so it can't undo the tick.
+    latestTasks.current++;
     setRangeTasks(mark);
     setAllTasks(mark);
     try {
@@ -499,6 +508,7 @@ export function App({ boot }: { boot: Boot }) {
           </div>
         )}
         <div className="account">
+          <SearchBox calendars={calendars} onPick={showFound} />
           <ZoneSelect label={t("nav.timeZone")} zones={zones} value={timeZone} onChange={changeTimeZone} />
           <button type="button" className="icon" aria-label={t("nav.shortcuts")} onClick={() => setShortcutsOpen(true)}>
             ?

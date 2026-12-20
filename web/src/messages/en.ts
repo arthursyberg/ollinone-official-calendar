@@ -220,6 +220,14 @@ export const en = {
   "scope.all": "All events",
   "scope.ok": "OK",
 
+  // Search
+  "search.label": "Search events",
+  "search.placeholder": "Search",
+  "search.results": "Search results",
+  "search.failed": "Couldn't search. Try again.",
+  "search.none": "No events found for “{query}”.",
+  "search.when": "{date}, {time}",
+
   // Task dialog
   "taskDialog.new": "New task",
   "taskDialog.edit": "Edit task",
