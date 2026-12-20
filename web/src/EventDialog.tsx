@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
+import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
 import { repeatFromRule, ruleFromRepeat } from "./recurrence.ts";
+import { EventReminderFields } from "./Reminders.tsx";
 import { RepeatFields } from "./RepeatFields.tsx";
 
 export type DialogTarget = { kind: "new"; start: Date; end: Date } | { kind: "edit"; event: CalendarEvent };
@@ -12,8 +13,12 @@ interface Props {
   timeZone: string;
   /** The calendars the event can be put in (those the User can edit), in the User's order. */
   calendars: CalendarInfo[];
-  /** Saves the fields; rejects with an ApiError to keep the dialog open. */
-  onSave(fields: EventInput): Promise<void>;
+  /**
+   * Saves the fields; rejects with an ApiError to keep the dialog open.
+   * Resolves with the saved event's id (a split series: the new one), where
+   * the dialog then saves the User's reminders if they changed them.
+   */
+  onSave(fields: EventInput): Promise<string | void>;
   onDelete?(): Promise<void>;
   /** Copies the saved event (not unsaved changes in the dialog). */
   onDuplicate?(): Promise<void>;
@@ -52,6 +57,8 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? null, start.slice(0, 10)));
   // An untouched rule is sent back as it came, so an edit doesn't rewrite it.
   const [repeatTouched, setRepeatTouched] = useState(false);
+  // The User's own reminders: undefined while untouched, null for the calendar's defaults.
+  const [reminders, setReminders] = useState<number[] | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const zones = useMemo(() => timeZones(timeZone, startZone, endZone), [timeZone, startZone, endZone]);
@@ -85,7 +92,8 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     setError(null);
     try {
       const rrule = repeatTouched || !initial ? ruleFromRepeat(repeat, start.slice(0, 10)) : initial.rrule;
-      await onSave({ title, ...when, ...(calendarId ? { calendarId } : {}), location, description, showAs, visibility, rrule });
+      const saved = await onSave({ title, ...when, ...(calendarId ? { calendarId } : {}), location, description, showAs, visibility, rrule });
+      if (saved && reminders !== undefined) await api.setEventReminders(saved, reminders).catch(() => {});
     } catch (err) {
       setError(
         err instanceof ApiError && err.code === "invalid_event" ? "Check the event's details and how it repeats." : "Couldn't save. Try again.",
@@ -192,6 +200,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
             ))}
           </select>
         </label>
+        <EventReminderFields eventId={initial?.id} calendarId={calendarId} onChange={setReminders} />
         <label>
           Location
           <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={1000} />

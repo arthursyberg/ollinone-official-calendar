@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from "react";
 import { personName, type CalendarEvent, type CalendarInfo } from "./api.ts";
 import { addDaysToIso, formatDate, formatIsoDate, formatTime } from "./dates.ts";
 import { describeRule } from "./recurrence.ts";
+import { SavedReminders } from "./Reminders.tsx";
 
 const LONG: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
 
@@ -34,6 +35,7 @@ export function EventDetails({ event, calendar, onClose }: Props) {
       {event.rrule && <p>{describeRule(event.rrule, event.start.slice(0, 10))}</p>}
       {event.location && <p>{event.location}</p>}
       {event.description && <p className="description">{event.description}</p>}
+      <SavedReminders eventId={event.id} />
       <p className="hint">Created by {personName(event.createdBy)}</p>
       {calendar && (
         <p className="hint">

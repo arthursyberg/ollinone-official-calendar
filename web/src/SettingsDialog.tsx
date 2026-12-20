@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, type ViewSettings } from "./api.ts";
 import { weekdayName } from "./dates.ts";
+import { NotificationSettings } from "./Notifications.tsx";
 
 interface Props {
   settings: ViewSettings;
@@ -115,6 +116,7 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
           Days in custom view
           <input type="number" min={2} max={14} value={customDays} onChange={(e) => setCustomDays(e.target.value)} required />
         </label>
+        <NotificationSettings />
         {error && (
           <p className="error" role="alert">
             {error}
