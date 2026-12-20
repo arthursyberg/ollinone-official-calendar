@@ -210,6 +210,16 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await search.fill("");
   await search.blur();
 
+  // The quick add preview.
+  const quick = p.getByRole("textbox", { name: named("Quick add") });
+  await quick.fill("Lunch Fri 1pm weekly");
+  const preview = p.getByRole("region", { name: named("Quick add preview") });
+  await preview.getByText("Lunch").waitFor();
+  await check("quick add preview");
+  await quick.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  await quick.blur();
+
   await dialog("New event", () => p.keyboard.press("c"));
   await dialog("Edit event", () => event("Review").click());
   await dialog("Edit event", () => event("Standup").click(), async (d) => {
