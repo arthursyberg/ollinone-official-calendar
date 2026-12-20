@@ -1,3 +1,5 @@
+import { weekdayName } from "./dates.ts";
+import { t } from "./i18n.ts";
 import { describeRule, monthlyChoices, ruleFromRepeat, unitName, type Repeat } from "./recurrence.ts";
 
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
@@ -9,9 +11,6 @@ interface Props {
   onChange(repeat: Repeat): void;
 }
 
-function weekdayName(day: number, style: "long" | "short"): string {
-  return new Date(Date.UTC(2026, 1, day + 1)).toLocaleDateString("en-US", { weekday: style, timeZone: "UTC" });
-}
 
 /**
  * How an event repeats: never, daily, weekly on chosen days, monthly by
@@ -25,22 +24,22 @@ export function RepeatFields({ repeat, start, onChange }: Props) {
 
   return (
     <fieldset className="repeat">
-      <legend className="visually-hidden">Recurrence</legend>
+      <legend className="visually-hidden">{t("repeat.legend")}</legend>
       <div className="row">
         <label>
-          Repeat
-          <select aria-label="Repeat" value={repeat.kind} onChange={(e) => set({ kind: e.target.value as Repeat["kind"] })}>
-            <option value="none">Does not repeat</option>
-            <option value="DAILY">Daily</option>
-            <option value="WEEKLY">Weekly</option>
-            <option value="MONTHLY">Monthly</option>
-            <option value="YEARLY">Yearly</option>
-            <option value="custom">Custom rule</option>
+          {t("repeat.label")}
+          <select aria-label={t("repeat.label")} value={repeat.kind} onChange={(e) => set({ kind: e.target.value as Repeat["kind"] })}>
+            <option value="none">{t("repeat.none")}</option>
+            <option value="DAILY">{t("repeat.DAILY")}</option>
+            <option value="WEEKLY">{t("repeat.WEEKLY")}</option>
+            <option value="MONTHLY">{t("repeat.MONTHLY")}</option>
+            <option value="YEARLY">{t("repeat.YEARLY")}</option>
+            <option value="custom">{t("repeat.custom")}</option>
           </select>
         </label>
         {simple && (
           <label>
-            Every
+            {t("repeat.every")}
             <span className="inline">
               <input
                 type="number"
@@ -55,7 +54,7 @@ export function RepeatFields({ repeat, start, onChange }: Props) {
         )}
       </div>
       {repeat.kind === "WEEKLY" && (
-        <div className="weekdays" role="group" aria-label="Repeat on">
+        <div className="weekdays" role="group" aria-label={t("repeat.on")}>
           {WEEK.map((day) => (
             <label key={day} className="check" title={weekdayName(day, "long")}>
               <input
@@ -73,7 +72,7 @@ export function RepeatFields({ repeat, start, onChange }: Props) {
       )}
       {repeat.kind === "MONTHLY" && (
         <label>
-          Monthly on
+          {t("repeat.monthlyOn")}
           <select value={repeat.monthly} onChange={(e) => set({ monthly: e.target.value as Repeat["monthly"] })}>
             <option value="date">{monthlyChoices(start).date}</option>
             <option value="weekday">{monthlyChoices(start).weekday}</option>
@@ -83,22 +82,22 @@ export function RepeatFields({ repeat, start, onChange }: Props) {
       {simple && (
         <div className="row">
           <label>
-            Ends
+            {t("repeat.ends")}
             <select value={repeat.ends} onChange={(e) => set({ ends: e.target.value as Repeat["ends"] })}>
-              <option value="never">Never</option>
-              <option value="until">On a date</option>
-              <option value="count">After a number of times</option>
+              <option value="never">{t("repeat.endsNever")}</option>
+              <option value="until">{t("repeat.endsUntil")}</option>
+              <option value="count">{t("repeat.endsCount")}</option>
             </select>
           </label>
           {repeat.ends === "until" && (
             <label>
-              Until
+              {t("repeat.until")}
               <input type="date" value={repeat.until} min={start} onChange={(e) => set({ until: e.target.value })} required />
             </label>
           )}
           {repeat.ends === "count" && (
             <label>
-              Occurrences
+              {t("repeat.count")}
               <input type="number" min={1} max={9999} value={repeat.count} onChange={(e) => set({ count: Number(e.target.value) })} />
             </label>
           )}
@@ -106,11 +105,11 @@ export function RepeatFields({ repeat, start, onChange }: Props) {
       )}
       {repeat.kind === "custom" && (
         <label>
-          RRULE
+          {t("repeat.rrule")}
           <input
             value={repeat.custom}
             onChange={(e) => set({ custom: e.target.value })}
-            placeholder="FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"
+            placeholder={t("repeat.rrulePlaceholder")}
             spellCheck={false}
             required
           />

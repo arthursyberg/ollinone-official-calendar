@@ -149,7 +149,7 @@ test("dates, times and the first day of the week follow the browser's locale", a
 });
 
 /** Data the tests create: shown as it was written, not from the catalog. */
-const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's"];
+const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup"];
 
 /**
  * Two Users' data: ana's events, tasks and second calendar, and a
@@ -160,6 +160,7 @@ async function seed() {
   await api(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
   await api(ana, "POST", "/tasks", { title: "Pay rent", dueDate: "2026-06-16" });
   await api(ana, "POST", "/tasks", { title: "Call bank" });
+  await api(ana, "POST", "/events", { title: "Standup", start: "2026-06-15T09:00:00+02:00", end: "2026-06-15T09:15:00+02:00", timeZone: ZONE, rrule: "FREQ=WEEKLY;COUNT=5" });
   await api(ana, "POST", "/calendars", { name: "Work" });
   hub.addUser("ben");
   const ben = calendar.browser();
@@ -196,6 +197,14 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
 
   await dialog("New event", () => p.keyboard.press("c"));
   await dialog("Edit event", () => event("Review").click());
+  await dialog("Edit event", () => event("Standup").click(), async (d) => {
+    await d.getByRole("button", { name: named("Delete") }).click();
+    const scope = p.getByRole("dialog", { name: named("Delete repeating event") });
+    await scope.waitFor();
+    await check("repeating event scope dialog");
+    await scope.getByRole("button", { name: named("Cancel") }).click();
+    await scope.waitFor({ state: "detached" });
+  });
   await dialog("Lunch", () => event("Lunch").click());
   await dialog("Settings", () => p.getByRole("button", { name: named("Settings") }).click());
   await dialog("Keyboard shortcuts", () => p.getByRole("button", { name: named("Keyboard shortcuts") }).click());
@@ -269,7 +278,9 @@ test("every string on every view and dialog comes from the catalog", async () =>
     for (const text of texts) {
       // Time zone names (IANA ids, shown with spaces for underscores) are data too.
       if (/^\s*([A-Z][A-Za-z_ -]*(\/[A-Za-z0-9_ +-]+)+|UTC)\s*$/.test(text)) continue;
-      let rest = text.replace(/⟦[^⟧]*⟧/g, " ");
+      // Messages nest (one filled into another): drop the innermost until none are left.
+      let rest = text;
+      for (let prev = ""; prev !== rest; ) [prev, rest] = [rest, rest.replace(/⟦[^⟦⟧]*⟧/g, " ")];
       for (const data of DATA) rest = rest.split(data).join(" ");
       if (/[A-Za-z]/.test(rest)) found.add(`${where}: ${JSON.stringify(text)}`);
     }
