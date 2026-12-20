@@ -1,9 +1,10 @@
-import { and, ilike, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
+import { and, eq, exists, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { eventAccess, type Calendars } from "./calendars.ts";
+import type { Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
-import { eventExceptions, events } from "./db/schema.ts";
+import { eventExceptions, eventGuests, events, users } from "./db/schema.ts";
 import { fromJson, toMaster } from "./events.ts";
+import { invitationsOf, levelOf, type GuestResponse } from "./guests.ts";
 import { starts, type EventException, type Occurrence } from "./occurrences.ts";
 import type { Master } from "./series.ts";
 import type { User } from "./sessions.ts";
@@ -31,11 +32,11 @@ export function queryWords(query: string): string[] {
 }
 
 /**
- * What a search looks in for one event (or occurrence). Guests (#14) go
- * here too, and in `wordInRow` below.
+ * What a search looks in for one event (or occurrence): its text and the
+ * usernames of the guests the User may see (as `wordInRow` below).
  */
-function searchableText(fields: { title: string; location: string; description: string }): string {
-  return [fields.title, fields.location, fields.description].join("\n").toLowerCase();
+function searchableText(fields: { title: string; location: string; description: string }, guests: string[] = []): string {
+  return [fields.title, fields.location, fields.description, ...guests].join("\n").toLowerCase();
 }
 
 function matches(text: string, words: string[]): boolean {
@@ -45,7 +46,14 @@ function matches(text: string, words: string[]): boolean {
 /** The SQL that keeps rows which may contain `word` (the same fields as `searchableText`). */
 function wordInRow(word: string): SQL {
   const pattern = `%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-  return or(ilike(events.title, pattern), ilike(events.location, pattern), ilike(events.description, pattern))!;
+  return or(
+    ilike(events.title, pattern),
+    ilike(events.location, pattern),
+    ilike(events.description, pattern),
+    exists(
+      sql`(select 1 from ${eventGuests} join ${users} on ${users.sub} = ${eventGuests.sub} where ${eventGuests.eventId} = ${events.id} and ${users.username} ilike ${pattern})`,
+    ),
+  )!;
 }
 
 /**
@@ -120,33 +128,59 @@ export function createSearch(db: NodePgDatabase, clock: Clock, calendars: Calend
     return byEvent;
   }
 
+  async function guestNamesOf(ids: string[]): Promise<Map<string, { sub: string; username: string }[]>> {
+    const byEvent = new Map<string, { sub: string; username: string }[]>();
+    if (ids.length === 0) return byEvent;
+    const rows = await db
+      .select({ eventId: eventGuests.eventId, sub: users.sub, username: users.username })
+      .from(eventGuests)
+      .innerJoin(users, eq(users.sub, eventGuests.sub))
+      .where(inArray(eventGuests.eventId, ids));
+    for (const { eventId, ...person } of rows) byEvent.set(eventId, [...(byEvent.get(eventId) ?? []), person]);
+    return byEvent;
+  }
+
   return {
     async search(user, query) {
       const words = queryWords(query);
       const roles = await calendars.roles(user);
-      if (words.length === 0 || roles.size === 0) return [];
+      // Hidden (declined) invitations are out of the User's views, and so out of search.
+      const invitations = new Map([...(await invitationsOf(db, user.sub))].filter(([, g]) => !g.hidden));
+      if (words.length === 0 || (roles.size === 0 && invitations.size === 0)) return [];
       const now = clock.now();
-      const found = (o: Shown) =>
-        // Busy blocks are never found: finding one would tell what it says.
-        eventAccess(roles.get(o.calendarId)!, o.visibility) !== "busy" && matches(searchableText(o), words);
       const ended = (o: Shown) => endOf(o, user.timeZone) <= now.getTime();
-      // One-off events are narrowed down by the database; a repeating
-      // event's exceptions may say anything, so every series is read.
+      // The User's calendars' events and those they're invited to. One-off
+      // events are narrowed down by the database; a repeating event's
+      // exceptions may say anything, so every series is read.
+      const visibleTo = [
+        ...(roles.size > 0 ? [inArray(events.calendarId, [...roles.keys()])] : []),
+        ...(invitations.size > 0 ? [inArray(events.id, [...invitations.keys()])] : []),
+      ];
       const rows = await db
         .select()
         .from(events)
-        .where(
-          and(
-            inArray(events.calendarId, [...roles.keys()]),
-            or(and(isNull(events.rrule), ...words.map(wordInRow)), isNotNull(events.rrule)),
-          ),
-        );
+        .where(and(or(...visibleTo), or(and(isNull(events.rrule), ...words.map(wordInRow)), isNotNull(events.rrule))));
       const exceptions = await exceptionsOf(rows.filter((r) => r.rrule).map((r) => r.id));
+      const guestNames = await guestNamesOf(rows.map((r) => r.id));
+      const home = invitations.size > 0 ? (await calendars.defaultFor(user))?.id : undefined;
       const results: Occurrence[] = [];
       for (const row of rows) {
         const master = toMaster(row);
+        const invitation = invitations.get(row.id) ?? null;
+        const levelFor = (o: Shown) => levelOf(roles.get(o.calendarId) ?? null, invitation, o.visibility);
+        // Guests see the other guests only if the organizer lets them.
+        const names = (guestNames.get(row.id) ?? []).filter((g) => levelFor(master) !== "guest" || row.guestsSeeGuests || g.sub === user.sub);
+        const found = (o: Shown) => {
+          // Busy blocks are never found: finding one would tell what it says.
+          const level = levelFor(o);
+          return level !== null && level !== "busy" && matches(searchableText(o, names.map((g) => g.username)), words);
+        };
         const shown = master.rrule ? seriesResult(master, exceptions.get(master.id) ?? [], found, ended, now) : found(master) ? master : null;
-        if (shown) results.push(toOccurrence(shown));
+        if (!shown) continue;
+        if (levelFor(shown) === "guest") {
+          // Invitations show on the guest's own default calendar.
+          if (home) results.push({ ...toOccurrence(shown), calendarId: home, invitation: { response: invitation!.response as GuestResponse } });
+        } else results.push(toOccurrence(shown));
       }
       return inSearchOrder(results, now, user.timeZone).slice(0, MAX_RESULTS);
     },

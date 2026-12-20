@@ -297,6 +297,25 @@ test("splitting a repeating event at an occurrence keeps the guests and their an
   ]);
 });
 
+test("search finds the events a User is invited to, and events by their guests' names", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const cy = await signedIn("cy");
+  const planning = await createEvent(ana, { visibility: "private", guests: ["ben", "cy"], guestPermissions: { seeGuests: false } });
+  const search = async (person: Person, q: string) =>
+    JSON.parse((await api(person, "GET", `/search?${new URLSearchParams({ q })}`)).body).results as Record<string, unknown>[];
+
+  expect(await search(ben, "planning")).toEqual([
+    expect.objectContaining({ eventId: planning.id, calendarId: await defaultCalendar(ben), invitation: { response: "needsAction" } }),
+  ]);
+  expect((await search(ana, "cy")).map((r) => r.eventId)).toEqual([planning.id]);
+  // Ben may not see the guest list, so Cy's name doesn't find it for him.
+  expect(await search(ben, "cy")).toEqual([]);
+
+  await respond(ben, planning.id, { response: "declined", hidden: true });
+  expect(await search(ben, "planning")).toEqual([]);
+});
+
 test("a proposal for a repeating event names one occurrence, and accepting moves only that one", async () => {
   const ana = await signedIn("ana");
   const ben = await signedIn("ben");
