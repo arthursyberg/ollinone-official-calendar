@@ -1052,6 +1052,99 @@ button:disabled {
   cursor: ns-resize;
 }
 
+/* Invitations: unanswered ones are outlined, declined ones struck through. */
+[data-response="needsAction"].event,
+[data-response="needsAction"].all-day-event {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 6px, rgb(255 255 255 / 0.35) 6px 12px);
+  outline: 2px dashed rgb(255 255 255 / 0.8);
+  outline-offset: -3px;
+}
+
+[data-response="needsAction"].chip,
+[data-response="needsAction"].agenda-event {
+  font-style: italic;
+}
+
+[data-response="declined"].event,
+[data-response="declined"].all-day-event,
+[data-response="declined"].chip,
+[data-response="declined"].agenda-event {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+[data-response="tentative"].event,
+[data-response="tentative"].all-day-event {
+  opacity: 0.85;
+}
+
+.event-dialog .guests,
+.event-dialog .guest-permissions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.event-dialog .guests h3,
+.event-dialog .guest-permissions legend {
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+}
+
+.guest-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.guest-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.guest-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.guest-response {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.guest-list .proposal {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.guest-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rsvp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rsvp [aria-pressed="true"] {
+  font-weight: 600;
+  outline: 2px solid currentColor;
+
 /* Quick add (QuickAdd.tsx): a field in the header with its preview below. */
 .quick-add {
   position: relative;

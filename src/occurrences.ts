@@ -81,6 +81,8 @@ export interface Occurrence {
   originalStart?: Date;
   /** Set when the User may see only that the time is busy (sharing); title, location and eventId are blank. */
   busyOnly?: true;
+  /** Set when the User is invited (a guest): shown on their default calendar, with their answer. */
+  invitation?: { response: "needsAction" | "accepted" | "declined" | "tentative" };
 }
 
 /**

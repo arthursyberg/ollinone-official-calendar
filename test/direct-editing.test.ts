@@ -108,7 +108,8 @@ test("an editor of a shared calendar can move their event into it and back out",
 
   const into = await api(ben, "PATCH", `/events/${event.id}`, { calendarId: team });
   expect(into.status).toBe(200);
-  expect(await read(ana, event.id)).toEqual({ ...event, calendarId: team });
+  // The organizer is the owner of the calendar the event is in.
+  expect(await read(ana, event.id)).toEqual({ ...event, calendarId: team, organizer: { sub: expect.any(String), username: "ana" } });
 
   const back = await api(ben, "PATCH", `/events/${event.id}`, { calendarId: event.calendarId });
   expect(back.status).toBe(200);

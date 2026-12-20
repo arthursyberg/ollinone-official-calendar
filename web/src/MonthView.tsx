@@ -1,5 +1,5 @@
 import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { canEditEvents, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditOccurrence, invitationNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { atMinutes, dayOfWeek, formatDate, formatDay, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
 import { t } from "./i18n.ts";
@@ -75,7 +75,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                 {taskProps && <DayTasks date={date} {...taskProps} />}
                 {shown.map((o) => {
                   const title = o.title || t("event.noTitle");
-                  const editable = canEditEvents(calendars.get(o.calendarId));
+                  const editable = canEditOccurrence(o, calendars);
                   const start = new Date(o.start);
                   const time = o.allDay || start < day ? "" : formatTime(start);
                   const when = o.allDay ? t("event.allDayLower") : t("event.range", { start: formatTime(start), end: formatTime(new Date(o.end)) });
@@ -86,7 +86,8 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                       className="chip"
                       data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
-                      aria-label={[title, when, o.location].filter(Boolean).join(", ")}
+                      data-response={o.invitation?.response}
+                      aria-label={[title, when, o.location, invitationNote(o)].filter(Boolean).join(", ")}
                       onClick={() => onOpen(o)}
                       onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
