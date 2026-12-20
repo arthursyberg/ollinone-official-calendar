@@ -28,7 +28,8 @@ export interface Sessions {
   end(cookie: string | undefined): Promise<void>;
   /**
    * Erases the User (User Deletion): their People record, every session, and
-   * through ON DELETE CASCADE their calendars with all events. Events they
+   * through ON DELETE CASCADE their calendars with all events, settings and
+   * tasks. Events they
    * created in others' calendars stay, with `created_by` null.
    */
   eraseUser(sub: string): Promise<void>;
