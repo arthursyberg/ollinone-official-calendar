@@ -359,6 +359,7 @@ export function App({ boot }: { boot: Boot }) {
           onDelete={dialog.kind === "edit" ? remove : undefined}
           onDuplicate={dialog.kind === "edit" ? duplicate : undefined}
           onClose={() => setDialog(null)}
+          me={boot.user.sub}
         />
       )}
     </div>

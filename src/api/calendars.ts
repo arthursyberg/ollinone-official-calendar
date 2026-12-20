@@ -12,8 +12,10 @@ const FORBIDDEN = { error: "forbidden" } as const;
  * and those shared with them (sharing itself: `src/api/shares.ts`).
  *
  * Calendar JSON: `{ id, name, color, description, isDefault, hidden, role,
- * owner: { sub, username } }`, `color` as `#rrggbb`, `role`
- * `owner|editor|viewer|freebusy`. `GET /` lists them in the User's order.
+ * owner: { sub, username } | null }`, `color` as `#rrggbb`, `role`
+ * `owner|editor|viewer|freebusy`; `owner` is null ("deleted user") for a
+ * calendar whose owner was erased with no editor to pass it to, which
+ * nobody can manage or edit. `GET /` lists them in the User's order.
  * `POST /` takes `{ name, color?, description? }` and answers 201 (the new
  * calendar goes last). `PATCH /:id` takes any of `{ name, color,
  * description, hidden, isDefault: true }`: `hidden` is the User's own

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiError, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
+import { ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
 import { fromLocalInput, toLocalInput } from "./dates.ts";
 
 export type DialogTarget = { kind: "new"; start: Date; end: Date } | { kind: "edit"; event: CalendarEvent };
@@ -14,10 +14,12 @@ interface Props {
   /** Copies the saved event (not unsaved changes in the dialog). */
   onDuplicate?(): Promise<void>;
   onClose(): void;
+  /** The signed-in User's sub: an event someone else created says who. */
+  me?: string;
 }
 
 /** Creates or edits one event: title, time, calendar, location, description, busy/free, visibility. */
-export function EventDialog({ target, calendars, onSave, onDelete, onDuplicate, onClose }: Props) {
+export function EventDialog({ target, calendars, onSave, onDelete, onDuplicate, onClose, me }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const initial = target.kind === "edit" ? target.event : null;
@@ -138,6 +140,7 @@ export function EventDialog({ target, calendars, onSave, onDelete, onDuplicate, 
             </select>
           </label>
         </div>
+        {initial && initial.createdBy?.sub !== me && <p className="hint">Created by {personName(initial.createdBy)}</p>}
         {error && (
           <p className="error" role="alert">
             {error}

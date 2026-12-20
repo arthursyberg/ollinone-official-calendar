@@ -13,7 +13,7 @@ export interface Change {
 
 /** The fields that put an event back as it was, calendar included. */
 function stored(event: CalendarEvent): EventInput {
-  const { id: _id, ...fields } = event;
+  const { id: _id, createdBy: _createdBy, ...fields } = event;
   return fields;
 }
 

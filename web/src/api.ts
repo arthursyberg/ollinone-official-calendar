@@ -13,7 +13,13 @@ export interface CalendarInfo {
   /** Hidden from this User's views. */
   hidden: boolean;
   role: Role;
-  owner: Person;
+  /** Null once the owner was erased and no editor took it over ("deleted user"). */
+  owner: Person | null;
+}
+
+/** What to show for someone who may have been erased (User Deletion). */
+export function personName(person: Person | null | undefined): string {
+  return person ? person.username : "deleted user";
 }
 
 export type SharedRole = "editor" | "viewer" | "freebusy";
@@ -58,6 +64,8 @@ export interface CalendarEvent {
   description: string;
   showAs: ShowAs;
   visibility: Visibility;
+  /** Who created it; null once they were erased ("deleted user"). */
+  createdBy: Person | null;
 }
 
 export interface Occurrence {

@@ -2,7 +2,7 @@ import { and, eq, gt, inArray, lt } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
-import { events } from "./db/schema.ts";
+import { events, users } from "./db/schema.ts";
 import { expandOccurrences, type EventRecord, type Occurrence, type OccurrenceRange } from "./occurrences.ts";
 import type { User } from "./sessions.ts";
 import { canonicalTimeZone, parseInstant } from "./time.ts";
@@ -36,14 +36,16 @@ export const VISIBILITIES = ["default", "public", "private"] as const;
 
 export interface Event extends EventRecord {
   description: string;
+  /** Who created it; null once that User is erased ("deleted user"). */
+  createdBy: { sub: string; username: string } | null;
 }
 
 /** A new event; without `calendarId` it goes to the User's default calendar. */
-export interface NewEvent extends Omit<Event, "id" | "calendarId"> {
+export interface NewEvent extends Omit<Event, "id" | "calendarId" | "createdBy"> {
   calendarId?: string;
 }
 
-export type EventChanges = Partial<Omit<Event, "id">>;
+export type EventChanges = Partial<Omit<Event, "id" | "createdBy">>;
 
 const MAX = { title: 1000, location: 1000, description: 20_000 };
 
@@ -110,6 +112,14 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
 }
 
 export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars): Events {
+  /** The full event, with its creator's current username. */
+  async function withCreator(row: typeof events.$inferSelect, tx: NodePgDatabase = db): Promise<Event> {
+    const [creator] = row.createdBy
+      ? await tx.select({ sub: users.sub, username: users.username }).from(users).where(eq(users.sub, row.createdBy))
+      : [];
+    return { ...toEvent(row), createdBy: creator ?? null };
+  }
+
   /** The event's row and what the User may do with it; null if they may not read its details. */
   async function visible(user: User, id: string) {
     if (!isUuid(id)) return null;
@@ -144,12 +154,12 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           updatedAt: now,
         })
         .returning();
-      return toEvent(row!);
+      return { ...toEvent(row!), createdBy: { sub: user.sub, username: user.username } };
     },
 
     async get(user, id) {
       const found = await visible(user, id);
-      return found ? toEvent(found.row) : null;
+      return found ? withCreator(found.row) : null;
     },
 
     async update(user, id, changes) {
@@ -184,13 +194,14 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           })
           .where(eq(events.id, id))
           .returning();
-        return toEvent(row!);
+        return withCreator(row!, tx);
       });
     },
 
     async duplicate(user, id) {
       const found = await visible(user, id);
       if (!found) return "not-found";
+      // The copy is the duplicating User's: create records them as its creator.
       const { id: _id, calendarId, ...fields } = toEvent(found.row);
       return self.create(user, { ...fields, calendarId });
     },
@@ -231,7 +242,7 @@ function busyBlock(o: Occurrence): Occurrence {
   return { ...o, eventId: "", title: "", location: "", showAs: "busy", visibility: "private", busyOnly: true };
 }
 
-function toEvent(row: typeof events.$inferSelect): Event {
+function toEvent(row: typeof events.$inferSelect): Omit<Event, "createdBy"> {
   return {
     id: row.id,
     calendarId: row.calendarId,
