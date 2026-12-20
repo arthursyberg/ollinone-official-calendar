@@ -119,8 +119,9 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn)
 
     async eraseUser(sub) {
       // Sessions and calendars go with the User (ON DELETE CASCADE), all in
-      // this one statement. Sharing will need rules here (see the spec's
-      // User Deletion rules): shared calendars must not simply cascade.
+      // this one statement, as do shares with and by them. TODO (User
+      // Deletion for shared calendars): calendars they shared must survive,
+      // passing to their longest-standing editor, not simply cascade.
       await db.delete(users).where(eq(users.sub, sub));
     },
   };
