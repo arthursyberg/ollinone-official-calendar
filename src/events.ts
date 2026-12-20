@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, lt } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { isUuid, type Calendars, type Role } from "./calendars.ts";
+import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { events } from "./db/schema.ts";
 import { expandOccurrences, type EventRecord, type Occurrence, type OccurrenceRange } from "./occurrences.ts";
@@ -13,16 +13,21 @@ import { canonicalTimeZone, parseInstant } from "./time.ts";
  * calendar or event the User can't see is "not found".
  */
 export interface Events {
-  create(user: User, input: NewEvent): Promise<Event | "not-found">;
+  /** "forbidden" if the User sees the calendar but may not add to it. */
+  create(user: User, input: NewEvent): Promise<Event | "not-found" | "forbidden">;
+  /** Null unless the User may read the event's details. */
   get(user: User, id: string): Promise<Event | null>;
   /**
-   * Applies `changes`; "invalid" if the result would end before it starts.
-   * A `calendarId` moves the event, which needs edit access to both calendars.
+   * Applies `changes`; "invalid" if the result would end before it starts,
+   * "forbidden" if the User may only read it. A `calendarId` moves the
+   * event, which needs edit access to both calendars ("not-found" if the
+   * User can't see the target, "forbidden" if they may only read it).
    */
-  update(user: User, id: string, changes: EventChanges): Promise<Event | "not-found" | "invalid">;
-  /** A new event copying every field of the event, in the same calendar. */
-  duplicate(user: User, id: string): Promise<Event | "not-found">;
-  remove(user: User, id: string): Promise<boolean>;
+  update(user: User, id: string, changes: EventChanges): Promise<Event | "not-found" | "forbidden" | "invalid">;
+  /** A new event copying every field of the event, in the same calendar (which the User must be able to edit). */
+  duplicate(user: User, id: string): Promise<Event | "not-found" | "forbidden">;
+  remove(user: User, id: string): Promise<"deleted" | "not-found" | "forbidden">;
+  /** What the User may see in the range; events they may only see as busy come as busy blocks (see `busyBlock`). */
   occurrences(user: User, range: OccurrenceRange): Promise<Occurrence[]>;
 }
 
@@ -105,18 +110,22 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
 }
 
 export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars): Events {
-  /** The event's row, if the User may see it. */
+  /** The event's row and what the User may do with it; null if they may not read its details. */
   async function visible(user: User, id: string) {
     if (!isUuid(id)) return null;
     const [row] = await db.select().from(events).where(eq(events.id, id));
-    if (!row || !(await calendars.access(user, row.calendarId))) return null;
-    return row;
+    const role = row && (await calendars.access(user, row.calendarId));
+    if (!row || !role) return null;
+    const may = eventAccess(role, row.visibility as Event["visibility"]);
+    return may === "busy" ? null : { row, may };
   }
 
   const self: Events = {
     async create(user, input) {
       const calendarId = input.calendarId ?? (await calendars.defaultFor(user))?.id;
-      if (!calendarId || !(await calendars.access(user, calendarId))) return "not-found";
+      const role = calendarId && (await calendars.access(user, calendarId));
+      if (!calendarId || !role) return "not-found";
+      if (eventAccess(role, input.visibility) !== "edit") return "forbidden";
       const now = clock.now();
       const [row] = await db
         .insert(events)
@@ -139,15 +148,19 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     },
 
     async get(user, id) {
-      const row = await visible(user, id);
-      return row ? toEvent(row) : null;
+      const found = await visible(user, id);
+      return found ? toEvent(found.row) : null;
     },
 
     async update(user, id, changes) {
-      const row = await visible(user, id);
-      if (!row) return "not-found";
-      if (changes.calendarId !== undefined && changes.calendarId !== row.calendarId) {
-        if (!canEdit(await calendars.access(user, changes.calendarId))) return "not-found";
+      const found = await visible(user, id);
+      if (!found) return "not-found";
+      if (found.may !== "edit") return "forbidden";
+      if (changes.calendarId !== undefined && changes.calendarId !== found.row.calendarId) {
+        const target = await calendars.access(user, changes.calendarId);
+        if (!target) return "not-found";
+        const visibility = changes.visibility ?? (found.row.visibility as Event["visibility"]);
+        if (eventAccess(target, visibility) !== "edit") return "forbidden";
       }
       return db.transaction(async (tx) => {
         const [locked] = await tx.select().from(events).where(eq(events.id, id)).for("update");
@@ -176,34 +189,46 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     },
 
     async duplicate(user, id) {
-      const row = await visible(user, id);
-      if (!row) return "not-found";
-      const { id: _id, calendarId, ...fields } = toEvent(row);
+      const found = await visible(user, id);
+      if (!found) return "not-found";
+      const { id: _id, calendarId, ...fields } = toEvent(found.row);
       return self.create(user, { ...fields, calendarId });
     },
 
     async remove(user, id) {
-      if (!(await visible(user, id))) return false;
+      const found = await visible(user, id);
+      if (!found) return "not-found";
+      if (found.may !== "edit") return "forbidden";
       const deleted = await db.delete(events).where(eq(events.id, id)).returning({ id: events.id });
-      return deleted.length > 0;
+      return deleted.length > 0 ? "deleted" : "not-found";
     },
 
     async occurrences(user, range) {
-      const ids = await calendars.visibleIds(user);
-      if (ids.length === 0) return [];
+      const roles = await calendars.roles(user);
+      if (roles.size === 0) return [];
       const rows = await db
         .select()
         .from(events)
-        .where(and(inArray(events.calendarId, ids), lt(events.startsAt, range.end), gt(events.endsAt, range.start)));
-      return expandOccurrences(rows.map(toEvent), range);
+        .where(and(inArray(events.calendarId, [...roles.keys()]), lt(events.startsAt, range.end), gt(events.endsAt, range.start)));
+      const busyOnly = new Set<string>();
+      const shown = rows.map(toEvent).filter((event) => {
+        if (eventAccess(roles.get(event.calendarId)!, event.visibility) !== "busy") return true;
+        busyOnly.add(event.id);
+        return event.showAs === "busy";
+      });
+      return expandOccurrences(shown, range).map((o) => (busyOnly.has(o.eventId) ? busyBlock(o) : o));
     },
   };
   return self;
 }
 
-/** Whether a role may change a calendar's events (sharing adds roles that can't). */
-function canEdit(role: Role | null): boolean {
-  return role === "owner";
+/**
+ * An occurrence as someone who may only see it as busy gets it: its time
+ * and calendar, no title, location or event id (which would tie
+ * occurrences together), marked `busyOnly`.
+ */
+function busyBlock(o: Occurrence): Occurrence {
+  return { ...o, eventId: "", title: "", location: "", showAs: "busy", visibility: "private", busyOnly: true };
 }
 
 function toEvent(row: typeof events.$inferSelect): Event {

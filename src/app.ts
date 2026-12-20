@@ -3,6 +3,9 @@ import { Hono } from "hono";
 import type pg from "pg";
 import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
+import { peopleRoutes } from "./api/people.ts";
+import { settingsRoutes } from "./api/settings.ts";
+import { shareRoutes } from "./api/shares.ts";
 import { authRoutes, requireSession, type AuthDeps, type AuthEnv } from "./auth.ts";
 import { createCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
@@ -10,8 +13,10 @@ import type { Config } from "./config.ts";
 import { createEvents } from "./events.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { noticeRoutes } from "./notices.ts";
+import { createPeople } from "./people.ts";
 import { homePage } from "./pages.ts";
 import { createSessions } from "./sessions.ts";
+import { createSettings } from "./settings.ts";
 import { createWebApp } from "./web-app.ts";
 
 export interface AppDeps {
@@ -27,6 +32,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const sessions = createSessions(db, deps.clock, hub);
   const calendars = createCalendars(db, deps.clock);
   const events = createEvents(db, deps.clock, calendars);
+  const settings = createSettings(db);
   const web = createWebApp();
   const app = new Hono<AuthEnv>();
 
@@ -79,7 +85,10 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
     return c.json({ sub, username });
   });
   app.route("/api/calendars", calendarRoutes({ calendars }));
+  app.route("/api/calendars", shareRoutes({ calendars }));
+  app.route("/api/people", peopleRoutes({ people: createPeople(db) }));
   app.route("/api", eventRoutes({ events }));
+  app.route("/api/settings", settingsRoutes({ settings }));
 
   return app;
 }

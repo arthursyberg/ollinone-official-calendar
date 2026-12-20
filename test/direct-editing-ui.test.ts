@@ -1,5 +1,5 @@
 import type { Browser as Chromium, Locator, Page } from "playwright";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
@@ -12,7 +12,16 @@ import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
 //
 // Determinism: pointer gestures go through `drag`, which grabs a point
 // inside the visible event and moves in small steps; results are awaited
-// through the API (`expect.poll`), never with fixed sleeps.
+// through the API (`eventually`), never with fixed sleeps. Timeouts are
+// generous because these run beside other browser tests on a busy machine:
+// `expect.poll`'s own 1 s default fails there.
+
+vi.setConfig({ testTimeout: 60_000 });
+
+/** Polls until the expectation holds, for up to 15 s. */
+function eventually<T>(fn: () => T | Promise<T>) {
+  return expect.poll(fn, { timeout: 15_000, interval: 50 });
+}
 
 let chromium: Chromium;
 let hub: StandInHub;
@@ -128,7 +137,7 @@ test("dragging an event in the week view moves it to another day and time, keepi
 
   await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-18", time: "13:15" });
 
-  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-18T11:15:00.000Z");
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-18T11:15:00.000Z");
   expect(await readEvent(id)).toMatchObject({ end: "2026-06-18T12:45:00.000Z" });
   const block = (await eventBlock("Review").boundingBox())!;
   const thursday = (await day("2026-06-18").boundingBox())!;
@@ -153,7 +162,7 @@ test("dragging an event's bottom edge in the week view changes when it ends", as
 
   await dragBottomEdge("Workshop", { date: "2026-06-17", time: "11:30" });
 
-  await expect.poll(async () => (await readEvent(id))?.end).toBe("2026-06-17T09:30:00.000Z");
+  await eventually(async () => (await readEvent(id))?.end).toBe("2026-06-17T09:30:00.000Z");
   expect(await readEvent(id)).toMatchObject({ start: "2026-06-17T07:00:00.000Z" });
 });
 
@@ -164,8 +173,71 @@ test("an event can't be resized to end before it starts: it keeps 15 minutes", a
 
   await dragBottomEdge("Workshop", { date: "2026-06-17", time: "08:00" });
 
-  await expect.poll(async () => (await readEvent(id))?.end).toBe("2026-06-17T07:15:00.000Z");
+  await eventually(async () => (await readEvent(id))?.end).toBe("2026-06-17T07:15:00.000Z");
   expect(await readEvent(id)).toMatchObject({ start: "2026-06-17T07:00:00.000Z" });
+});
+
+test("in the day view, dragging moves an event to another time and its edge resizes it", async () => {
+  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
+  await page.goto(`${calendar.config.appUrl}/?view=day&date=2026-06-16`);
+  await eventBlock("Review").waitFor();
+
+  await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-16", time: "14:30" });
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-16T12:30:00.000Z");
+  expect(await readEvent(id)).toMatchObject({ end: "2026-06-16T13:30:00.000Z" });
+
+  await dragBottomEdge("Review", { date: "2026-06-16", time: "16:00" });
+  await eventually(async () => (await readEvent(id))?.end).toBe("2026-06-16T14:00:00.000Z");
+  expect(await readEvent(id)).toMatchObject({ start: "2026-06-16T12:30:00.000Z" });
+});
+
+test("in the month view, dragging an event to another day moves it there at the same times", async () => {
+  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
+  await page.goto(`${calendar.config.appUrl}/?view=month&date=2026-06-16`);
+  const chip = eventBlock("Review");
+  await chip.waitFor();
+  const from = (await chip.boundingBox())!;
+  const target = (await day("2026-06-25").boundingBox())!;
+
+  await drag(
+    { x: from.x + from.width / 2, y: from.y + from.height / 2 },
+    { x: target.x + target.width / 2, y: target.y + target.height - 8 },
+  );
+
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-25T08:00:00.000Z");
+  expect(await readEvent(id)).toMatchObject({ end: "2026-06-25T09:30:00.000Z" });
+  // Neither opened the event nor started a new one.
+  expect(await page.getByRole("dialog").count()).toBe(0);
+});
+
+test("events in a calendar the User only views can't be dragged", async () => {
+  hub.addUser("ben");
+  const ben = calendar.browser();
+  await signIn(calendar, hub, ben, "ben");
+  const team = JSON.parse((await ben.json("POST", `${calendar.config.appUrl}/api/calendars`, { name: "Team" })).body) as { id: string };
+  expect((await ben.json("POST", `${calendar.config.appUrl}/api/calendars/${team.id}/shares`, { username: "ana", role: "viewer" })).status).toBe(200);
+  const res = await ben.json("POST", `${calendar.config.appUrl}/api/events`, {
+    title: "Offsite",
+    calendarId: team.id,
+    start: "2026-06-16T10:00:00+02:00",
+    end: "2026-06-16T11:00:00+02:00",
+    timeZone: ZONE,
+  });
+  const { id } = JSON.parse(res.body) as { id: string };
+  await openWeek();
+  await eventBlock("Offsite").waitFor();
+
+  await dragEvent("Offsite", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-17", time: "12:00" });
+
+  // A drag would have drawn it on Wednesday while the pointer moved (and
+  // kept it there until saved); it stayed put, and nothing was tried.
+  const block = (await eventBlock("Offsite").boundingBox())!;
+  const tuesday = (await day("2026-06-16").boundingBox())!;
+  expect(block.x).toBeGreaterThanOrEqual(tuesday.x - 1);
+  expect(block.x + block.width).toBeLessThanOrEqual(tuesday.x + tuesday.width + 1);
+  expect(await page.getByRole("status", { includeHidden: true }).textContent()).toBe("");
+  const read = JSON.parse((await ben.json("GET", `${calendar.config.appUrl}/api/events/${id}`)).body);
+  expect(read.start).toBe("2026-06-16T08:00:00.000Z");
 });
 
 test("clicking an event still opens it", async () => {
@@ -184,7 +256,7 @@ test("Duplicate in the event dialog makes a copy and opens it", async () => {
 
   await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Duplicate" }).click();
 
-  await expect.poll(async () => (await week()).length).toBe(2);
+  await eventually(async () => (await week()).length).toBe(2);
   const [a, b] = await week();
   expect(a).toMatchObject({ title: "Stand-up", location: "Room 1", start: "2026-06-16T07:00:00.000Z" });
   expect(b).toMatchObject({ title: "Stand-up", location: "Room 1", start: "2026-06-16T07:00:00.000Z" });
@@ -193,7 +265,7 @@ test("Duplicate in the event dialog makes a copy and opens it", async () => {
   const dialog = page.getByRole("dialog", { name: "Edit event" });
   await dialog.getByLabel("Title").fill("Retro");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect.poll(async () => (await week()).map((e) => e.title)).toEqual(["Retro", "Stand-up"]);
+  await eventually(async () => (await week()).map((e) => e.title)).toEqual(["Retro", "Stand-up"]);
 });
 
 test("undo removes a duplicate", async () => {
@@ -202,12 +274,12 @@ test("undo removes a duplicate", async () => {
   await eventBlock("Stand-up").click();
   const dialog = page.getByRole("dialog", { name: "Edit event" });
   await dialog.getByRole("button", { name: "Duplicate" }).click();
-  await expect.poll(async () => (await week()).length).toBe(2);
+  await eventually(async () => (await week()).length).toBe(2);
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
   await undoButton().click();
 
-  await expect.poll(async () => (await week()).length).toBe(1);
+  await eventually(async () => (await week()).length).toBe(1);
 });
 
 test("the event dialog moves an event to another calendar, and undo moves it back", async () => {
@@ -220,15 +292,14 @@ test("the event dialog moves an event to another calendar, and undo moves it bac
   await dialog.getByLabel("Calendar").selectOption({ label: "Work" });
   await dialog.getByRole("button", { name: "Save" }).click();
 
-  await expect.poll(async () => (await readEvent(id))?.calendarId).toBe(work.id);
+  await eventually(async () => (await readEvent(id))?.calendarId).toBe(work.id);
   // Drawn in the new calendar's color.
-  await expect
-    .poll(() => eventBlock("Stand-up").getAttribute("style"))
+  await eventually(() => eventBlock("Stand-up").getAttribute("style"))
     .toMatch(/background: rgb\(11, 128, 67\)/);
 
   await undoButton().click();
 
-  await expect.poll(async () => (await readEvent(id))?.calendarId).toBe(personal);
+  await eventually(async () => (await readEvent(id))?.calendarId).toBe(personal);
 });
 
 test("a new event can be put in a chosen calendar", async () => {
@@ -240,7 +311,7 @@ test("a new event can be put in a chosen calendar", async () => {
   await dialog.getByLabel("Calendar").selectOption({ label: "Work" });
   await dialog.getByRole("button", { name: "Save" }).click();
 
-  await expect.poll(async () => (await week()).map((e) => e.calendarId)).toEqual([work.id]);
+  await eventually(async () => (await week()).map((e) => e.calendarId)).toEqual([work.id]);
 });
 
 /** The Undo button in the status bar after a change. */
@@ -253,13 +324,13 @@ test("undo puts a dragged event back", async () => {
   await openWeek();
   await eventBlock("Review").waitFor();
   await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-18", time: "13:15" });
-  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-18T11:15:00.000Z");
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-18T11:15:00.000Z");
 
   await undoButton().click();
 
-  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-16T08:00:00.000Z");
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-16T08:00:00.000Z");
   expect(await readEvent(id)).toMatchObject({ end: "2026-06-16T09:30:00.000Z" });
-  await expect.poll(() => undoButton().count()).toBe(0);
+  await eventually(() => undoButton().count()).toBe(0);
 });
 
 test("undo removes an event just created", async () => {
@@ -268,12 +339,12 @@ test("undo removes an event just created", async () => {
   const dialog = page.getByRole("dialog", { name: "New event" });
   await dialog.getByLabel("Title").fill("Dentist");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect.poll(async () => (await week()).map((e) => e.title)).toEqual(["Dentist"]);
+  await eventually(async () => (await week()).map((e) => e.title)).toEqual(["Dentist"]);
 
   await undoButton().click();
 
-  await expect.poll(async () => (await week()).length).toBe(0);
-  await expect.poll(() => eventBlock("Dentist").count()).toBe(0);
+  await eventually(async () => (await week()).length).toBe(0);
+  await eventually(() => eventBlock("Dentist").count()).toBe(0);
 });
 
 test("undo reverts an edit made in the dialog", async () => {
@@ -284,11 +355,11 @@ test("undo reverts an edit made in the dialog", async () => {
   await dialog.getByLabel("Title").fill("Planning");
   await dialog.getByLabel("Location").fill("Room 4");
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect.poll(async () => (await readEvent(id))?.title).toBe("Planning");
+  await eventually(async () => (await readEvent(id))?.title).toBe("Planning");
 
   await undoButton().click();
 
-  await expect.poll(async () => (await readEvent(id))?.title).toBe("Stand-up");
+  await eventually(async () => (await readEvent(id))?.title).toBe("Stand-up");
   expect(await readEvent(id)).toMatchObject({ location: "Room 1" });
   await eventBlock("Stand-up").waitFor();
 });
@@ -298,11 +369,11 @@ test("undo brings back a deleted event", async () => {
   await openWeek();
   await eventBlock("Stand-up").click();
   await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Delete" }).click();
-  await expect.poll(async () => (await week()).length).toBe(0);
+  await eventually(async () => (await week()).length).toBe(0);
 
   await undoButton().click();
 
-  await expect.poll(async () => (await week()).length).toBe(1);
+  await eventually(async () => (await week()).length).toBe(1);
   expect(await week()).toMatchObject([
     { title: "Stand-up", location: "Room 1", start: "2026-06-16T07:00:00.000Z", end: "2026-06-16T07:30:00.000Z" },
   ]);
@@ -314,12 +385,12 @@ test("Ctrl+Z undoes the last change, and only the last one", async () => {
   await openWeek();
   await eventBlock("Review").waitFor();
   await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-16", time: "12:00" });
-  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-16T10:00:00.000Z");
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-16T10:00:00.000Z");
   await dragEvent("Review", { date: "2026-06-16", time: "12:00" }, { date: "2026-06-17", time: "12:00" });
-  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-17T10:00:00.000Z");
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-17T10:00:00.000Z");
 
   await page.keyboard.press("Control+z");
 
-  await expect.poll(async () => (await readEvent(id))?.start).toBe("2026-06-16T10:00:00.000Z");
-  await expect.poll(() => undoButton().count()).toBe(0);
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-16T10:00:00.000Z");
+  await eventually(() => undoButton().count()).toBe(0);
 });
