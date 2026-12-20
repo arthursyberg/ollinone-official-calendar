@@ -90,7 +90,8 @@ export interface CalendarView {
   /** Hidden from this User's views (their preference, not the calendar's). */
   hidden: boolean;
   role: Role;
-  owner: { sub: string; username: string };
+  /** Null for a calendar whose owner was erased and that had no editor to pass to ("deleted user"). */
+  owner: { sub: string; username: string } | null;
 }
 
 export interface NewCalendar {
@@ -179,15 +180,16 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
         ownerUsername: owner.username,
       })
       .from(calendars)
-      .innerJoin(owner, eq(owner.sub, calendars.ownerSub))
+      .leftJoin(owner, eq(owner.sub, calendars.ownerSub))
       .leftJoin(myShare, and(eq(myShare.calendarId, calendars.id), eq(myShare.sub, user.sub)))
       .leftJoin(calendarPreferences, and(eq(calendarPreferences.calendarId, calendars.id), eq(calendarPreferences.sub, user.sub)))
       .where(and(or(mine, sql`${myShare.sub} is not null`), calendarId === undefined ? undefined : eq(calendars.id, calendarId)))
       .orderBy(
         // Positioned first; then own calendars (default first), then shared ones, oldest first.
         sql`${calendarPreferences.position} asc nulls last`,
-        sql`(${mine}) desc`,
-        sql`(${mine} and ${calendars.isDefault}) desc`,
+        // (Coalesced: an ownerless calendar makes `mine` null, which sorts first.)
+        sql`coalesce(${mine}, false) desc`,
+        sql`coalesce(${mine} and ${calendars.isDefault}, false) desc`,
         sql`coalesce(${myShare.createdAt}, ${calendars.createdAt}) asc`,
         asc(calendars.id),
       );
@@ -206,7 +208,7 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
       isDefault: isOwner && c.isDefault,
       hidden: row.hidden ?? false,
       role: isOwner ? "owner" : (row.role as SharedRole),
-      owner: { sub: c.ownerSub, username: row.ownerUsername },
+      owner: c.ownerSub && row.ownerUsername !== null ? { sub: c.ownerSub, username: row.ownerUsername } : null,
     };
   }
 
@@ -408,6 +410,9 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
       if (!mine) return "not-found";
       if (!canManage(mine) && sub !== user.sub) return "forbidden";
       return db.transaction(async (tx) => {
+        // One unshare per calendar at a time, so the last two members of an
+        // ownerless calendar leaving at once can't each see the other stay.
+        await tx.select({ id: calendars.id }).from(calendars).where(eq(calendars.id, calendarId)).for("update");
         const removed = await tx
           .delete(calendarShares)
           .where(and(eq(calendarShares.calendarId, calendarId), eq(calendarShares.sub, sub)))
@@ -417,6 +422,11 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
         await tx
           .delete(calendarPreferences)
           .where(and(eq(calendarPreferences.calendarId, calendarId), eq(calendarPreferences.sub, sub)));
+        // An ownerless calendar (its owner erased) goes once its last member leaves.
+        await tx.execute(sql`
+          delete from ${calendars}
+          where ${calendars.id} = ${calendarId} and ${calendars.ownerSub} is null
+            and not exists (select 1 from ${calendarShares} where ${calendarShares.calendarId} = ${calendarId})`);
         return "removed";
       });
     },
@@ -439,6 +449,41 @@ export function createCalendars(db: NodePgDatabase, clock: Clock): Calendars {
       return new Map((await visible(user)).map((r) => [r.calendar.id, view(user, r).role]));
     },
   };
+}
+
+/**
+ * User Deletion's part for calendars, inside the erasing transaction and
+ * before the User's row goes: each calendar of theirs that is shared passes
+ * to its longest-standing editor (shared with earliest), or with none is
+ * left without an owner, read-only for the rest. Unshared ones are left to
+ * go with the User (ON DELETE CASCADE).
+ */
+export async function passOnSharedCalendars(tx: NodePgDatabase, sub: string): Promise<void> {
+  const owned = await tx
+    .select({ id: calendars.id })
+    .from(calendars)
+    .where(eq(calendars.ownerSub, sub))
+    .orderBy(asc(calendars.id))
+    .for("update");
+  for (const { id } of owned) {
+    const members = await tx
+      .select({ sub: calendarShares.sub, role: calendarShares.role })
+      .from(calendarShares)
+      .where(eq(calendarShares.calendarId, id))
+      .orderBy(asc(calendarShares.createdAt), asc(calendarShares.sub))
+      .for("update");
+    if (members.length === 0) continue;
+    const heir = members.find((m) => m.role === "editor");
+    if (heir) {
+      // The owner is never listed among the shares.
+      await tx.delete(calendarShares).where(and(eq(calendarShares.calendarId, id), eq(calendarShares.sub, heir.sub)));
+    }
+    // The heir keeps their own default; an ownerless calendar is nobody's.
+    await tx
+      .update(calendars)
+      .set({ ownerSub: heir?.sub ?? null, isDefault: false })
+      .where(eq(calendars.id, id));
+  }
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
