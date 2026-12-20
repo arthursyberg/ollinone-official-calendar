@@ -2,7 +2,7 @@
 // to write a new migration into drizzle/, and raise `dataVersion` in
 // apps/calendar/ollinone.yaml if the data's shape changed.
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 /** Hub Users who have opened Calendar, keyed by the Hub's `sub` (never the username). */
 export const users = pgTable("users", {
@@ -151,12 +151,38 @@ export const events = pgTable(
     showAs: text("show_as").notNull().default("busy"),
     /** `default`, `public` or `private`. */
     visibility: text("visibility").notNull().default("default"),
+    /**
+     * For a repeating event, its iCalendar RRULE without `RRULE:` (such as
+     * `FREQ=WEEKLY;BYDAY=MO,WE`), expanded from the start in `time_zone`'s
+     * wall clock (see `src/recurrence.ts`). Null for a one-off event.
+     */
+    rrule: text("rrule"),
     /** Who created it; null once that User is erased ("deleted user"). */
     createdBy: text("created_by").references(() => users.sub, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
   },
   (t) => [index("events_calendar_starts_idx").on(t.calendarId, t.startsAt)],
+);
+
+/**
+ * Exceptions to a repeating event, each naming one occurrence by its
+ * original start (as the rule generates it; 00:00 UTC of the date for an
+ * all-day event): either cancelled (an iCalendar EXDATE) or changed (an
+ * override: `changes` holds only the fields that differ from the series,
+ * times as ISO strings).
+ */
+export const eventExceptions = pgTable(
+  "event_exceptions",
+  {
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    originalStart: timestamp("original_start", { withTimezone: true }).notNull(),
+    cancelled: boolean("cancelled").notNull().default(false),
+    changes: jsonb("changes").notNull().default({}),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.originalStart] })],
 );
 
 /**
