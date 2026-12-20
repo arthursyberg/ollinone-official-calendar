@@ -57,7 +57,7 @@ async function defaultCalendarId(browser: Browser): Promise<string> {
 }
 
 test("an event created without a calendar lands in the default calendar with sensible defaults", async () => {
-  const { browser } = await signedIn("ana");
+  const { sub, browser } = await signedIn("ana");
 
   const event = await create(browser);
 
@@ -72,6 +72,7 @@ test("an event created without a calendar lands in the default calendar with sen
     description: "",
     showAs: "busy",
     visibility: "default",
+    createdBy: { sub, username: "ana" },
   });
 });
 
