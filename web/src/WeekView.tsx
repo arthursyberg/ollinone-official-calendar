@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { CalendarInfo, Occurrence } from "./api.ts";
-import { addDays, atMinutes, formatTime, isoDate, MINUTES_PER_DAY, minutesInto } from "./dates.ts";
+import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
+import { addDays, atMinutes, formatTime, formatTimeIn, isoDate, MINUTES_PER_DAY, minutesInto, zoneAbbreviation } from "./dates.ts";
 import { layoutDay } from "./layout.ts";
 
 const HOUR_PX = 48;
@@ -9,7 +9,14 @@ const CLICK_MINUTES = 60;
 const DRAG_THRESHOLD_PX = 4;
 
 interface Props {
-  weekStart: Date;
+  /** The day columns, in order (one for the day view, the week's shown days, or the custom view's). */
+  days: Date[];
+  /** The grid's accessible name. */
+  label: string;
+  settings: ViewSettings;
+  /** The zone the grid shows (the browser's, for now). */
+  timeZone: string;
+  now: Date;
   occurrences: Occurrence[];
   calendars: Map<string, CalendarInfo>;
   /** The User dragged (or clicked) out a new event's time. */
@@ -27,18 +34,27 @@ interface Draft {
 }
 
 /**
- * Seven day columns of 24 hours. Drag across a column to create an event;
- * click an event to open it. Overlapping events sit side by side.
+ * Day columns of 24 hours, for the day, week and custom views. Drag across
+ * a column to create an event; click an event to open it. Overlapping
+ * events sit side by side. Time outside the User's working hours is
+ * shaded, a line marks the current time, and the User's second time zone
+ * gets its own column of hours.
  */
-export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }: Props) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
 
   useEffect(() => {
-    // Start the day at 7:00 rather than midnight.
-    if (scroller.current) scroller.current.scrollTop = 7 * HOUR_PX;
-  }, []);
+    // Start an hour before the working day rather than at midnight.
+    const start = Math.max(0, hhmmMinutes(settings.workingHours.start) - 60);
+    if (scroller.current) scroller.current.scrollTop = (start / 60) * HOUR_PX;
+  }, [settings.workingHours.start]);
+
+  const second = settings.secondTimeZone;
+  const gutters = second ? 2 : 1;
+  const columns = { gridTemplateColumns: `repeat(${gutters}, 56px) repeat(${days.length}, 1fr)` };
+  const first = days[0]!;
+  const hours = Array.from({ length: 23 }, (_, i) => atMinutes(first, (i + 1) * 60));
 
   function minutesAt(e: ReactPointerEvent<HTMLElement>, round: (n: number) => number): number {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -71,9 +87,10 @@ export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }
   }
 
   return (
-    <div className="week" role="grid" aria-label={`Week of ${weekStart.toLocaleDateString(undefined, { dateStyle: "long" })}`}>
-      <div className="week-head" role="row">
-        <div className="gutter" />
+    <div className="week" role="grid" aria-label={label} data-view>
+      <div className="week-head" role="row" style={columns}>
+        {second && <div className="gutter zone">{zoneAbbreviation(first, second)}</div>}
+        <div className="gutter zone">{second && zoneAbbreviation(first, timeZone)}</div>
         {days.map((day) => (
           <div key={isoDate(day)} className="day-head" role="columnheader">
             <span className="weekday">{day.toLocaleDateString(undefined, { weekday: "short" })}</span>
@@ -82,11 +99,20 @@ export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }
         ))}
       </div>
       <div className="week-body" ref={scroller}>
-        <div className="week-grid" role="row" style={{ height: 24 * HOUR_PX }}>
-          <div className="gutter">
-            {Array.from({ length: 23 }, (_, i) => (
+        <div className="week-grid" role="row" style={{ ...columns, height: 24 * HOUR_PX }}>
+          {second && (
+            <div className="gutter second" role="rowheader" aria-label={second}>
+              {hours.map((hour, i) => (
+                <span key={i} className="hour-label" style={{ top: (i + 1) * HOUR_PX }}>
+                  {formatTimeIn(hour, second)}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="gutter" role="rowheader" aria-label={timeZone}>
+            {hours.map((hour, i) => (
               <span key={i} className="hour-label" style={{ top: (i + 1) * HOUR_PX }}>
-                {formatTime(atMinutes(weekStart, (i + 1) * 60))}
+                {formatTime(hour)}
               </span>
             ))}
           </div>
@@ -108,6 +134,9 @@ export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }
                 onPointerUp={() => onPointerUp(day)}
                 onPointerCancel={() => setDraft(null)}
               >
+                {offHours(day, settings).map(([top, bottom]) => (
+                  <div key={top} className="off-hours" aria-hidden style={{ top: pct(top), height: pct(bottom - top) }} />
+                ))}
                 {layoutDay(segments).map(({ item, column, columns }) => {
                   const o = item.occurrence;
                   const title = o.title || "(No title)";
@@ -133,6 +162,7 @@ export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }
                     </button>
                   );
                 })}
+                {isoDate(now) === date && <div className="now-line" aria-hidden style={{ top: pct(minutesInto(day, now)) }} />}
                 {draft?.date === date && (
                   <div className="draft" aria-hidden style={{ top: pct(draft.start), height: pct(draft.end - draft.start) }}>
                     {formatTime(atMinutes(day, draft.start))} – {formatTime(atMinutes(day, draft.end))}
@@ -145,6 +175,19 @@ export function WeekView({ weekStart, occurrences, calendars, onCreate, onOpen }
       </div>
     </div>
   );
+}
+
+/** The spans of `day` (minutes from midnight) outside the User's working hours. */
+function offHours(day: Date, settings: ViewSettings): [number, number][] {
+  if (!settings.workingHours.days.includes(day.getDay())) return [[0, MINUTES_PER_DAY]];
+  const start = hhmmMinutes(settings.workingHours.start);
+  const end = hhmmMinutes(settings.workingHours.end);
+  return ([[0, start], [end, MINUTES_PER_DAY]] as [number, number][]).filter(([top, bottom]) => bottom > top);
+}
+
+export function hhmmMinutes(value: string): number {
+  const [h, m] = value.split(":").map(Number);
+  return h! * 60 + m!;
 }
 
 function pct(minutes: number): string {

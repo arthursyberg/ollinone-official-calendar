@@ -121,3 +121,24 @@ export const events = pgTable(
   },
   (t) => [index("events_calendar_starts_idx").on(t.calendarId, t.startsAt)],
 );
+
+/**
+ * How a User likes their views laid out. No row means the defaults (see
+ * `src/settings.ts`). `weekStart` and `workingDays` count days as
+ * JavaScript does: 0 is Sunday. Working hours are minutes since midnight,
+ * `workEnd` up to 1440 (midnight).
+ */
+export const viewSettings = pgTable("view_settings", {
+  sub: text("sub")
+    .primaryKey()
+    .references(() => users.sub, { onDelete: "cascade" }),
+  weekStart: integer("week_start").notNull(),
+  showWeekends: boolean("show_weekends").notNull(),
+  workStart: integer("work_start").notNull(),
+  workEnd: integer("work_end").notNull(),
+  workingDays: integer("working_days").array().notNull(),
+  /** An IANA zone shown alongside the grid, or null for none. */
+  secondTimeZone: text("second_time_zone"),
+  /** How many days the custom view shows. */
+  customDays: integer("custom_days").notNull(),
+});
