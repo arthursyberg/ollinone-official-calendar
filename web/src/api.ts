@@ -101,6 +101,21 @@ export interface ViewSettings {
   customDays: number;
 }
 
+/** A to-do (src/tasks.ts on the server). Due date and time float with the User: no time zone. */
+export interface Task {
+  id: string;
+  title: string;
+  notes: string;
+  /** `YYYY-MM-DD`, or null. */
+  dueDate: string | null;
+  /** `HH:MM`, only with a date. */
+  dueTime: string | null;
+  completed: boolean;
+  completedAt: string | null;
+}
+
+export type TaskInput = Partial<Pick<Task, "title" | "notes" | "dueDate" | "dueTime" | "completed">>;
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -161,4 +176,10 @@ export const api = {
   people: (q: string) => call<{ people: Person[] }>("GET", `/people?${new URLSearchParams({ q })}`).then((r) => r.people),
   settings: () => call<ViewSettings>("GET", "/settings"),
   updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
+  /** Every task, or with `from`/`to` (`YYYY-MM-DD`, half-open) only those due then. */
+  tasks: (due?: { from: string; to: string }) =>
+    call<{ tasks: Task[] }>("GET", `/tasks${due ? `?${new URLSearchParams(due)}` : ""}`).then((r) => r.tasks),
+  createTask: (input: TaskInput) => call<Task>("POST", "/tasks", input),
+  updateTask: (id: string, changes: TaskInput) => call<Task>("PATCH", `/tasks/${encodeURIComponent(id)}`, changes),
+  deleteTask: (id: string) => call<void>("DELETE", `/tasks/${encodeURIComponent(id)}`),
 };
