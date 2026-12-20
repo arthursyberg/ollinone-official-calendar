@@ -39,6 +39,8 @@ export interface Occurrence {
   location: string;
   showAs: "busy" | "free";
   visibility: "default" | "public" | "private";
+  /** Set when the User may see only that the time is busy (sharing); title, location and eventId are blank. */
+  busyOnly?: true;
 }
 
 /**
