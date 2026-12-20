@@ -1,5 +1,5 @@
 import type { Browser as Chromium, Locator, Page } from "playwright";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
@@ -15,8 +15,6 @@ import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
 // through the API (`eventually`), never with fixed sleeps. Timeouts are
 // generous because these run beside other browser tests on a busy machine:
 // `expect.poll`'s own 1 s default fails there.
-
-vi.setConfig({ testTimeout: 60_000 });
 
 /** Polls until the expectation holds, for up to 15 s. */
 function eventually<T>(fn: () => T | Promise<T>) {
