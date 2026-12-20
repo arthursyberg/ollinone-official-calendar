@@ -2,7 +2,9 @@
  * Date helpers for the views. Everything shows in one time zone, the
  * User's (`setTimeZone`, from their setting; the browser's until then), not
  * the browser's: a `Date` here is always an instant, and "local" below
- * means the wall clock in that zone. Weeks start Monday.
+ * means the wall clock in that zone. Days of the week count as `Date#getDay`
+ * does: 0 is Sunday. Use these rather than `Date`'s local methods or
+ * `toLocale*` without `timeZone`, which follow the browser's zone.
  */
 
 export const MINUTES_PER_DAY = 24 * 60;
@@ -89,11 +91,66 @@ export function addDays(date: Date, days: number): Date {
   return fromWall(w.year, w.month, w.day + days, w.hour, w.minute);
 }
 
-/** Monday 00:00 of the week holding `date`. */
-export function startOfWeek(date: Date): Date {
+/** 00:00 on the first day of the week holding `date`; weeks start on `weekStart` (0 is Sunday, 1 Monday). */
+export function startOfWeek(date: Date, weekStart = 1): Date {
   const w = wall(date);
-  const weekday = new Date(Date.UTC(w.year, w.month - 1, w.day)).getUTCDay();
-  return fromWall(w.year, w.month, w.day - ((weekday + 6) % 7));
+  return fromWall(w.year, w.month, w.day - ((dayOfWeek(date) - weekStart + 7) % 7));
+}
+
+/** Local midnight of `day` (1–31) in month `month` (0 is January, overflow rolls on) of `year`. */
+export function dateOn(year: number, month: number, day = 1): Date {
+  return fromWall(year, month + 1, day);
+}
+
+export function startOfMonth(date: Date): Date {
+  const w = wall(date);
+  return fromWall(w.year, w.month, 1);
+}
+
+/** The same day `months` later, clamped to the month's last day (31 January + 1 → 28 February). */
+export function addMonths(date: Date, months: number): Date {
+  const w = wall(date);
+  const first = new Date(Date.UTC(w.year, w.month - 1 + months, 1));
+  const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return fromWall(first.getUTCFullYear(), first.getUTCMonth() + 1, Math.min(w.day, last));
+}
+
+/** The local day of the week, as `Date#getDay` counts: 0 is Sunday. */
+export function dayOfWeek(date: Date): number {
+  const w = wall(date);
+  return new Date(Date.UTC(w.year, w.month - 1, w.day)).getUTCDay();
+}
+
+/** The local month, 0 for January. */
+export function monthOf(date: Date): number {
+  return wall(date).month - 1;
+}
+
+export function yearOf(date: Date): number {
+  return wall(date).year;
+}
+
+/** Saturday or Sunday. */
+export function isWeekend(date: Date): boolean {
+  const day = dayOfWeek(date);
+  return day === 0 || day === 6;
+}
+
+/** The name of a day of the week (0 is Sunday), in the browser's language. */
+export function weekdayName(day: number, style: "long" | "short" | "narrow" = "long"): string {
+  // 4 January 2026 is a Sunday.
+  return new Date(Date.UTC(2026, 0, 4 + day, 12)).toLocaleDateString(undefined, { weekday: style, timeZone: "UTC" });
+}
+
+/** A time as the clock shows it in another zone. */
+export function formatTimeIn(date: Date, timeZone: string): string {
+  return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone });
+}
+
+/** The zone's short name at `date` (`CEST`, `GMT-4`). */
+export function zoneAbbreviation(date: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: "short" }).formatToParts(date);
+  return parts.find((p) => p.type === "timeZoneName")?.value ?? timeZone;
 }
 
 /** `YYYY-MM-DD` of the local date. */
@@ -156,7 +213,11 @@ export function formatTime(date: Date): string {
   return date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: zone });
 }
 
-export function formatDate(date: Date, options: Intl.DateTimeFormatOptions): string {
+/** The local date for people; by default `16 June 2026`, an accessible name for a day. */
+export function formatDate(
+  date: Date,
+  options: Intl.DateTimeFormatOptions = { day: "numeric", month: "long", year: "numeric" },
+): string {
   return date.toLocaleDateString(undefined, { ...options, timeZone: zone });
 }
 

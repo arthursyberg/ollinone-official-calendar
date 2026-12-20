@@ -1,69 +1,126 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence } from "./api.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AgendaView } from "./AgendaView.tsx";
+import { api, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type ViewSettings } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
-import { addDays, formatDate, isoDate, parseIsoDate, setTimeZone, startOfWeek, timeZones } from "./dates.ts";
+import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
+import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
+import { MiniMonth } from "./MiniMonth.tsx";
+import { MonthView } from "./MonthView.tsx";
+import { SettingsDialog } from "./SettingsDialog.tsx";
+import { SharedCalendarDialog } from "./SharedCalendarDialog.tsx";
+import { parseView, periodName, step, viewName, viewRange, VIEWS, viewTitle, type ViewKind } from "./views.ts";
 import { WeekView } from "./WeekView.tsx";
+import { YearView } from "./YearView.tsx";
 
 export interface Boot {
   user: { sub: string; username: string; timeZone: string };
 }
 
-/** The date shown, from `?date=YYYY-MM-DD` (today, in the User's zone, without one). */
-function dateFromUrl(): string {
-  const date = new URLSearchParams(window.location.search).get("date");
-  return date && parseIsoDate(date) ? date : isoDate(new Date());
+/** How often the now line moves. */
+const TICK_MS = 30_000;
+
+/**
+ * The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of
+ * today, in the User's zone, without them). The date stays `YYYY-MM-DD` so
+ * a change of zone keeps the same day.
+ */
+function placeFromUrl(): { view: ViewKind; date: string } {
+  const params = new URLSearchParams(window.location.search);
+  const date = params.get("date");
+  return { view: parseView(params.get("view")), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
 }
 
 export function App({ boot }: { boot: Boot }) {
-  // Everything shows in the User's zone; the date helpers read it, so it
-  // is set before any child renders.
+  // Everything shows in the User's zone. The date helpers read it, so it
+  // is set here, before any child renders.
   const [timeZone, setZone] = useState(boot.user.timeZone);
   setTimeZone(timeZone);
   const zones = useMemo(() => timeZones(timeZone), [timeZone]);
-  const [date, setDate] = useState(dateFromUrl);
-  const weekStart = useMemo(() => startOfWeek(parseIsoDate(date)!), [date, timeZone]);
+  const [place, setPlace] = useState(placeFromUrl);
+  const view = place.view;
+  // Local midnight of that day depends on the zone.
+  const date = useMemo(() => parseIsoDate(place.date)!, [place.date, timeZone]);
+  const [now, setNow] = useState(() => new Date());
+  const [settings, setSettings] = useState<ViewSettings | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /** The User's calendars, in their order. */
   const [calendarList, setCalendarList] = useState<CalendarInfo[]>([]);
   const calendars = useMemo(() => new Map(calendarList.map((c) => [c.id, c])), [calendarList]);
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [calendarDialog, setCalendarDialog] = useState<CalendarDialogTarget | null>(null);
+  /** An event shown read-only (the User views its shared calendar). */
+  const [details, setDetails] = useState<CalendarEvent | null>(null);
 
   const reloadCalendars = useCallback(async () => setCalendarList(await api.calendars()), []);
 
   useEffect(() => {
     reloadCalendars();
+    api.settings().then(setSettings);
   }, [reloadCalendars]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+
+  const range = useMemo(() => (settings ? viewRange(view, date, settings) : null), [view, date, settings]);
+  const rangeStart = range?.start.getTime();
+  const rangeEnd = range?.end.getTime();
 
   // Hidden calendars' events stay loaded and are filtered out here, so
   // showing a calendar again needs no request.
   const shown = useMemo(() => occurrences.filter((o) => calendars.get(o.calendarId)?.hidden === false), [occurrences, calendars]);
 
+  const latest = useRef(0);
   const reload = useCallback(async () => {
-    setOccurrences(await api.occurrences(weekStart, addDays(weekStart, 7), timeZone));
-  }, [weekStart, timeZone]);
+    if (rangeStart === undefined || rangeEnd === undefined) return;
+    // Paging quickly can answer out of order: keep only the newest request's answer.
+    const request = ++latest.current;
+    const result = await api.occurrences(new Date(rangeStart), new Date(rangeEnd), timeZone);
+    if (request === latest.current) setOccurrences(result);
+  }, [rangeStart, rangeEnd, timeZone]);
 
   useEffect(() => {
     reload();
   }, [reload]);
 
   useEffect(() => {
-    const onPop = () => setDate(dateFromUrl());
+    const onPop = () => setPlace(placeFromUrl());
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  function goTo(date: Date) {
+  function goTo(next: Date, nextView: ViewKind = view) {
     const url = new URL(window.location.href);
-    url.searchParams.set("date", isoDate(date));
+    url.searchParams.set("view", nextView);
+    url.searchParams.set("date", isoDate(next));
     window.history.pushState(null, "", url);
-    setDate(isoDate(date));
+    setPlace({ view: nextView, date: isoDate(next) });
   }
 
   async function open(occurrence: Occurrence) {
-    setDialog({ kind: "edit", event: await api.event(occurrence.eventId) });
+    if (occurrence.busyOnly) return;
+    const event = await api.event(occurrence.eventId);
+    // Viewers of a shared calendar read events; only owners and editors change them.
+    if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
+    else setDialog({ kind: "edit", event });
+  }
+
+  async function saveSharedColor(color: string) {
+    if (calendarDialog?.kind !== "edit") return;
+    await api.updateCalendar(calendarDialog.calendar.id, { color });
+    setCalendarDialog(null);
+    await reloadCalendars();
+  }
+
+  async function leaveCalendar() {
+    if (calendarDialog?.kind !== "edit") return;
+    await api.unshare(calendarDialog.calendar.id, boot.user.sub);
+    setCalendarDialog(null);
+    await Promise.all([reloadCalendars(), reload()]);
   }
 
   async function save(fields: EventInput) {
@@ -79,6 +136,16 @@ export function App({ boot }: { boot: Boot }) {
     await api.deleteEvent(dialog.event.id);
     setDialog(null);
     await reload();
+  }
+
+  async function changeTimeZone(zone: string) {
+    const me = await api.updateMe({ timeZone: zone });
+    setZone(me.timeZone);
+  }
+
+  async function saveSettings(changes: ViewSettings) {
+    setSettings(await api.updateSettings(changes));
+    setSettingsOpen(false);
   }
 
   async function toggleCalendar(calendar: CalendarInfo, show: boolean) {
@@ -119,12 +186,9 @@ export function App({ boot }: { boot: Boot }) {
     await Promise.all([reloadCalendars(), reload()]);
   }
 
-  async function changeTimeZone(zone: string) {
-    const me = await api.updateMe({ timeZone: zone });
-    setZone(me.timeZone);
-  }
-
-  const monthLabel = formatDate(addDays(weekStart, 3), { month: "long", year: "numeric" });
+  const openDay = (day: Date) => goTo(day, "day");
+  const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
+  const period = settings ? periodName(view, settings) : "";
 
   return (
     <div className="app">
@@ -133,16 +197,28 @@ export function App({ boot }: { boot: Boot }) {
           <button type="button" onClick={() => goTo(new Date())}>
             Today
           </button>
-          <button type="button" aria-label="Previous week" onClick={() => goTo(addDays(weekStart, -7))}>
+          <button type="button" aria-label={`Previous ${period}`} disabled={!settings} onClick={() => goTo(step(view, date, -1, settings!))}>
             ‹
           </button>
-          <button type="button" aria-label="Next week" onClick={() => goTo(addDays(weekStart, 7))}>
+          <button type="button" aria-label={`Next ${period}`} disabled={!settings} onClick={() => goTo(step(view, date, 1, settings!))}>
             ›
           </button>
-          <h1>{monthLabel}</h1>
+          <h1>{range ? viewTitle(view, date, range) : ""}</h1>
         </div>
+        {settings && (
+          <div className="views" role="group" aria-label="View">
+            {VIEWS.map((v) => (
+              <button key={v} type="button" aria-pressed={v === view} onClick={() => goTo(date, v)}>
+                {viewName(v, settings)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="account">
           <ZoneSelect label="Time zone" zones={zones} value={timeZone} onChange={changeTimeZone} />
+          <button type="button" onClick={() => setSettingsOpen(true)} disabled={!settings}>
+            Settings
+          </button>
           <span className="username">{boot.user.username}</span>
           <form method="post" action="/auth/sign-out">
             <button type="submit">Sign out</button>
@@ -150,24 +226,64 @@ export function App({ boot }: { boot: Boot }) {
         </div>
       </header>
       <div className="body">
-        <CalendarList
-          calendars={calendarList}
-          onToggle={toggleCalendar}
-          onMove={moveCalendar}
-          onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
-          onNew={() => setCalendarDialog({ kind: "new" })}
-        />
-        <main>
-          <WeekView
-            weekStart={weekStart}
-            occurrences={shown}
-            calendars={calendars}
-            onCreate={(start, end) => setDialog({ kind: "new", start, end })}
-            onOpen={open}
+        <aside className="sidebar">
+          {settings && <MiniMonth date={date} weekStart={settings.weekStart} today={now} onPick={(d) => goTo(d)} />}
+          <CalendarList
+            calendars={calendarList}
+            onToggle={toggleCalendar}
+            onMove={moveCalendar}
+            onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
+            onNew={() => setCalendarDialog({ kind: "new" })}
           />
+        </aside>
+        <main>
+          {settings && range && (view === "day" || view === "week" || view === "custom") && (
+            <WeekView
+              key={view}
+              days={range.days}
+              label={viewTitle(view, date, range)}
+              settings={settings}
+              timeZone={timeZone}
+              now={now}
+              occurrences={shown}
+              calendars={calendars}
+              onCreate={create}
+              onOpen={open}
+            />
+          )}
+          {settings && range && view === "month" && (
+            <MonthView
+              days={range.days}
+              month={date}
+              settings={settings}
+              now={now}
+              occurrences={shown}
+              calendars={calendars}
+              onOpenDay={openDay}
+              onOpen={open}
+              onCreate={create}
+            />
+          )}
+          {settings && view === "year" && (
+            <YearView year={yearOf(date)} settings={settings} now={now} occurrences={shown} onOpenDay={openDay} />
+          )}
+          {range && view === "agenda" && (
+            <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} />
+          )}
         </main>
       </div>
-      {calendarDialog && (
+      {settingsOpen && settings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setSettingsOpen(false)} />}
+      {calendarDialog?.kind === "edit" && calendarDialog.calendar.role !== "owner" && (
+        <SharedCalendarDialog
+          key={calendarDialog.calendar.id}
+          calendar={calendarDialog.calendar}
+          onSave={saveSharedColor}
+          onLeave={leaveCalendar}
+          onClose={() => setCalendarDialog(null)}
+        />
+      )}
+      {details && <EventDetails key={details.id} event={details} calendar={calendars.get(details.calendarId)} onClose={() => setDetails(null)} />}
+      {calendarDialog && (calendarDialog.kind === "new" || calendarDialog.calendar.role === "owner") && (
         <CalendarDialog
           key={calendarDialog.kind === "edit" ? calendarDialog.calendar.id : "new"}
           target={calendarDialog}

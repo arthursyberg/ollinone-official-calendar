@@ -55,8 +55,9 @@ export const signIns = pgTable("sign_ins", {
 });
 
 /**
- * Calendars. For now each belongs to one User; sharing comes later. One
- * calendar per owner is the default, where new events land.
+ * Calendars. Each belongs to one User (its owner), who may share it with
+ * others (`calendar_shares`). One calendar per owner is the default, where
+ * new events land.
  */
 export const calendars = pgTable(
   "calendars",
@@ -95,8 +96,30 @@ export const calendarPreferences = pgTable(
       .references(() => calendars.id, { onDelete: "cascade" }),
     position: integer("position"),
     hidden: boolean("hidden").notNull().default(false),
+    /** The User's own color for a calendar shared with them (`#rrggbb`); null means the calendar's. */
+    color: text("color"),
   },
   (t) => [primaryKey({ columns: [t.sub, t.calendarId] }), index("calendar_preferences_calendar_idx").on(t.calendarId)],
+);
+
+/**
+ * Who else a calendar is shared with, and as what: `editor` (manages its
+ * events), `viewer` (sees them; private ones only as busy) or `freebusy`
+ * (sees busy blocks only). The owner is never listed here.
+ */
+export const calendarShares = pgTable(
+  "calendar_shares",
+  {
+    calendarId: uuid("calendar_id")
+      .notNull()
+      .references(() => calendars.id, { onDelete: "cascade" }),
+    sub: text("sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    role: text("role").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.calendarId, t.sub] }), index("calendar_shares_sub_idx").on(t.sub)],
 );
 
 /**
@@ -135,3 +158,24 @@ export const events = pgTable(
   },
   (t) => [index("events_calendar_starts_idx").on(t.calendarId, t.startsAt)],
 );
+
+/**
+ * How a User likes their views laid out. No row means the defaults (see
+ * `src/settings.ts`). `weekStart` and `workingDays` count days as
+ * JavaScript does: 0 is Sunday. Working hours are minutes since midnight,
+ * `workEnd` up to 1440 (midnight).
+ */
+export const viewSettings = pgTable("view_settings", {
+  sub: text("sub")
+    .primaryKey()
+    .references(() => users.sub, { onDelete: "cascade" }),
+  weekStart: integer("week_start").notNull(),
+  showWeekends: boolean("show_weekends").notNull(),
+  workStart: integer("work_start").notNull(),
+  workEnd: integer("work_end").notNull(),
+  workingDays: integer("working_days").array().notNull(),
+  /** An IANA zone shown alongside the grid, or null for none. */
+  secondTimeZone: text("second_time_zone"),
+  /** How many days the custom view shows. */
+  customDays: integer("custom_days").notNull(),
+});

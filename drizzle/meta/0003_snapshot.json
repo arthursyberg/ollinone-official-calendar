@@ -1,5 +1,5 @@
 {
-  "id": "3fe634ac-8cc6-4249-9a29-a1e67d5134f1",
+  "id": "a7d6ee66-d97c-4699-b3d6-7957a21b037d",
   "prevId": "352e7ac9-b97c-4a39-9aab-b8df06f96e16",
   "version": "7",
   "dialect": "postgresql",
@@ -237,19 +237,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "end_time_zone": {
-          "name": "end_time_zone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "all_day": {
-          "name": "all_day",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
         },
         "location": {
           "name": "location",
@@ -493,12 +480,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "time_zone": {
-          "name": "time_zone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -508,6 +489,81 @@
       },
       "indexes": {},
       "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.view_settings": {
+      "name": "view_settings",
+      "schema": "",
+      "columns": {
+        "sub": {
+          "name": "sub",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "week_start": {
+          "name": "week_start",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "show_weekends": {
+          "name": "show_weekends",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "work_start": {
+          "name": "work_start",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "work_end": {
+          "name": "work_end",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "working_days": {
+          "name": "working_days",
+          "type": "integer[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "second_time_zone": {
+          "name": "second_time_zone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "custom_days": {
+          "name": "custom_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "view_settings_sub_users_sub_fk": {
+          "name": "view_settings_sub_users_sub_fk",
+          "tableFrom": "view_settings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "sub"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},

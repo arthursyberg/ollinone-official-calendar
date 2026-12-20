@@ -5,7 +5,7 @@
  * events of 24 hours or more cover the local dates they touch.
  */
 import type { Occurrence } from "./api.ts";
-import { addDaysToIso, isoDate } from "./dates.ts";
+import { addDays, addDaysToIso, isoDate } from "./dates.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -18,6 +18,20 @@ export function isBanner(o: Occurrence): boolean {
 export function datesOf(o: Occurrence): { from: string; until: string } {
   if (o.allDay) return { from: o.start, until: addDaysToIso(o.end, -1) };
   return { from: isoDate(new Date(o.start)), until: isoDate(new Date(new Date(o.end).getTime() - 1)) };
+}
+
+/** Whether `o` happens on the local day that starts at `day` (for lists of days: month, agenda, year). */
+export function occursOn(o: Occurrence, day: Date): boolean {
+  if (o.allDay) {
+    const date = isoDate(day);
+    return o.start <= date && date < o.end;
+  }
+  return new Date(o.start) < addDays(day, 1) && new Date(o.end) > day;
+}
+
+/** All-day events first, then by start: the order lists of a day's events use. */
+export function byStart(a: Occurrence, b: Occurrence): number {
+  return Number(b.allDay) - Number(a.allDay) || a.start.localeCompare(b.start);
 }
 
 export interface Bar {
