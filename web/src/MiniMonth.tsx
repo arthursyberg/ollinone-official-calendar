@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { addMonths, startOfMonth } from "./dates.ts";
+import { addMonths, formatDate, startOfMonth } from "./dates.ts";
 import { MonthTable } from "./MonthTable.tsx";
 
 interface Props {
@@ -18,7 +18,7 @@ export function MiniMonth({ date, weekStart, today, onPick }: Props) {
   return (
     <section className="mini-month" aria-label="Mini calendar">
       <div className="mini-head">
-        <h2>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2>
+        <h2>{formatDate(month, { month: "long", year: "numeric" })}</h2>
         <button type="button" className="icon" aria-label="Show previous month" onClick={() => setMonth(addMonths(month, -1))}>
           ‹
         </button>

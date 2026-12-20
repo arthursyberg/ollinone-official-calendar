@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type pg from "pg";
 import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
+import { meRoutes } from "./api/me.ts";
 import { peopleRoutes } from "./api/people.ts";
 import { settingsRoutes } from "./api/settings.ts";
 import { shareRoutes } from "./api/shares.ts";
@@ -29,7 +30,7 @@ export interface AppDeps {
 export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const db = drizzle({ client: deps.db });
   const hub = createHubSignIn(config, deps.clock);
-  const sessions = createSessions(db, deps.clock, hub);
+  const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone);
   const calendars = createCalendars(db, deps.clock);
   const events = createEvents(db, deps.clock, calendars);
   const settings = createSettings(db);
@@ -74,16 +75,13 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   // The browser app. Its state (the date, later the view) lives in the
   // query string, so `/` is its only page.
   app.get("/", async (c) => {
-    const { sub, username } = c.get("user");
-    const shell = await web.shell({ user: { sub, username } });
+    const { sub, username, timeZone } = c.get("user");
+    const shell = await web.shell({ user: { sub, username, timeZone } });
     c.header("cache-control", "no-store");
     if (shell === null) deps.log("web/dist is missing (run npm run build); serving the plain home page");
     return c.html(shell ?? homePage(username));
   });
-  app.get("/api/me", (c) => {
-    const { sub, username } = c.get("user");
-    return c.json({ sub, username });
-  });
+  app.route("/api/me", meRoutes({ db }));
   app.route("/api/calendars", calendarRoutes({ calendars }));
   app.route("/api/calendars", shareRoutes({ calendars }));
   app.route("/api/people", peopleRoutes({ people: createPeople(db) }));

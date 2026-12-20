@@ -43,6 +43,13 @@
       "when": 1797736671210,
       "tag": "0005_ownerless_calendars",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797756591611,
+      "tag": "0006_time_zones",
+      "breakpoints": true
     }
   ]
 }

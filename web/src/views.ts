@@ -1,9 +1,9 @@
 /**
  * What each view shows for a date and the User's settings, and how next
- * and previous move it. Pure functions over local dates (see dates.ts).
+ * and previous move it. Pure functions over local dates (in the User's zone, see dates.ts).
  */
 import type { ViewSettings } from "./api.ts";
-import { addDays, addMonths, isWeekend, startOfDay, startOfMonth, startOfWeek } from "./dates.ts";
+import { addDays, addMonths, currentTimeZone, dateOn, formatDate, isWeekend, startOfDay, startOfMonth, startOfWeek, yearOf } from "./dates.ts";
 
 export const VIEWS = ["day", "week", "month", "year", "agenda", "custom"] as const;
 export type ViewKind = (typeof VIEWS)[number];
@@ -44,8 +44,8 @@ export function viewRange(view: ViewKind, date: Date, settings: ViewSettings): V
       return { start, end, days: daysBetween(start, end).filter(shown) };
     }
     case "year": {
-      const start = new Date(day.getFullYear(), 0, 1);
-      return { start, end: new Date(day.getFullYear() + 1, 0, 1), days: [] };
+      const start = dateOn(yearOf(day), 0, 1);
+      return { start, end: dateOn(yearOf(day) + 1, 0, 1), days: [] };
     }
     case "agenda":
       return { start: day, end: addDays(day, AGENDA_DAYS), days: [] };
@@ -92,20 +92,20 @@ export function viewName(view: ViewKind, settings: ViewSettings): string {
 export function viewTitle(view: ViewKind, date: Date, range: ViewRange): string {
   switch (view) {
     case "day":
-      return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      return formatDate(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
     case "month":
-      return date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      return formatDate(date, { month: "long", year: "numeric" });
     case "year":
-      return String(date.getFullYear());
+      return String(yearOf(date));
     case "agenda":
-      return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric" }).formatRange(
+      return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric", timeZone: currentTimeZone() }).formatRange(
         range.start,
         addDays(range.end, -1),
       );
     case "week":
     case "custom": {
       const middle = range.days[Math.floor(range.days.length / 2)] ?? range.start;
-      return middle.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      return formatDate(middle, { month: "long", year: "numeric" });
     }
   }
 }

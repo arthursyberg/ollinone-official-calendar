@@ -13,7 +13,7 @@ import type { User } from "./sessions.ts";
  */
 export interface Calendars {
   /** Gives the User a default calendar unless they have one. Safe to call at every sign-in, concurrently. */
-  ensureDefault(user: User): Promise<void>;
+  ensureDefault(user: Pick<User, "sub" | "username">): Promise<void>;
   /** The calendars the User can see (their own and those shared with them), in their order. */
   list(user: User): Promise<CalendarView[]>;
   /** A new calendar owned by the User, last in their order. */

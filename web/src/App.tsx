@@ -3,9 +3,9 @@ import { AgendaView } from "./AgendaView.tsx";
 import { api, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type ViewSettings } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
-import { browserTimeZone, isoDate, parseIsoDate, startOfDay } from "./dates.ts";
+import { isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
 import { EventDetails } from "./EventDetails.tsx";
-import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
+import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { SettingsDialog } from "./SettingsDialog.tsx";
@@ -15,22 +15,33 @@ import { WeekView } from "./WeekView.tsx";
 import { YearView } from "./YearView.tsx";
 
 export interface Boot {
-  user: { sub: string; username: string };
+  user: { sub: string; username: string; timeZone: string };
 }
 
 /** How often the now line moves. */
 const TICK_MS = 30_000;
 
-/** The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of today without them). */
-function placeFromUrl(): { view: ViewKind; date: Date } {
+/**
+ * The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of
+ * today, in the User's zone, without them). The date stays `YYYY-MM-DD` so
+ * a change of zone keeps the same day.
+ */
+function placeFromUrl(): { view: ViewKind; date: string } {
   const params = new URLSearchParams(window.location.search);
-  return { view: parseView(params.get("view")), date: startOfDay(parseIsoDate(params.get("date")) ?? new Date()) };
+  const date = params.get("date");
+  return { view: parseView(params.get("view")), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
 }
 
 export function App({ boot }: { boot: Boot }) {
-  const timeZone = useMemo(browserTimeZone, []);
+  // Everything shows in the User's zone. The date helpers read it, so it
+  // is set here, before any child renders.
+  const [timeZone, setZone] = useState(boot.user.timeZone);
+  setTimeZone(timeZone);
+  const zones = useMemo(() => timeZones(timeZone), [timeZone]);
   const [place, setPlace] = useState(placeFromUrl);
-  const { view, date } = place;
+  const view = place.view;
+  // Local midnight of that day depends on the zone.
+  const date = useMemo(() => parseIsoDate(place.date)!, [place.date, timeZone]);
   const [now, setNow] = useState(() => new Date());
   const [settings, setSettings] = useState<ViewSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -87,7 +98,7 @@ export function App({ boot }: { boot: Boot }) {
     url.searchParams.set("view", nextView);
     url.searchParams.set("date", isoDate(next));
     window.history.pushState(null, "", url);
-    setPlace({ view: nextView, date: startOfDay(next) });
+    setPlace({ view: nextView, date: isoDate(next) });
   }
 
   async function open(occurrence: Occurrence) {
@@ -114,7 +125,7 @@ export function App({ boot }: { boot: Boot }) {
 
   async function save(fields: EventInput) {
     if (!dialog) return;
-    if (dialog.kind === "new") await api.createEvent({ ...fields, timeZone });
+    if (dialog.kind === "new") await api.createEvent(fields);
     else await api.updateEvent(dialog.event.id, fields);
     setDialog(null);
     await reload();
@@ -125,6 +136,11 @@ export function App({ boot }: { boot: Boot }) {
     await api.deleteEvent(dialog.event.id);
     setDialog(null);
     await reload();
+  }
+
+  async function changeTimeZone(zone: string) {
+    const me = await api.updateMe({ timeZone: zone });
+    setZone(me.timeZone);
   }
 
   async function saveSettings(changes: ViewSettings) {
@@ -199,6 +215,7 @@ export function App({ boot }: { boot: Boot }) {
           </div>
         )}
         <div className="account">
+          <ZoneSelect label="Time zone" zones={zones} value={timeZone} onChange={changeTimeZone} />
           <button type="button" onClick={() => setSettingsOpen(true)} disabled={!settings}>
             Settings
           </button>
@@ -248,7 +265,7 @@ export function App({ boot }: { boot: Boot }) {
             />
           )}
           {settings && view === "year" && (
-            <YearView year={date.getFullYear()} settings={settings} now={now} occurrences={shown} onOpenDay={openDay} />
+            <YearView year={yearOf(date)} settings={settings} now={now} occurrences={shown} onOpenDay={openDay} />
           )}
           {range && view === "agenda" && (
             <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} />
@@ -279,6 +296,7 @@ export function App({ boot }: { boot: Boot }) {
         <EventDialog
           key={dialog.kind === "edit" ? dialog.event.id : "new"}
           target={dialog}
+          timeZone={timeZone}
           onSave={save}
           onDelete={dialog.kind === "edit" ? remove : undefined}
           onClose={() => setDialog(null)}

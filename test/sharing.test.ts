@@ -173,7 +173,7 @@ test("free/busy only shows busy blocks, without details and without events marke
   expect((await calendars(ben.browser))[1]).toMatchObject({ id: work.id, role: "freebusy", name: "Work" });
   const seen = await occurrences(ben.browser);
   expect(seen).toEqual([
-    { ...BUSY_BLOCK, calendarId: work.id, start: "2026-06-16T09:00:00.000Z", end: "2026-06-16T10:00:00.000Z", timeZone: "UTC", visibility: "private" },
+    { ...BUSY_BLOCK, calendarId: work.id, start: "2026-06-16T09:00:00.000Z", end: "2026-06-16T10:00:00.000Z", allDay: false, timeZone: "UTC", endTimeZone: "UTC", visibility: "private" },
   ]);
   expect((await api(ben.browser, "GET", `/events/${review.id}`)).status).toBe(404);
   expect((await api(ben.browser, "PATCH", `/events/${review.id}`, { title: "x" })).status).toBe(404);

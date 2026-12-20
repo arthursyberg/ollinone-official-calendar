@@ -46,6 +46,8 @@ async function signedIn(username: string): Promise<Person> {
   const sub = hub.addUser(username);
   const browser = calendar.browser();
   await signIn(calendar, hub, browser, username);
+  // The views show the User's zone; here it matches the browser's.
+  await browser.json("PATCH", `${calendar.config.appUrl}/api/me`, { timeZone: ZONE });
   return { sub, browser };
 }
 

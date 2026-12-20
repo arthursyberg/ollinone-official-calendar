@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
-import { addDays, atMinutes, formatDate, formatTime, isoDate, weekdayName } from "./dates.ts";
+import { byStart, occursOn } from "./all-day.ts";
+import { atMinutes, dayOfMonth, dayOfWeek, formatDate, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
 import { hhmmMinutes } from "./WeekView.tsx";
 
 /** Events listed in a cell before "+n more". */
@@ -29,7 +30,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
   const perWeek = settings.showWeekends ? 7 : 5;
   const weeks: Date[][] = [];
   for (let i = 0; i < days.length; i += perWeek) weeks.push(days.slice(i, i + perWeek));
-  const sorted = [...occurrences].sort((a, b) => a.start.localeCompare(b.start));
+  const sorted = [...occurrences].sort(byStart);
 
   function createAt(e: MouseEvent, day: Date) {
     if ((e.target as HTMLElement).closest("button")) return;
@@ -41,14 +42,14 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
     <div
       className="month"
       role="grid"
-      aria-label={month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}
+      aria-label={formatDate(month, { month: "long", year: "numeric" })}
       data-view
       style={{ gridTemplateRows: `auto repeat(${weeks.length}, 1fr)` }}
     >
       <div className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, 1fr)` }}>
         {weeks[0]!.map((day) => (
-          <div key={day.getDay()} className="month-head" role="columnheader" aria-label={weekdayName(day.getDay())}>
-            {weekdayName(day.getDay(), "short")}
+          <div key={dayOfWeek(day)} className="month-head" role="columnheader" aria-label={weekdayName(dayOfWeek(day))}>
+            {weekdayName(dayOfWeek(day), "short")}
           </div>
         ))}
       </div>
@@ -56,25 +57,25 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
         <div key={isoDate(week[0]!)} className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, 1fr)` }}>
           {week.map((day) => {
             const date = isoDate(day);
-            const next = addDays(day, 1);
-            const events = sorted.filter((o) => new Date(o.start) < next && new Date(o.end) > day);
+            const events = sorted.filter((o) => occursOn(o, day));
             const shown = events.length > MAX_CHIPS ? events.slice(0, MAX_CHIPS - 1) : events;
-            const classes = ["month-cell", day.getMonth() !== month.getMonth() && "other-month", date === isoDate(now) && "today"];
+            const classes = ["month-cell", monthOf(day) !== monthOf(month) && "other-month", date === isoDate(now) && "today"];
             return (
               <div key={date} className={classes.filter(Boolean).join(" ")} role="gridcell" data-date={date} onClick={(e) => createAt(e, day)}>
                 <button type="button" className="month-date" aria-label={formatDate(day)} onClick={() => onOpenDay(day)}>
-                  {day.getDate()}
+                  {dayOfMonth(day)}
                 </button>
                 {shown.map((o) => {
                   const title = o.title || "(No title)";
                   const start = new Date(o.start);
-                  const time = start < day ? "" : formatTime(start);
+                  const time = o.allDay || start < day ? "" : formatTime(start);
+                  const when = o.allDay ? "all day" : `${formatTime(start)} – ${formatTime(new Date(o.end))}`;
                   return (
                     <button
                       key={o.eventId}
                       type="button"
                       className="chip"
-                      aria-label={[title, `${formatTime(start)} – ${formatTime(new Date(o.end))}`, o.location].filter(Boolean).join(", ")}
+                      aria-label={[title, when, o.location].filter(Boolean).join(", ")}
                       onClick={() => onOpen(o)}
                     >
                       <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
