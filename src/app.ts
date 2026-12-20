@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type pg from "pg";
 import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
+import { shareRoutes } from "./api/shares.ts";
 import { authRoutes, requireSession, type AuthDeps, type AuthEnv } from "./auth.ts";
 import { createCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
@@ -79,6 +80,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
     return c.json({ sub, username });
   });
   app.route("/api/calendars", calendarRoutes({ calendars }));
+  app.route("/api/calendars", shareRoutes({ calendars }));
   app.route("/api", eventRoutes({ events }));
 
   return app;
