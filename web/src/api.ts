@@ -110,6 +110,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
+  me: () => call<Person>("GET", "/me"),
   calendars: () => call<{ calendars: CalendarInfo[] }>("GET", "/calendars").then((r) => r.calendars),
   createCalendar: (input: CalendarInput & { name: string }) => call<CalendarInfo>("POST", "/calendars", input),
   updateCalendar: (id: string, changes: CalendarInput) => call<CalendarInfo>("PATCH", `/calendars/${encodeURIComponent(id)}`, changes),
