@@ -34,6 +34,11 @@ export interface Share extends Person {
   role: SharedRole;
 }
 
+/** Whether the User may create, change and delete the calendar's events (owners and editors). */
+export function canEditEvents(calendar: CalendarInfo | undefined): boolean {
+  return calendar?.role === "owner" || calendar?.role === "editor";
+}
+
 export interface CalendarInput {
   name?: string;
   color?: string;
@@ -190,6 +195,7 @@ export const api = {
   event: (id: string) => call<CalendarEvent>("GET", `/events/${encodeURIComponent(id)}`),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
   updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
+  duplicateEvent: (id: string) => call<CalendarEvent>("POST", `/events/${encodeURIComponent(id)}/duplicate`, {}),
   deleteEvent: (id: string) => call<void>("DELETE", `/events/${encodeURIComponent(id)}`),
   updateMe: (changes: { timeZone: string }) => call<Me>("PATCH", "/me", changes),
   shares: (calendarId: string) =>

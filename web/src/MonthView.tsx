@@ -1,4 +1,4 @@
-import type { MouseEvent } from "react";
+import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { atMinutes, dayOfMonth, dayOfWeek, formatDate, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
@@ -22,14 +22,17 @@ interface Props {
   onCreate(start: Date, end: Date): void;
   /** Tasks show at the top of their day's cell, besides the events. */
   taskProps?: TaskProps;
+  /** Starts dragging an event to another day (see eventDrag.ts). */
+  onEventPointerDown(e: ReactPointerEvent<HTMLElement>, occurrence: Occurrence): void;
 }
 
 /**
  * The month as weeks of day cells, each listing its events. Click a date
  * to open that day, an event to open it, or empty space to create an event
- * at the start of the working day.
+ * at the start of the working day. Drag an event to another day to move it
+ * there, keeping its times.
  */
-export function MonthView({ days, month, settings, now, occurrences, calendars, onOpenDay, onOpen, onCreate, taskProps }: Props) {
+export function MonthView({ days, month, settings, now, occurrences, calendars, onOpenDay, onOpen, onCreate, taskProps, onEventPointerDown }: Props) {
   const perWeek = settings.showWeekends ? 7 : 5;
   const weeks: Date[][] = [];
   for (let i = 0; i < days.length; i += perWeek) weeks.push(days.slice(i, i + perWeek));
@@ -81,6 +84,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                       className="chip"
                       aria-label={[title, when, o.location].filter(Boolean).join(", ")}
                       onClick={() => onOpen(o)}
+                      onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
                       <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
                       {time && <span className="chip-time">{time}</span>}
