@@ -13,7 +13,7 @@ const SHELL_CACHE = `calendar-shell-${VERSION}`;
 const DATA_CACHE = `calendar-data-${VERSION}`;
 /** How many API answers to keep; the oldest go first. */
 const MAX_DATA = 100;
-/** Marks an API answer served from the offline copy (web/src/api.ts reads it). */
+/** Marks an API answer given offline, from the copy or a 503 without one (web/src/api.ts reads it). */
 const OFFLINE_HEADER = "x-calendar-offline";
 
 self.addEventListener("install", (event) => {
@@ -99,7 +99,7 @@ async function api(request) {
   } catch (error) {
     if (request.method !== "GET") throw error;
     const copy = await caches.match(request, { cacheName: DATA_CACHE });
-    if (!copy) return Response.json({ error: "offline" }, { status: 503 });
+    if (!copy) return Response.json({ error: "offline" }, { status: 503, headers: { [OFFLINE_HEADER]: "1" } });
     const headers = new Headers(copy.headers);
     headers.set(OFFLINE_HEADER, "1");
     return new Response(copy.body, { status: copy.status, headers });
