@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Clock } from "./clock.ts";
 import { sessions, users } from "./db/schema.ts";
@@ -43,9 +43,12 @@ export type CurrentUser =
 export interface User {
   sub: string;
   username: string;
+  /** The IANA zone the User sees everything in. */
+  timeZone: string;
 }
 
-export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn): Sessions {
+/** `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`). */
+export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn, defaultTimeZone: string): Sessions {
   return {
     async create(tokens) {
       const now = clock.now();
@@ -53,8 +56,13 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn)
       await db.transaction(async (tx) => {
         await tx
           .insert(users)
-          .values({ sub: tokens.sub, username: tokens.username, createdAt: now })
-          .onConflictDoUpdate({ target: users.sub, set: { username: tokens.username } });
+          .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, createdAt: now })
+          .onConflictDoUpdate({
+            target: users.sub,
+            // A User from before time zones gets the default now; anyone
+            // else keeps theirs.
+            set: { username: tokens.username, timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})` },
+          });
         await tx.insert(sessions).values({
           id: sessionId(cookie),
           sub: tokens.sub,
@@ -71,12 +79,17 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn)
       if (!cookie) return { status: "sign-in-required" };
       const id = sessionId(cookie);
       const [found] = await db
-        .select({ sub: users.sub, username: users.username, accessExpiresAt: sessions.accessExpiresAt })
+        .select({
+          sub: users.sub,
+          username: users.username,
+          timeZone: users.timeZone,
+          accessExpiresAt: sessions.accessExpiresAt,
+        })
         .from(sessions)
         .innerJoin(users, eq(users.sub, sessions.sub))
         .where(eq(sessions.id, id));
       if (!found) return { status: "sign-in-required" };
-      const user = { sub: found.sub, username: found.username };
+      const user = { sub: found.sub, username: found.username, timeZone: found.timeZone ?? defaultTimeZone };
       if (found.accessExpiresAt > clock.now()) return { status: "signed-in", user };
 
       return db.transaction(async (tx): Promise<CurrentUser> => {

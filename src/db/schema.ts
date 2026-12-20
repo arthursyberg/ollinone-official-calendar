@@ -9,6 +9,12 @@ export const users = pgTable("users", {
   sub: text("sub").primaryKey(),
   /** The Hub username, refreshed at every sign-in. */
   username: text("username").notNull(),
+  /**
+   * The IANA zone the User sees everything in. Set from the Admin's
+   * `DEFAULT_TIMEZONE` when the User first signs in (null only for Users
+   * from before time zones, filled at their next sign-in).
+   */
+  timeZone: text("time_zone"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });
 

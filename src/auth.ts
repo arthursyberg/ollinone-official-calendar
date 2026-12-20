@@ -29,7 +29,7 @@ export interface AuthDeps {
   sessions: Sessions;
   log: (message: string) => void;
   /** Runs after every successful sign-in, before the browser returns (e.g. to set up a new User). */
-  onSignIn?: (user: User) => Promise<void>;
+  onSignIn?: (user: Pick<User, "sub" | "username">) => Promise<void>;
 }
 
 /**

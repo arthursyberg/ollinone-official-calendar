@@ -46,6 +46,7 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
       discoveryUrl: hub?.discoveryUrl ?? `${UNREACHABLE}/oidc/.well-known/openid-configuration`,
     },
     noticeKey: hub?.noticeKey ?? Buffer.alloc(32).toString("base64"),
+    defaultTimeZone: "UTC",
     ...options.config,
   };
   hub?.registerApp({ clientId: config.oidc.clientId, clientSecret: config.oidc.clientSecret, appUrl: config.appUrl });

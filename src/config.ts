@@ -1,3 +1,5 @@
+import { canonicalTimeZone } from "./time.ts";
+
 /**
  * Everything Calendar reads from its environment. The Hub sets these
  * (see the App Package contract); they are read at start and never stored,
@@ -19,6 +21,11 @@ export interface Config {
   /** Standard base64 of the Hub's raw 32-byte Ed25519 Notice key. */
   noticeKey: string;
   /**
+   * The IANA zone new Users start in: the Admin's `DEFAULT_TIMEZONE`
+   * setting, `UTC` when it's unset or not a zone the runtime knows.
+   */
+  defaultTimeZone: string;
+  /**
    * Test builds only: treat the Hub's access tokens as running out after
    * this many seconds, so seam 2 (test/seam2) sees Restriction end a
    * session within a test. Baked into a test image at build time (Dockerfile
@@ -39,6 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       discoveryUrl: env.OLLINONE_OIDC_DISCOVERY_URL ?? "",
     },
     noticeKey: env.OLLINONE_NOTICE_KEY ?? "",
+    defaultTimeZone: canonicalTimeZone(env.DEFAULT_TIMEZONE) ?? "UTC",
     testAccessTokenSeconds: positiveNumber(env.CALENDAR_TEST_ACCESS_TOKEN_SECONDS),
   };
 }
