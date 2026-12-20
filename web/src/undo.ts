@@ -17,7 +17,7 @@ function stored(event: CalendarEvent): EventInput {
   return fields;
 }
 
-export const changes = {
+export const undoable = {
   created: (event: CalendarEvent, message = "Event created"): Change => ({
     message,
     revert: () => api.deleteEvent(event.id),

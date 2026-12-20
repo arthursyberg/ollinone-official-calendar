@@ -1,32 +1,50 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence } from "./api.ts";
+import { AgendaView } from "./AgendaView.tsx";
+import { api, canEditEvents, type CalendarEvent, type CalendarInfo, type CalendarInput, type EventInput, type Occurrence, type ViewSettings } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
-import { addDays, browserTimeZone, isoDate, parseIsoDate, startOfWeek } from "./dates.ts";
+import { browserTimeZone, isoDate, parseIsoDate, startOfDay } from "./dates.ts";
+import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
+import { MiniMonth } from "./MiniMonth.tsx";
+import { MonthView } from "./MonthView.tsx";
+import { SettingsDialog } from "./SettingsDialog.tsx";
+import { SharedCalendarDialog } from "./SharedCalendarDialog.tsx";
 import { StatusBar } from "./StatusBar.tsx";
-import { changes, type Change } from "./undo.ts";
+import { undoable, type Change } from "./undo.ts";
+import { parseView, periodName, step, viewName, viewRange, VIEWS, viewTitle, type ViewKind } from "./views.ts";
 import { WeekView } from "./WeekView.tsx";
+import { YearView } from "./YearView.tsx";
 
 export interface Boot {
   user: { sub: string; username: string };
 }
 
-/** The date shown, from `?date=YYYY-MM-DD` (today without one). */
-function dateFromUrl(): Date {
-  return parseIsoDate(new URLSearchParams(window.location.search).get("date")) ?? new Date();
+/** How often the now line moves. */
+const TICK_MS = 30_000;
+
+/** The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of today without them). */
+function placeFromUrl(): { view: ViewKind; date: Date } {
+  const params = new URLSearchParams(window.location.search);
+  return { view: parseView(params.get("view")), date: startOfDay(parseIsoDate(params.get("date")) ?? new Date()) };
 }
 
 export function App({ boot }: { boot: Boot }) {
   const timeZone = useMemo(browserTimeZone, []);
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(dateFromUrl()));
+  const [place, setPlace] = useState(placeFromUrl);
+  const { view, date } = place;
+  const [now, setNow] = useState(() => new Date());
+  const [settings, setSettings] = useState<ViewSettings | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /** The User's calendars, in their order. */
   const [calendarList, setCalendarList] = useState<CalendarInfo[]>([]);
   const calendars = useMemo(() => new Map(calendarList.map((c) => [c.id, c])), [calendarList]);
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [calendarDialog, setCalendarDialog] = useState<CalendarDialogTarget | null>(null);
+  /** An event shown read-only (the User views its shared calendar). */
+  const [details, setDetails] = useState<CalendarEvent | null>(null);
 
   /** The User's last change, which Undo reverts, and what the status bar says. */
   const [lastChange, setLastChange] = useState<Change | null>(null);
@@ -41,20 +59,30 @@ export function App({ boot }: { boot: Boot }) {
 
   useEffect(() => {
     reloadCalendars();
+    api.settings().then(setSettings);
   }, [reloadCalendars]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
+
+  const range = useMemo(() => (settings ? viewRange(view, date, settings) : null), [view, date, settings]);
+  const rangeStart = range?.start.getTime();
+  const rangeEnd = range?.end.getTime();
 
   // Hidden calendars' events stay loaded and are filtered out here, so
   // showing a calendar again needs no request.
   const shown = useMemo(() => occurrences.filter((o) => calendars.get(o.calendarId)?.hidden === false), [occurrences, calendars]);
 
-  // Only the newest request's answer is shown: an older one (another week,
-  // or from before a change) can arrive after it.
-  const latestLoad = useRef(0);
+  const latest = useRef(0);
   const reload = useCallback(async () => {
-    const load = ++latestLoad.current;
-    const result = await api.occurrences(weekStart, addDays(weekStart, 7), timeZone);
-    if (load === latestLoad.current) setOccurrences(result);
-  }, [weekStart, timeZone]);
+    if (rangeStart === undefined || rangeEnd === undefined) return;
+    // Paging quickly can answer out of order: keep only the newest request's answer.
+    const request = ++latest.current;
+    const result = await api.occurrences(new Date(rangeStart), new Date(rangeEnd), timeZone);
+    if (request === latest.current) setOccurrences(result);
+  }, [rangeStart, rangeEnd, timeZone]);
 
   useEffect(() => {
     reload();
@@ -65,7 +93,7 @@ export function App({ boot }: { boot: Boot }) {
       try {
         const before = await api.event(occurrence.eventId);
         await api.updateEvent(occurrence.eventId, { start: start.toISOString(), end: end.toISOString() });
-        record(changes.edited(before, "Event moved"));
+        record(undoable.edited(before, "Event moved"));
       } catch {
         setStatus("Couldn't move the event.");
       } finally {
@@ -76,29 +104,48 @@ export function App({ boot }: { boot: Boot }) {
   });
 
   useEffect(() => {
-    const onPop = () => setWeekStart(startOfWeek(dateFromUrl()));
+    const onPop = () => setPlace(placeFromUrl());
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
-  function goTo(date: Date) {
+  function goTo(next: Date, nextView: ViewKind = view) {
     const url = new URL(window.location.href);
-    url.searchParams.set("date", isoDate(date));
+    url.searchParams.set("view", nextView);
+    url.searchParams.set("date", isoDate(next));
     window.history.pushState(null, "", url);
-    setWeekStart(startOfWeek(date));
+    setPlace({ view: nextView, date: startOfDay(next) });
   }
 
   async function open(occurrence: Occurrence) {
-    setDialog({ kind: "edit", event: await api.event(occurrence.eventId) });
+    if (occurrence.busyOnly) return;
+    const event = await api.event(occurrence.eventId);
+    // Viewers of a shared calendar read events; only owners and editors change them.
+    if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
+    else setDialog({ kind: "edit", event });
+  }
+
+  async function saveSharedColor(color: string) {
+    if (calendarDialog?.kind !== "edit") return;
+    await api.updateCalendar(calendarDialog.calendar.id, { color });
+    setCalendarDialog(null);
+    await reloadCalendars();
+  }
+
+  async function leaveCalendar() {
+    if (calendarDialog?.kind !== "edit") return;
+    await api.unshare(calendarDialog.calendar.id, boot.user.sub);
+    setCalendarDialog(null);
+    await Promise.all([reloadCalendars(), reload()]);
   }
 
   async function save(fields: EventInput) {
     if (!dialog) return;
     if (dialog.kind === "new") {
-      record(changes.created(await api.createEvent({ ...fields, timeZone })));
+      record(undoable.created(await api.createEvent({ ...fields, timeZone })));
     } else {
       await api.updateEvent(dialog.event.id, fields);
-      record(changes.edited(dialog.event));
+      record(undoable.edited(dialog.event));
     }
     setDialog(null);
     await reload();
@@ -107,7 +154,7 @@ export function App({ boot }: { boot: Boot }) {
   async function remove() {
     if (dialog?.kind !== "edit") return;
     await api.deleteEvent(dialog.event.id);
-    record(changes.deleted(dialog.event));
+    record(undoable.deleted(dialog.event));
     setDialog(null);
     await reload();
   }
@@ -115,7 +162,7 @@ export function App({ boot }: { boot: Boot }) {
   async function duplicate() {
     if (dialog?.kind !== "edit") return;
     const copy = await api.duplicateEvent(dialog.event.id);
-    record(changes.created(copy, "Event duplicated"));
+    record(undoable.created(copy, "Event duplicated"));
     // Open the copy, to change what differs.
     setDialog({ kind: "edit", event: copy });
     await reload();
@@ -136,7 +183,7 @@ export function App({ boot }: { boot: Boot }) {
 
   // Ctrl+Z (Cmd+Z) undoes, unless the User is typing or a dialog is open.
   const undoKey = useRef<(() => void) | undefined>(undefined);
-  undoKey.current = dialog || calendarDialog ? undefined : undo;
+  undoKey.current = dialog || calendarDialog || details || settingsOpen ? undefined : undo;
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
@@ -148,6 +195,11 @@ export function App({ boot }: { boot: Boot }) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  async function saveSettings(changes: ViewSettings) {
+    setSettings(await api.updateSettings(changes));
+    setSettingsOpen(false);
+  }
 
   async function toggleCalendar(calendar: CalendarInfo, show: boolean) {
     setCalendarList((list) => list.map((c) => (c.id === calendar.id ? { ...c, hidden: !show } : c)));
@@ -187,7 +239,12 @@ export function App({ boot }: { boot: Boot }) {
     await Promise.all([reloadCalendars(), reload()]);
   }
 
-  const monthLabel = addDays(weekStart, 3).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const openDay = (day: Date) => goTo(day, "day");
+  const startDrag: typeof drag.onEventPointerDown = (e, occurrence) => {
+    if (canEditEvents(calendars.get(occurrence.calendarId))) drag.onEventPointerDown(e, occurrence);
+  };
+  const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
+  const period = settings ? periodName(view, settings) : "";
 
   return (
     <div className="app">
@@ -196,15 +253,27 @@ export function App({ boot }: { boot: Boot }) {
           <button type="button" onClick={() => goTo(new Date())}>
             Today
           </button>
-          <button type="button" aria-label="Previous week" onClick={() => goTo(addDays(weekStart, -7))}>
+          <button type="button" aria-label={`Previous ${period}`} disabled={!settings} onClick={() => goTo(step(view, date, -1, settings!))}>
             ‹
           </button>
-          <button type="button" aria-label="Next week" onClick={() => goTo(addDays(weekStart, 7))}>
+          <button type="button" aria-label={`Next ${period}`} disabled={!settings} onClick={() => goTo(step(view, date, 1, settings!))}>
             ›
           </button>
-          <h1>{monthLabel}</h1>
+          <h1>{range ? viewTitle(view, date, range) : ""}</h1>
         </div>
+        {settings && (
+          <div className="views" role="group" aria-label="View">
+            {VIEWS.map((v) => (
+              <button key={v} type="button" aria-pressed={v === view} onClick={() => goTo(date, v)}>
+                {viewName(v, settings)}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="account">
+          <button type="button" onClick={() => setSettingsOpen(true)} disabled={!settings}>
+            Settings
+          </button>
           <span className="username">{boot.user.username}</span>
           <form method="post" action="/auth/sign-out">
             <button type="submit">Sign out</button>
@@ -212,26 +281,67 @@ export function App({ boot }: { boot: Boot }) {
         </div>
       </header>
       <div className="body">
-        <CalendarList
-          calendars={calendarList}
-          onToggle={toggleCalendar}
-          onMove={moveCalendar}
-          onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
-          onNew={() => setCalendarDialog({ kind: "new" })}
-        />
-        <main>
-          <WeekView
-            weekStart={weekStart}
-            occurrences={withPreview(shown, drag.preview)}
-            calendars={calendars}
-            onCreate={(start, end) => setDialog({ kind: "new", start, end })}
-            onOpen={open}
-            onEventPointerDown={drag.onEventPointerDown}
+        <aside className="sidebar">
+          {settings && <MiniMonth date={date} weekStart={settings.weekStart} today={now} onPick={(d) => goTo(d)} />}
+          <CalendarList
+            calendars={calendarList}
+            onToggle={toggleCalendar}
+            onMove={moveCalendar}
+            onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
+            onNew={() => setCalendarDialog({ kind: "new" })}
           />
+        </aside>
+        <main>
+          {settings && range && (view === "day" || view === "week" || view === "custom") && (
+            <WeekView
+              key={view}
+              days={range.days}
+              label={viewTitle(view, date, range)}
+              settings={settings}
+              timeZone={timeZone}
+              now={now}
+              occurrences={withPreview(shown, drag.preview)}
+              calendars={calendars}
+              onCreate={create}
+              onOpen={open}
+              onEventPointerDown={startDrag}
+            />
+          )}
+          {settings && range && view === "month" && (
+            <MonthView
+              days={range.days}
+              month={date}
+              settings={settings}
+              now={now}
+              occurrences={withPreview(shown, drag.preview)}
+              calendars={calendars}
+              onOpenDay={openDay}
+              onOpen={open}
+              onCreate={create}
+              onEventPointerDown={startDrag}
+            />
+          )}
+          {settings && view === "year" && (
+            <YearView year={date.getFullYear()} settings={settings} now={now} occurrences={shown} onOpenDay={openDay} />
+          )}
+          {range && view === "agenda" && (
+            <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} />
+          )}
         </main>
       </div>
       <StatusBar message={status} onUndo={lastChange ? undo : undefined} onDismiss={() => setStatus(null)} />
-      {calendarDialog && (
+      {settingsOpen && settings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setSettingsOpen(false)} />}
+      {calendarDialog?.kind === "edit" && calendarDialog.calendar.role !== "owner" && (
+        <SharedCalendarDialog
+          key={calendarDialog.calendar.id}
+          calendar={calendarDialog.calendar}
+          onSave={saveSharedColor}
+          onLeave={leaveCalendar}
+          onClose={() => setCalendarDialog(null)}
+        />
+      )}
+      {details && <EventDetails key={details.id} event={details} calendar={calendars.get(details.calendarId)} onClose={() => setDetails(null)} />}
+      {calendarDialog && (calendarDialog.kind === "new" || calendarDialog.calendar.role === "owner") && (
         <CalendarDialog
           key={calendarDialog.kind === "edit" ? calendarDialog.calendar.id : "new"}
           target={calendarDialog}
@@ -244,7 +354,7 @@ export function App({ boot }: { boot: Boot }) {
         <EventDialog
           key={dialog.kind === "edit" ? dialog.event.id : "new"}
           target={dialog}
-          calendars={calendarList.filter((c) => c.role === "owner")}
+          calendars={calendarList.filter(canEditEvents)}
           onSave={save}
           onDelete={dialog.kind === "edit" ? remove : undefined}
           onDuplicate={dialog.kind === "edit" ? duplicate : undefined}

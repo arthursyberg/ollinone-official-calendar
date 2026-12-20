@@ -22,6 +22,20 @@
       "when": 1797720891103,
       "tag": "0002_many_calendars",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797734006976,
+      "tag": "0003_view_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797736352658,
+      "tag": "0004_sharing",
+      "breakpoints": true
     }
   ]
 }

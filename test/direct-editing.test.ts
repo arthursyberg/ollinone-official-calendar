@@ -95,6 +95,50 @@ test("another User can't move a User's event into their own calendar", async () 
   expect(await read(ana, event.id)).toEqual(event);
 });
 
+async function share(owner: Browser, calendarId: string, username: string, role: string) {
+  expect((await api(owner, "POST", `/calendars/${calendarId}/shares`, { username, role })).status).toBe(200);
+}
+
+test("an editor of a shared calendar can move their event into it and back out", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const team = await newCalendar(ana, "Team");
+  await share(ana, team, "ben", "editor");
+  const event = await create(ben);
+
+  const into = await api(ben, "PATCH", `/events/${event.id}`, { calendarId: team });
+  expect(into.status).toBe(200);
+  expect(await read(ana, event.id)).toEqual({ ...event, calendarId: team });
+
+  const back = await api(ben, "PATCH", `/events/${event.id}`, { calendarId: event.calendarId });
+  expect(back.status).toBe(200);
+  expect((await api(ana, "GET", `/events/${event.id}`)).status).toBe(404);
+});
+
+test("a viewer can neither move their event into the calendar nor move its events out", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const team = await newCalendar(ana, "Team");
+  await share(ana, team, "ben", "viewer");
+  const bens = await create(ben);
+  const anas = await create(ana, { ...standUp, visibility: "default", calendarId: team });
+
+  expect((await api(ben, "PATCH", `/events/${bens.id}`, { calendarId: team })).status).toBe(403);
+  expect(await read(ben, bens.id)).toEqual(bens);
+  expect((await api(ben, "PATCH", `/events/${anas.id}`, { calendarId: bens.calendarId })).status).toBe(403);
+  expect(await read(ana, anas.id)).toEqual(anas);
+});
+
+test("a viewer can't duplicate an event into a calendar they only view", async () => {
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const team = await newCalendar(ana, "Team");
+  await share(ana, team, "ben", "viewer");
+  const event = await create(ana, { ...standUp, visibility: "default", calendarId: team });
+
+  expect((await api(ben, "POST", `/events/${event.id}/duplicate`, {})).status).toBe(403);
+});
+
 test("duplicating an event makes a separate copy in the same calendar", async () => {
   const ana = await signedIn("ana");
   const work = await newCalendar(ana, "Work");

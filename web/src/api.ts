@@ -12,7 +12,25 @@ export interface CalendarInfo {
   isDefault: boolean;
   /** Hidden from this User's views. */
   hidden: boolean;
-  role: "owner";
+  role: Role;
+  owner: Person;
+}
+
+export type SharedRole = "editor" | "viewer" | "freebusy";
+export type Role = "owner" | SharedRole;
+
+export interface Person {
+  sub: string;
+  username: string;
+}
+
+export interface Share extends Person {
+  role: SharedRole;
+}
+
+/** Whether the User may create, change and delete the calendar's events (owners and editors). */
+export function canEditEvents(calendar: CalendarInfo | undefined): boolean {
+  return calendar?.role === "owner" || calendar?.role === "editor";
 }
 
 export interface CalendarInput {
@@ -52,9 +70,21 @@ export interface Occurrence {
   location: string;
   showAs: ShowAs;
   visibility: Visibility;
+  /** The User may see only that this time is busy: no title, location or eventId. */
+  busyOnly?: true;
 }
 
 export type EventInput = Partial<Omit<CalendarEvent, "id">>;
+
+/** The User's view settings (src/settings.ts on the server). Days count from Sunday (0). */
+export interface ViewSettings {
+  weekStart: number;
+  showWeekends: boolean;
+  /** `HH:MM`; `end` may be `24:00`. */
+  workingHours: { start: string; end: string; days: number[] };
+  secondTimeZone: string | null;
+  customDays: number;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -94,10 +124,26 @@ export const api = {
     call<{ occurrences: Occurrence[] }>(
       "GET",
       `/occurrences?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), timeZone })}`,
-    ).then((r) => r.occurrences),
+    ).then((r) =>
+      // Busy blocks come without id or title: give them a key and a label every view can show.
+      r.occurrences.map((o, i) => (o.busyOnly ? { ...o, eventId: `busy-${i}`, title: "Busy" } : o)),
+    ),
   event: (id: string) => call<CalendarEvent>("GET", `/events/${encodeURIComponent(id)}`),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
   updateEvent: (id: string, changes: EventInput) => call<CalendarEvent>("PATCH", `/events/${encodeURIComponent(id)}`, changes),
   duplicateEvent: (id: string) => call<CalendarEvent>("POST", `/events/${encodeURIComponent(id)}/duplicate`, {}),
   deleteEvent: (id: string) => call<void>("DELETE", `/events/${encodeURIComponent(id)}`),
+  shares: (calendarId: string) =>
+    call<{ shares: Share[] }>("GET", `/calendars/${encodeURIComponent(calendarId)}/shares`).then((r) => r.shares),
+  /** Shares with `username`, or changes their role. Rejects with `unknown_user` if they never opened Calendar. */
+  share: (calendarId: string, username: string, role: SharedRole) =>
+    call<Share>("POST", `/calendars/${encodeURIComponent(calendarId)}/shares`, { username, role }),
+  changeShare: (calendarId: string, sub: string, role: SharedRole) =>
+    call<Share>("PUT", `/calendars/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(sub)}`, { role }),
+  /** Removes a share; with the User's own sub, leaves the calendar. */
+  unshare: (calendarId: string, sub: string) =>
+    call<void>("DELETE", `/calendars/${encodeURIComponent(calendarId)}/shares/${encodeURIComponent(sub)}`),
+  people: (q: string) => call<{ people: Person[] }>("GET", `/people?${new URLSearchParams({ q })}`).then((r) => r.people),
+  settings: () => call<ViewSettings>("GET", "/settings"),
+  updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
 };
