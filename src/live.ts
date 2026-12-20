@@ -160,7 +160,7 @@ export function createLive(deps: LiveDeps): Live {
 
   return {
     stream(c, user, cookie) {
-      return streamSSE(c, async (stream) => {
+      const response = streamSSE(c, async (stream) => {
         let closed = false;
         let wake = () => {};
         const subscriber: Subscriber = {
@@ -203,6 +203,10 @@ export function createLive(deps: LiveDeps): Live {
           subscribers.delete(subscriber);
         }
       });
+      // A stream holds its connection for good: once it ends, so does the
+      // connection, rather than idling where a stop has to wait for it.
+      response.headers.set("connection", "close");
+      return response;
     },
   };
 }
