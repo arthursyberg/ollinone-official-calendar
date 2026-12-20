@@ -1,5 +1,6 @@
-import type { CalendarInfo, Occurrence } from "./api.ts";
+import type { CalendarInfo, Occurrence, Task } from "./api.ts";
 import { addDays, formatTime, isoDate } from "./dates.ts";
+import { tasksOn, TaskItem, type TaskProps } from "./TaskItem.tsx";
 
 interface Props {
   /** The first day and the day after the last. */
@@ -8,25 +9,34 @@ interface Props {
   occurrences: Occurrence[];
   calendars: Map<string, CalendarInfo>;
   onOpen(occurrence: Occurrence): void;
+  /** Tasks are listed first on their day. */
+  taskProps?: TaskProps;
 }
 
-/** The events of a run of days as a list, grouped by day; days without events are left out. */
-export function AgendaView({ start, end, occurrences, calendars, onOpen }: Props) {
+/** The events and tasks of a run of days as a list, grouped by day; days without either are left out. */
+export function AgendaView({ start, end, occurrences, calendars, onOpen, taskProps }: Props) {
   const sorted = [...occurrences].sort((a, b) => a.start.localeCompare(b.start));
-  const days: { day: Date; events: Occurrence[] }[] = [];
+  const days: { day: Date; events: Occurrence[]; tasks: Task[] }[] = [];
   for (let day = start; day < end; day = addDays(day, 1)) {
     const next = addDays(day, 1);
     const events = sorted.filter((o) => new Date(o.start) < next && new Date(o.end) > day);
-    if (events.length > 0) days.push({ day, events });
+    const tasks = taskProps ? tasksOn(taskProps.tasks, isoDate(day)) : [];
+    if (events.length > 0 || tasks.length > 0) days.push({ day, events, tasks });
   }
 
   return (
     <div className="agenda" data-view>
       {days.length === 0 && <p className="empty">Nothing planned for these days.</p>}
-      {days.map(({ day, events }) => (
+      {days.map(({ day, events, tasks }) => (
         <section key={isoDate(day)} className="agenda-day" aria-labelledby={`agenda-${isoDate(day)}`}>
           <h2 id={`agenda-${isoDate(day)}`}>{day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}</h2>
           <ul>
+            {taskProps &&
+              tasks.map((task) => (
+                <li key={task.id}>
+                  <TaskItem task={task} onToggle={taskProps.onToggle} onOpen={taskProps.onOpen} className="agenda-task" />
+                </li>
+              ))}
             {events.map((o) => {
               const title = o.title || "(No title)";
               const time = `${formatTime(new Date(o.start))} – ${formatTime(new Date(o.end))}`;

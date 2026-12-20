@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import type { CalendarInfo, Occurrence, ViewSettings } from "./api.ts";
 import { addDays, atMinutes, formatDate, formatTime, isoDate, weekdayName } from "./dates.ts";
+import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 import { hhmmMinutes } from "./WeekView.tsx";
 
 /** Events listed in a cell before "+n more". */
@@ -18,6 +19,8 @@ interface Props {
   onOpenDay(date: Date): void;
   onOpen(occurrence: Occurrence): void;
   onCreate(start: Date, end: Date): void;
+  /** Tasks show at the top of their day's cell, besides the events. */
+  taskProps?: TaskProps;
 }
 
 /**
@@ -25,14 +28,14 @@ interface Props {
  * to open that day, an event to open it, or empty space to create an event
  * at the start of the working day.
  */
-export function MonthView({ days, month, settings, now, occurrences, calendars, onOpenDay, onOpen, onCreate }: Props) {
+export function MonthView({ days, month, settings, now, occurrences, calendars, onOpenDay, onOpen, onCreate, taskProps }: Props) {
   const perWeek = settings.showWeekends ? 7 : 5;
   const weeks: Date[][] = [];
   for (let i = 0; i < days.length; i += perWeek) weeks.push(days.slice(i, i + perWeek));
   const sorted = [...occurrences].sort((a, b) => a.start.localeCompare(b.start));
 
   function createAt(e: MouseEvent, day: Date) {
-    if ((e.target as HTMLElement).closest("button")) return;
+    if ((e.target as HTMLElement).closest("button, input")) return;
     const start = hhmmMinutes(settings.workingHours.start);
     onCreate(atMinutes(day, start), atMinutes(day, Math.min(start + 60, 24 * 60)));
   }
@@ -65,6 +68,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                 <button type="button" className="month-date" aria-label={formatDate(day)} onClick={() => onOpenDay(day)}>
                   {day.getDate()}
                 </button>
+                {taskProps && <DayTasks date={date} {...taskProps} />}
                 {shown.map((o) => {
                   const title = o.title || "(No title)";
                   const start = new Date(o.start);
