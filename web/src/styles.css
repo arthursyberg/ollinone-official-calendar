@@ -1017,3 +1017,56 @@ button:disabled {
   height: 6px;
   cursor: ns-resize;
 }
+
+/* Quick add (QuickAdd.tsx): a field in the header with its preview below. */
+.quick-add {
+  position: relative;
+  flex: 1;
+  max-width: 420px;
+  margin: 0 16px;
+}
+
+.quick-add input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.quick-add-preview {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+}
+
+.quick-add-preview dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 8px;
+}
+
+.quick-add-preview dt {
+  color: var(--muted);
+}
+
+.quick-add-preview dd {
+  margin: 0;
+}
+
+.quick-add-preview ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quick-add-preview .buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
