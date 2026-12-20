@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import type { CalendarEvent, CalendarInfo } from "./api.ts";
+import { personName, type CalendarEvent, type CalendarInfo } from "./api.ts";
 import { formatTime } from "./dates.ts";
 
 interface Props {
@@ -28,9 +28,10 @@ export function EventDetails({ event, calendar, onClose }: Props) {
       </p>
       {event.location && <p>{event.location}</p>}
       {event.description && <p className="description">{event.description}</p>}
+      <p className="hint">Created by {personName(event.createdBy)}</p>
       {calendar && (
         <p className="hint">
-          {calendar.name} ({calendar.owner.username}) · {event.showAs === "free" ? "Free" : "Busy"}
+          {calendar.name} ({personName(calendar.owner)}) · {event.showAs === "free" ? "Free" : "Busy"}
         </p>
       )}
       <div className="actions">

@@ -282,6 +282,7 @@ export function App({ boot }: { boot: Boot }) {
           onSave={save}
           onDelete={dialog.kind === "edit" ? remove : undefined}
           onClose={() => setDialog(null)}
+          me={boot.user.sub}
         />
       )}
     </div>
