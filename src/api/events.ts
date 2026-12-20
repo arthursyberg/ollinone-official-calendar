@@ -14,9 +14,10 @@ const FORBIDDEN = { error: "forbidden" } as const;
  * `/api/events` and `/api/occurrences`.
  *
  * Event JSON: `{ id, calendarId, title, start, end, timeZone, location,
- * description, showAs, visibility }`, times as RFC 3339 instants (input
+ * description, showAs, visibility, createdBy }`, times as RFC 3339 instants (input
  * needs an explicit offset), `showAs` `busy|free`, `visibility`
- * `default|public|private`. Occurrences leave out `description` and name
+ * `default|public|private`, `createdBy` `{ sub, username }` or null for
+ * "deleted user" (output only). Occurrences leave out `description` and `createdBy` and name
  * their event as `eventId`. Sharing: an event the User may only see as busy
  * (free/busy role; a viewer and a private event) comes as a busy block,
  * `busyOnly: true` with blank `eventId`, `title` and `location` (and none

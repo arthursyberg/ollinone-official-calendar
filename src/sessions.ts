@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { passOnSharedCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { sessions, users } from "./db/schema.ts";
 import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
@@ -27,9 +28,11 @@ export interface Sessions {
   /** Ends a session. */
   end(cookie: string | undefined): Promise<void>;
   /**
-   * Erases the User (User Deletion): their People record, every session, and
-   * through ON DELETE CASCADE their calendars with all events. Events they
-   * created in others' calendars stay, with `created_by` null.
+   * Erases the User (User Deletion), in one transaction: their People record,
+   * every session, settings, and their unshared calendars with all events.
+   * Calendars they shared pass on (`passOnSharedCalendars`). Events they
+   * created in others' calendars stay, with `created_by` null ("deleted user").
+   * Erasing an unknown or already-erased User does nothing.
    */
   eraseUser(sub: string): Promise<void>;
 }
@@ -118,11 +121,13 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn)
     },
 
     async eraseUser(sub) {
-      // Sessions and calendars go with the User (ON DELETE CASCADE), all in
-      // this one statement, as do shares with and by them. TODO (User
-      // Deletion for shared calendars): calendars they shared must survive,
-      // passing to their longest-standing editor, not simply cascade.
-      await db.delete(users).where(eq(users.sub, sub));
+      await db.transaction(async (tx) => {
+        await passOnSharedCalendars(tx, sub);
+        // Sessions, settings, preferences, shares with them and their
+        // remaining (unshared) calendars with all events go with the User
+        // (ON DELETE CASCADE); events they made elsewhere lose `created_by`.
+        await tx.delete(users).where(eq(users.sub, sub));
+      });
     },
   };
 }
