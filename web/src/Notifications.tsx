@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Device } from "./api.ts";
 import { formatDate, formatTime } from "./dates.ts";
+import { t } from "./i18n.ts";
 
 /**
  * The Settings dialog's Notifications section: turn on reminders on this
@@ -32,7 +33,7 @@ export function NotificationSettings() {
     setStatus(null);
     try {
       if ((await Notification.requestPermission()) !== "granted") {
-        setStatus("Notifications are blocked for Calendar in this browser's settings.");
+        setStatus(t("notifications.blocked"));
         return;
       }
       const reg = await navigator.serviceWorker.ready;
@@ -41,9 +42,9 @@ export function NotificationSettings() {
         (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromBase64url(publicKey) }));
       await api.addDevice(subscription.toJSON(), deviceName());
       await load();
-      setStatus("Reminders will come to this device.");
+      setStatus(t("notifications.enabled"));
     } catch {
-      setStatus("Couldn't turn on notifications on this device.");
+      setStatus(t("notifications.enableFailed"));
     } finally {
       setBusy(false);
     }
@@ -57,7 +58,7 @@ export function NotificationSettings() {
       if (device.endpoint === mine) await (await (await registration())?.pushManager.getSubscription())?.unsubscribe();
       await load();
     } catch {
-      setStatus("Couldn't remove the device. Try again.");
+      setStatus(t("notifications.removeFailed"));
     } finally {
       setBusy(false);
     }
@@ -67,34 +68,35 @@ export function NotificationSettings() {
   const registered = mine !== null && devices.some((d) => d.endpoint === mine);
   return (
     <fieldset className="notifications">
-      <legend>Notifications</legend>
+      <legend>{t("notifications.label")}</legend>
       {supported ? (
         !registered && (
           <button type="button" onClick={enable} disabled={busy || !publicKey}>
-            Get reminders on this device
+            {t("notifications.enable")}
           </button>
         )
       ) : (
-        <p className="hint">This browser can't get notifications. On iPhone and iPad, add Calendar to your Home Screen first.</p>
+        <p className="hint">{t("notifications.unsupported")}</p>
       )}
       {devices.length === 0 ? (
-        <p className="hint">No devices get your reminders.</p>
+        <p className="hint">{t("notifications.none")}</p>
       ) : (
-        <ul className="devices" aria-label="Devices">
+        <ul className="devices" aria-label={t("notifications.devices")}>
           {devices.map((device) => (
             <li key={device.id}>
               <span>
-                {device.name}
-                {device.endpoint === mine && " (this device)"}
+                {device.endpoint === mine ? t("notifications.thisDevice", { name: device.name }) : device.name}
                 <br />
                 <small className="hint">
                   {device.lastUsedAt
-                    ? `Last reminded ${formatDate(new Date(device.lastUsedAt), { day: "numeric", month: "short" })}, ${formatTime(new Date(device.lastUsedAt))}`
-                    : `Added ${formatDate(new Date(device.createdAt), { day: "numeric", month: "short" })}`}
+                    ? t("notifications.lastReminded", {
+                        when: `${formatDate(new Date(device.lastUsedAt), { day: "numeric", month: "short" })} ${formatTime(new Date(device.lastUsedAt))}`,
+                      })
+                    : t("notifications.added", { when: formatDate(new Date(device.createdAt), { day: "numeric", month: "short" }) })}
                 </small>
               </span>
-              <button type="button" aria-label={`Remove ${device.name}`} onClick={() => remove(device)} disabled={busy}>
-                Remove
+              <button type="button" aria-label={t("notifications.removeDevice", { name: device.name })} onClick={() => remove(device)} disabled={busy}>
+                {t("notifications.remove")}
               </button>
             </li>
           ))}

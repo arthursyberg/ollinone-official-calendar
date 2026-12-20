@@ -1,4 +1,5 @@
 import { api, ApiError, type CalendarEvent, type EventInput } from "./api.ts";
+import { t } from "./i18n.ts";
 
 /**
  * Undo for the User's last change. Each change made in the app records
@@ -22,12 +23,12 @@ function stored(event: CalendarEvent): EventInput {
 }
 
 export const undoable = {
-  created: (event: CalendarEvent, message = "Event created"): Change => ({
+  created: (event: CalendarEvent, message = t("status.created")): Change => ({
     message,
     revert: () => api.deleteEvent(event.id),
   }),
   /** `split` is the series a "this and following" change made, which goes again. */
-  edited: (before: CalendarEvent, message = "Event saved", split?: CalendarEvent): Change => ({
+  edited: (before: CalendarEvent, message = t("status.saved"), split?: CalendarEvent): Change => ({
     message,
     revert: async () => {
       if (split) await api.deleteEvent(split.id);
@@ -40,7 +41,7 @@ export const undoable = {
    * is restored in place.
    */
   deleted: (before: CalendarEvent): Change => ({
-    message: "Event deleted",
+    message: t("status.deleted"),
     revert: async () => {
       try {
         await api.updateEvent(before.id, stored(before));

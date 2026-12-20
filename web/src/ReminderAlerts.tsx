@@ -1,4 +1,5 @@
 import type { ReminderAlert } from "./api.ts";
+import { t } from "./i18n.ts";
 
 interface Props {
   alerts: ReminderAlert[];
@@ -11,17 +12,17 @@ interface Props {
 export function ReminderAlerts({ alerts, onOpen, onDismiss }: Props) {
   if (alerts.length === 0) return null;
   return (
-    <section className="reminder-alerts" aria-label="Reminders">
+    <section className="reminder-alerts" aria-label={t("alerts.label")}>
       {alerts.map((alert) => (
         <div key={alert.tag} className="reminder-alert" role="alert">
           <strong>{alert.title}</strong>
           <span>{alert.body}</span>
           <div className="actions">
             <button type="button" onClick={() => onOpen(alert)}>
-              Open
+              {t("alerts.open")}
             </button>
             <button type="button" onClick={() => onDismiss(alert)}>
-              Dismiss
+              {t("alerts.dismiss")}
             </button>
           </div>
         </div>

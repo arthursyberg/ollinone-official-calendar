@@ -430,7 +430,7 @@ function busyBlock({ originalStart: _originalStart, ...o }: Occurrence): Occurre
   return { ...o, eventId: "", title: "", location: "", showAs: "busy", visibility: "private", busyOnly: true };
 }
 
-function toMaster(row: typeof events.$inferSelect): Master {
+export function toMaster(row: typeof events.$inferSelect): Master {
   return {
     id: row.id,
     calendarId: row.calendarId,
@@ -454,7 +454,7 @@ function toJson(changes: Partial<OccurrenceFields>): Record<string, unknown> {
   return { ...rest, ...(start ? { start: start.toISOString() } : {}), ...(end ? { end: end.toISOString() } : {}) };
 }
 
-function fromJson(json: unknown): Partial<OccurrenceFields> {
+export function fromJson(json: unknown): Partial<OccurrenceFields> {
   const { start, end, ...rest } = (json ?? {}) as Record<string, unknown>;
   return {
     ...(rest as Partial<OccurrenceFields>),

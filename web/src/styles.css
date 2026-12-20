@@ -12,13 +12,28 @@
   color: var(--fg);
 }
 
+/* Dark follows the device unless the User picked light or dark (theme.ts). Keep the two dark blocks the same. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #1f1f1f;
     --fg: #e8eaed;
     --muted: #9aa0a6;
     --line: #3c4043;
+    --danger: #f28b82;
   }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #1f1f1f;
+  --fg: #e8eaed;
+  --muted: #9aa0a6;
+  --line: #3c4043;
+  --danger: #f28b82;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {
@@ -144,7 +159,14 @@ main {
   color: var(--muted);
 }
 
+.all-day-cell {
+  display: flex;
+  min-width: 0;
+}
+
 .all-day-event {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   margin: 0 2px;
   padding: 0 6px;
@@ -381,6 +403,7 @@ button.icon:disabled {
 button.danger-fill {
   background: var(--danger);
   border-color: var(--danger);
+  color: var(--bg);
 }
 
 .calendar-dialog {
@@ -709,6 +732,17 @@ button:disabled {
   font-size: 14px;
 }
 
+/* In the DOM after the title, as the accessible name has it (title first); shown first. */
+.agenda-time,
+.chip-time {
+  order: -1;
+}
+
+.agenda-event .swatch,
+.chip .swatch {
+  order: -2;
+}
+
 .agenda-time {
   width: 120px;
   color: var(--muted);
@@ -1016,6 +1050,59 @@ button:disabled {
   bottom: 0;
   height: 6px;
   cursor: ns-resize;
+}
+
+/* Quick add (QuickAdd.tsx): a field in the header with its preview below. */
+.quick-add {
+  position: relative;
+  flex: 1;
+  max-width: 420px;
+  margin: 0 16px;
+}
+
+.quick-add input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.quick-add-preview {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+}
+
+.quick-add-preview dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 8px;
+}
+
+.quick-add-preview dt {
+  color: var(--muted);
+}
+
+.quick-add-preview dd {
+  margin: 0;
+}
+
+.quick-add-preview ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quick-add-preview .buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 /* Reminders (Reminders.tsx, ReminderAlerts.tsx, Notifications.tsx) */

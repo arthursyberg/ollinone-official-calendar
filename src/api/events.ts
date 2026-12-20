@@ -145,7 +145,7 @@ function targetOf(c: Context): OccurrenceTarget | undefined | "invalid" | "not-f
 }
 
 /** An event or occurrence as JSON: an all-day one's times are `YYYY-MM-DD`. */
-function withTimes<T extends { allDay: boolean; start: Date; end: Date }>(item: T) {
+export function withTimes<T extends { allDay: boolean; start: Date; end: Date }>(item: T) {
   if (!item.allDay) return item;
   return { ...item, start: formatDate(item.start), end: formatDate(item.end) };
 }
