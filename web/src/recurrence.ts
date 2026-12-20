@@ -3,6 +3,8 @@
  * RRULE it stands for (the server's `src/recurrence.ts` reads it). Rules
  * the simple form can't show are kept as a custom RRULE. Pure.
  */
+import { weekdayName } from "./dates.ts";
+import { t } from "./i18n.ts";
 
 export type Frequency = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 
@@ -22,21 +24,10 @@ export interface Repeat {
 }
 
 const CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
-const ORDINALS = ["first", "second", "third", "fourth", "fifth"];
-const UNITS: Record<Frequency, [string, string]> = {
-  DAILY: ["day", "days"],
-  WEEKLY: ["week", "weeks"],
-  MONTHLY: ["month", "months"],
-  YEARLY: ["year", "years"],
-};
-const ADVERBS: Record<Frequency, string> = { DAILY: "Daily", WEEKLY: "Weekly", MONTHLY: "Monthly", YEARLY: "Yearly" };
+const FREQUENCIES: string[] = ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"] satisfies Frequency[];
 
 function weekdayOf(date: string): number {
   return new Date(`${date}T00:00:00Z`).getUTCDay();
-}
-
-function weekdayName(day: number): string {
-  return new Date(Date.UTC(2026, 1, day + 1)).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
 }
 
 /** Which of its weekday in the month a date is: 1 for the first, -1 for the last. */
@@ -47,7 +38,7 @@ function ordinalInMonth(date: string): number {
 }
 
 function ordinalName(n: number): string {
-  return n === -1 ? "last" : ORDINALS[n - 1]!;
+  return n === -1 ? t("ordinal.last") : t(`ordinal.${n as 1 | 2 | 3 | 4 | 5}`);
 }
 
 /** The form's starting values for a rule, with `start` (`YYYY-MM-DD`) the series' first date. */
@@ -67,7 +58,7 @@ export function repeatFromRule(rrule: string | null, start: string): Repeat {
   const freq = parts.get("FREQ") as Frequency;
   const known = new Set(["FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY"]);
   const custom = { ...repeat, kind: "custom" as const };
-  if (![...parts.keys()].every((k) => known.has(k)) || !UNITS[freq]) return custom;
+  if (![...parts.keys()].every((k) => known.has(k)) || !FREQUENCIES.includes(freq)) return custom;
   repeat.kind = freq;
   repeat.interval = Number(parts.get("INTERVAL") ?? 1);
   if (parts.has("COUNT")) {
@@ -118,34 +109,36 @@ export function ruleFromRepeat(repeat: Repeat, start: string): string | null {
 /** The two ways a monthly rule can follow `start`: its day and its weekday. */
 export function monthlyChoices(start: string): { date: string; weekday: string } {
   return {
-    date: `Day ${Number(start.slice(8))}`,
-    weekday: `The ${ordinalName(ordinalInMonth(start))} ${weekdayName(weekdayOf(start))}`,
+    date: t("repeat.monthlyDate", { day: Number(start.slice(8)) }),
+    weekday: t("repeat.monthlyWeekday", { ordinal: ordinalName(ordinalInMonth(start)), weekday: weekdayName(weekdayOf(start)) }),
   };
 }
 
 /** The unit after "Every N" for a frequency. */
 export function unitName(kind: Frequency, interval: number): string {
-  return UNITS[kind][interval === 1 ? 0 : 1];
+  return t(`repeat.unit.${kind}`, { count: interval });
 }
 
-/** A plain-English summary of a rule ("Weekly on Monday, Wednesday, 4 times"), or the rule itself if it's unusual. */
+/** A summary of a rule for people ("Weekly on Monday, Wednesday, 4 times"), or the rule itself if it's unusual. */
 export function describeRule(rrule: string | null, start: string): string {
-  if (!rrule) return "Does not repeat";
+  if (!rrule) return t("repeat.none");
   const repeat = repeatFromRule(rrule, start);
-  if (repeat.kind === "none" || repeat.kind === "custom") return `Custom: ${rrule}`;
-  let text = repeat.interval > 1 ? `Every ${repeat.interval} ${unitName(repeat.kind, repeat.interval)}` : ADVERBS[repeat.kind];
+  if (repeat.kind === "none" || repeat.kind === "custom") return t("describe.custom", { rule: rrule });
+  let text = repeat.interval > 1 ? t("describe.every", { count: repeat.interval, unit: unitName(repeat.kind, repeat.interval) }) : t(`repeat.${repeat.kind}`);
   if (repeat.kind === "WEEKLY") {
     const days = [...repeat.weekdays].sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7));
-    text += ` on ${days.map(weekdayName).join(", ")}`;
+    text = t("describe.weeklyOn", { rule: text, days: days.map((d) => weekdayName(d)).join(t("describe.listSeparator")) });
   }
   if (repeat.kind === "MONTHLY") {
-    const choices = monthlyChoices(start);
-    text += repeat.monthly === "weekday" ? ` on the ${choices.weekday.slice(4)}` : ` on day ${Number(start.slice(8))}`;
+    text =
+      repeat.monthly === "weekday"
+        ? t("describe.onThe", { rule: text, ordinal: ordinalName(ordinalInMonth(start)), weekday: weekdayName(weekdayOf(start)) })
+        : t("describe.onDay", { rule: text, day: Number(start.slice(8)) });
   }
-  if (repeat.ends === "count") text += `, ${repeat.count} ${repeat.count === 1 ? "time" : "times"}`;
+  if (repeat.ends === "count") text = t("describe.times", { rule: text, count: repeat.count });
   if (repeat.ends === "until" && repeat.until) {
     const until = new Date(`${repeat.until}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-    text += `, until ${until}`;
+    text = t("describe.until", { rule: text, date: until });
   }
   return text;
 }
