@@ -179,6 +179,26 @@ export type EventInput = Partial<Omit<CalendarEvent, "id" | "organizer" | "guest
   guests?: string[];
 };
 
+/** A guest quick add read: as typed, and the User Calendar knows by that username (null: nobody). */
+export interface QuickAddGuest {
+  name: string;
+  sub: string | null;
+  username: string | null;
+}
+
+/** Quick add's reading of a line of text (`src/api/quick-add.ts`): event fields ready to create, plus guests. */
+export interface QuickAddDraft {
+  title: string;
+  allDay: boolean;
+  start: string;
+  end: string;
+  timeZone: string;
+  endTimeZone: string;
+  location: string;
+  rrule: string | null;
+  guests: QuickAddGuest[];
+}
+
 export interface Me {
   sub: string;
   username: string;
@@ -286,6 +306,8 @@ export const api = {
   /** An event, or with `occurrence` one occurrence of a repeating event. */
   event: (id: string, occurrence?: string) => call<CalendarEvent>("GET", eventPath(id, occurrence ? { occurrence } : undefined)),
   createEvent: (input: EventInput) => call<CalendarEvent>("POST", "/events", input),
+  /** Reads plain language into a draft event; saves nothing. */
+  quickAdd: (text: string) => call<QuickAddDraft>("POST", "/quick-add", { text }),
   /** With a target, changes that occurrence of a repeating event, it and the following ones, or all. */
   updateEvent: (id: string, changes: EventInput, target?: OccurrenceTarget) =>
     call<CalendarEvent>("PATCH", eventPath(id, target && { ...target }), changes),
