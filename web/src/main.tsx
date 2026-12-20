@@ -6,6 +6,12 @@ import "./styles.css";
 // The server puts the signed-in User into the page (src/web-app.ts).
 const boot = JSON.parse(document.getElementById("boot")?.textContent ?? "null") as Boot;
 
+// The service worker (web/public/sw.js) makes Calendar installable and
+// readable offline.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <App boot={boot} />
