@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CALENDAR_COLORS, type CalendarInfo, type CalendarInput } from "./api.ts";
+import { SharingSection } from "./SharingSection.tsx";
 
 export type CalendarDialogTarget = { kind: "new" } | { kind: "edit"; calendar: CalendarInfo };
 
@@ -12,7 +13,11 @@ interface Props {
   onClose(): void;
 }
 
-/** Creates a calendar, or edits one: name, color, description, default; deletes it after asking. */
+/**
+ * Creates a calendar, or edits one the User owns: name, color,
+ * description, default, sharing; deletes it after asking. (Calendars shared
+ * with the User have `SharedCalendarDialog`.)
+ */
 export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const confirm = useRef<HTMLDialogElement>(null);
@@ -123,6 +128,7 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
           </button>
         </div>
       </form>
+      {initial && <SharingSection calendarId={initial.id} />}
       {confirming && initial && (
         <dialog
           ref={confirm}

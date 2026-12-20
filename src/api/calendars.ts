@@ -5,19 +5,24 @@ import { jsonBody } from "./events.ts";
 
 const INVALID = { error: "invalid_calendar" } as const;
 const NOT_FOUND = { error: "not_found" } as const;
+const FORBIDDEN = { error: "forbidden" } as const;
 
 /**
- * `/api/calendars`: the signed-in User's calendars.
+ * `/api/calendars`: the calendars the signed-in User can see, their own
+ * and those shared with them (sharing itself: `src/api/shares.ts`).
  *
- * Calendar JSON: `{ id, name, color, description, isDefault, hidden, role }`,
- * `color` as `#rrggbb`. `GET /` lists them in the User's order.
+ * Calendar JSON: `{ id, name, color, description, isDefault, hidden, role,
+ * owner: { sub, username } }`, `color` as `#rrggbb`, `role`
+ * `owner|editor|viewer|freebusy`. `GET /` lists them in the User's order.
  * `POST /` takes `{ name, color?, description? }` and answers 201 (the new
  * calendar goes last). `PATCH /:id` takes any of `{ name, color,
- * description, hidden, isDefault: true }` (`hidden` is the User's own
- * preference; the rest are owner-only). `PUT /order` takes `{ ids }`, every
+ * description, hidden, isDefault: true }`: `hidden` is the User's own
+ * preference, and so is `color` on a calendar shared with them; the rest
+ * are owner-only (403 `forbidden` for others). `PUT /order` takes `{ ids }`, every
  * one of the User's calendars once (else 400 `invalid_order`), and answers
- * 204. `DELETE /:id` deletes the calendar and its events (204); the
- * default answers 409 `default_calendar` until another is made the default.
+ * 204. `DELETE /:id` deletes the calendar and its events (204, owner
+ * only); the default answers 409 `default_calendar` until another is made
+ * the default.
  */
 export function calendarRoutes(deps: { calendars: Calendars }): Hono<AuthEnv> {
   const { calendars } = deps;
@@ -43,12 +48,15 @@ export function calendarRoutes(deps: { calendars: Calendars }): Hono<AuthEnv> {
     const parsed = parseCalendarChanges(await jsonBody(c));
     if (!parsed.ok) return c.json(INVALID, 400);
     const updated = await calendars.update(c.get("user"), c.req.param("id"), parsed.value);
-    return updated === "not-found" ? c.json(NOT_FOUND, 404) : c.json(updated);
+    if (updated === "not-found") return c.json(NOT_FOUND, 404);
+    if (updated === "forbidden") return c.json(FORBIDDEN, 403);
+    return c.json(updated);
   });
 
   routes.delete("/:id", async (c) => {
     const result = await calendars.remove(c.get("user"), c.req.param("id"));
     if (result === "not-found") return c.json(NOT_FOUND, 404);
+    if (result === "forbidden") return c.json(FORBIDDEN, 403);
     if (result === "default") return c.json({ error: "default_calendar" }, 409);
     return c.body(null, 204);
   });
