@@ -248,3 +248,73 @@ test("invitation notifications are pushes only: no in-page reminder alert", asyn
     stream.close();
   }
 });
+
+const ALL_ON = { reminders: true, invitations: true, changes: true, answers: true };
+
+test("a User gets every kind of notification until they choose otherwise, and only they see their choice", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  expect(await ok(ana.browser, "GET", "/notification-preferences")).toEqual(ALL_ON);
+
+  expect(await ok(ana.browser, "PATCH", "/notification-preferences", { changes: false })).toEqual({ ...ALL_ON, changes: false });
+  expect(await ok(ana.browser, "PATCH", "/notification-preferences", { answers: false })).toEqual({ ...ALL_ON, changes: false, answers: false });
+  expect(await ok(ana.browser, "GET", "/notification-preferences")).toEqual({ ...ALL_ON, changes: false, answers: false });
+  expect(await ok(bo.browser, "GET", "/notification-preferences")).toEqual(ALL_ON);
+
+  for (const bad of [{ changes: "no" }, { reminders: null }, [], "x"]) {
+    const res = await api(ana.browser, "PATCH", "/notification-preferences", bad);
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.body)).toEqual({ error: "invalid_preferences" });
+  }
+  expect(await ok(ana.browser, "GET", "/notification-preferences")).toEqual({ ...ALL_ON, changes: false, answers: false });
+  expect((await calendar.browser().json("GET", `${calendar.config.appUrl}/api/notification-preferences`)).status).toBe(401);
+});
+
+test("each kind of notification a User turns off stops, and the others still come", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  await ok(bo.browser, "PATCH", "/notification-preferences", { invitations: false });
+  await ok(ana.browser, "PATCH", "/notification-preferences", { answers: false });
+
+  const event = await createEvent(ana, { guests: ["bo"] });
+  await ok(bo.browser, "PATCH", `/events/${event.id}/invitation`, { response: "declined" });
+  await sleep(QUIET_MS);
+  expect(pushesTo(bo)).toEqual([]);
+  expect(pushesTo(ana)).toEqual([]);
+
+  // Changes still come to bo; then he turns those off too.
+  await ok(ana.browser, "PATCH", `/events/${event.id}`, { title: "Planning v2" });
+  await expect.poll(() => pushesTo(bo).map((p) => p.type)).toEqual(["changed"]);
+  await ok(bo.browser, "PATCH", "/notification-preferences", { changes: false });
+  await ok(ana.browser, "DELETE", `/events/${event.id}`);
+  await sleep(QUIET_MS);
+  expect(pushesTo(bo).map((p) => p.type)).toEqual(["changed"]);
+});
+
+test("a User who turns reminders off gets no reminder push or in-page alert", async () => {
+  const ana = await signedIn("ana");
+  await ok(ana.browser, "PATCH", "/notification-preferences", { reminders: false });
+  const event = await createEvent(ana, { start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z" });
+  await ok(ana.browser, "PUT", `/events/${event.id}/reminders`, { reminders: [10] });
+  const stream = await ana.browser.events(`${calendar.config.appUrl}/api/updates`);
+  try {
+    expect(await stream.nextOf("ready")).not.toBeNull();
+    calendar.clock.set("2026-06-15T09:50:00Z");
+    expect((await stream.collect(QUIET_MS * 2)).filter((e) => e.event === "reminder")).toEqual([]);
+    expect(pushesTo(ana)).toEqual([]);
+  } finally {
+    stream.close();
+  }
+});
+
+test("User Deletion erases the User's notification choices", async () => {
+  const ana = await signedIn("ana");
+  await ok(ana.browser, "PATCH", "/notification-preferences", { reminders: false });
+  hub.deleteUser(ana.sub);
+  expect((await hub.sendNotice(calendar, { type: "user.deleted", subject: ana.sub })).status).toBeLessThan(300);
+
+  hub.restoreUser(ana.sub, "ana");
+  const again = calendar.browser();
+  await signIn(calendar, hub, again, "ana");
+  expect(await ok(again, "GET", "/notification-preferences")).toEqual(ALL_ON);
+});

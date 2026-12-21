@@ -19,6 +19,7 @@ import { createDevices } from "./devices.ts";
 import { createEvents } from "./events.ts";
 import { createPush } from "./push.ts";
 import { deviceRoutes } from "./api/devices.ts";
+import { notificationPreferenceRoutes } from "./api/notification-preferences.ts";
 import { reminderRoutes } from "./api/reminders.ts";
 import { startNotificationWorker } from "./notifications.ts";
 import { createReminders } from "./reminders.ts";
@@ -146,6 +147,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
   app.route("/api/devices", deviceRoutes({ devices, publicKey: push.publicKey }));
+  app.route("/api/notification-preferences", notificationPreferenceRoutes({ db }));
   app.route("/api", reminderRoutes({ reminders }));
   // Live updates (Server-Sent Events); see src/live.ts.
   app.get("/api/updates", (c) => live.stream(c, c.get("user"), c.get("session")));
