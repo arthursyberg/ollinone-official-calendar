@@ -75,6 +75,9 @@ test("an event created without a calendar lands in the default calendar with sen
     showAs: "busy",
     visibility: "default",
     rrule: null,
+    kind: "event",
+    declineMessage: "",
+    silenceNotifications: false,
     createdBy: { sub, username: "ana" },
     organizer: { sub, username: "ana" },
     guestPermissions: { seeGuests: true, invite: true, modify: false },
@@ -100,6 +103,7 @@ test("the week's occurrences include the User's events in that range", async () 
       location: "",
       showAs: "busy",
       visibility: "default",
+      kind: "event",
     },
   ]);
 });

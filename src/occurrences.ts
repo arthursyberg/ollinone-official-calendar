@@ -1,3 +1,4 @@
+import type { EventKind } from "./away.ts";
 import { parseRule, seriesStarts } from "./recurrence.ts";
 import { DAY_MS, startOfDateIn } from "./time.ts";
 
@@ -33,6 +34,8 @@ export interface EventRecord {
   visibility: "default" | "public" | "private";
   /** The RRULE of a repeating event, null for a one-off. */
   rrule: string | null;
+  /** An ordinary event, or the calendar owner's out of office or focus time (see `src/away.ts`). */
+  kind: EventKind;
   /** Cancelled and changed occurrences of a repeating event. */
   exceptions?: readonly EventException[];
 }
@@ -77,6 +80,7 @@ export interface Occurrence {
   location: string;
   showAs: "busy" | "free";
   visibility: "default" | "public" | "private";
+  kind: EventKind;
   /** For an occurrence of a repeating event: the start the rule gave it, which names it in edits. */
   originalStart?: Date;
   /** Set when the User may see only that the time is busy (sharing); title, location and eventId are blank. */
@@ -158,6 +162,7 @@ function base(event: EventRecord, start: Date): Occurrence {
     location: event.location,
     showAs: event.showAs,
     visibility: event.visibility,
+    kind: event.kind,
     ...(event.rrule ? { originalStart: start } : {}),
   };
 }

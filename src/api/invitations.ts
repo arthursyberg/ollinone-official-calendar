@@ -20,11 +20,13 @@ const INVALID = { error: "invalid_invitation" } as const;
  * `guestPermissions` `{ seeGuests, invite, modify }` (set in `POST` or
  * `PATCH /api/events/:id` by the organizer side, any of the three;
  * defaults true, true, false), `guests` `[{ sub, username, response,
- * proposal }]` (all of them for the calendar's members; for a guest only
+ * message, proposal }]` (all of them for the calendar's members; for a guest only
  * themself unless `seeGuests`) and, for a guest, `invitation` `{ response,
  * hidden }`. `response` is `needsAction` (unanswered), `accepted`,
  * `declined` or `tentative` (maybe), for the whole series of a repeating
- * event. `proposal` is `{ start, end }` (plus `occurrence`, the original
+ * event. `message` is what the answer came with: the guest's out-of-office
+ * message when it declined the invitation as they were invited (#21,
+ * `src/away.ts`), cleared by their own answer; otherwise null. `proposal` is `{ start, end }` (plus `occurrence`, the original
  * start, for a repeating event) or null; only the organizer side and the
  * guest who made it see it.
  *
@@ -37,7 +39,7 @@ const INVALID = { error: "invalid_invitation" } as const;
  * - `POST /api/events/:id/guests` `{ username }`: invites (organizer side,
  *   or a guest with `invite`); answers the guest. 404 `unknown_user` when
  *   Calendar has never seen them, 400 `invalid_invitation` for the
- *   organizer. Inviting someone again changes nothing.
+ *   organizer or an out-of-office or focus-time event. Inviting someone again changes nothing.
  * - `DELETE /api/events/:id/guests/:sub`: uninvites (organizer side), 204.
  *
  * Guests outside the Hub (#18, `src/outside-guests.ts`), only when the
@@ -81,6 +83,7 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
       if (result === "forbidden") return c.json(FORBIDDEN, 403);
       if (result === "mail-off") return c.json({ error: "mail_not_set_up" }, 400);
       if (result === "too-many") return c.json({ error: "too_many_guests" }, 400);
+      if (result === "not-a-meeting") return c.json(INVALID, 400);
       return c.json(result);
     }
     const username = typeof body?.username === "string" ? body.username.trim() : "";
@@ -89,7 +92,7 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
     if (result === "not-found") return c.json(NOT_FOUND, 404);
     if (result === "forbidden") return c.json(FORBIDDEN, 403);
     if (result === "unknown-user") return c.json({ error: "unknown_user" }, 404);
-    if (result === "organizer") return c.json(INVALID, 400);
+    if (result === "organizer" || result === "not-a-meeting") return c.json(INVALID, 400);
     return c.json(result);
   });
 
