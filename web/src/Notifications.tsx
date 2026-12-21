@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type Device } from "./api.ts";
+import { api, type Device, type NotificationPreferences } from "./api.ts";
 import { formatDate, formatTime } from "./dates.ts";
 import { t } from "./i18n.ts";
 
@@ -105,6 +105,50 @@ export function NotificationSettings() {
       {status && (
         <p className="hint" role="status">
           {status}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+const KINDS = ["reminders", "invitations", "changes", "answers"] as const;
+
+/**
+ * The Settings dialog's choice of which notifications the User gets
+ * (`/api/notification-preferences`); each box saves at once.
+ */
+export function NotificationPreferenceSettings() {
+  const [preferences, setPreferences] = useState<NotificationPreferences | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    api.notificationPreferences().then(setPreferences, () => setFailed(true));
+  }, []);
+
+  async function change(kind: (typeof KINDS)[number], on: boolean) {
+    setFailed(false);
+    setPreferences((p) => p && { ...p, [kind]: on });
+    try {
+      setPreferences(await api.updateNotificationPreferences({ [kind]: on }));
+    } catch {
+      setPreferences((p) => p && { ...p, [kind]: !on });
+      setFailed(true);
+    }
+  }
+
+  if (preferences === null) return null;
+  return (
+    <fieldset className="notifications">
+      <legend>{t("notifications.kinds")}</legend>
+      {KINDS.map((kind) => (
+        <label key={kind} className="inline">
+          <input type="checkbox" checked={preferences[kind]} onChange={(e) => change(kind, e.target.checked)} />
+          {t(`notifications.kind.${kind}`)}
+        </label>
+      ))}
+      {failed && (
+        <p className="error" role="alert">
+          {t("notifications.saveFailed")}
         </p>
       )}
     </fieldset>
