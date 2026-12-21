@@ -8,7 +8,8 @@ import { canonicalTimeZone } from "./time.ts";
  * A User's view settings: which day weeks start on (0 is Sunday), whether
  * weekends show, working hours (`HH:MM`, `end` up to `24:00`, and the
  * working days), an optional second time zone and how many days the custom
- * view shows. Every view in the browser app follows them.
+ * view shows. Every view in the browser app follows them. Also whether
+ * others may see the User's free/busy (`src/free-busy.ts`).
  */
 export interface ViewSettings {
   weekStart: number;
@@ -16,11 +17,13 @@ export interface ViewSettings {
   workingHours: { start: string; end: string; days: number[] };
   secondTimeZone: string | null;
   customDays: number;
+  /** Whether other Users see this User's busy blocks and working hours (Find a time). */
+  shareFreeBusy: boolean;
 }
 
 export interface Settings {
   /** `locale` (a BCP 47 tag, the browser's language) picks the default week start until the User sets one. */
-  get(user: User, locale?: string | null): Promise<ViewSettings>;
+  get(user: Pick<User, "sub">, locale?: string | null): Promise<ViewSettings>;
   /** Applies `changes` on top of the User's current settings. */
   update(user: User, changes: Partial<ViewSettings>, locale?: string | null): Promise<ViewSettings>;
 }
@@ -31,6 +34,7 @@ export const DEFAULT_SETTINGS: ViewSettings = {
   workingHours: { start: "09:00", end: "17:00", days: [1, 2, 3, 4, 5] },
   secondTimeZone: null,
   customDays: 4,
+  shareFreeBusy: true,
 };
 
 /**
@@ -97,6 +101,10 @@ export function parseSettingsChanges(body: unknown): Parsed<Partial<ViewSettings
     if (!Number.isInteger(n) || (n as number) < CUSTOM_DAYS.min || (n as number) > CUSTOM_DAYS.max) return { ok: false };
     out.customDays = n as number;
   }
+  if ("shareFreeBusy" in input) {
+    if (typeof input.shareFreeBusy !== "boolean") return { ok: false };
+    out.shareFreeBusy = input.shareFreeBusy;
+  }
   if ("workingHours" in input) {
     const hours = input.workingHours as Record<string, unknown> | null;
     if (typeof hours !== "object" || hours === null) return { ok: false };
@@ -110,7 +118,7 @@ export function parseSettingsChanges(body: unknown): Parsed<Partial<ViewSettings
 }
 
 export function createSettings(db: NodePgDatabase): Settings {
-  async function get(user: User, locale?: string | null): Promise<ViewSettings> {
+  async function get(user: Pick<User, "sub">, locale?: string | null): Promise<ViewSettings> {
     const [row] = await db.select().from(viewSettings).where(eq(viewSettings.sub, user.sub));
     if (!row) return defaultSettings(locale);
     return {
@@ -119,6 +127,7 @@ export function createSettings(db: NodePgDatabase): Settings {
       workingHours: { start: hhmm(row.workStart), end: hhmm(row.workEnd), days: row.workingDays },
       secondTimeZone: row.secondTimeZone,
       customDays: row.customDays,
+      shareFreeBusy: row.shareFreeBusy,
     };
   }
 
@@ -136,6 +145,7 @@ export function createSettings(db: NodePgDatabase): Settings {
         workingDays: next.workingHours.days,
         secondTimeZone: next.secondTimeZone,
         customDays: next.customDays,
+        shareFreeBusy: next.shareFreeBusy,
       };
       await db
         .insert(viewSettings)

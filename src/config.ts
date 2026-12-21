@@ -26,6 +26,13 @@ export interface Config {
    */
   defaultTimeZone: string;
   /**
+   * `OLLINONE_SECRET_APP_KEY` (the manifest's `app-key` secret): 64 hex
+   * digits the Hub keeps with the App's data, so it survives Uninstall and
+   * reinstall. The Web Push (VAPID) key pair is derived from it
+   * (`src/push.ts`).
+   */
+  appKey: string;
+  /**
    * The Admin's mail server (the optional `SMTP_*` settings), to email
    * guests outside the Hub. Mail is on only when `SMTP_HOST` and
    * `SMTP_FROM` are both set; otherwise this is absent and every mail
@@ -65,6 +72,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     noticeKey: env.OLLINONE_NOTICE_KEY ?? "",
     defaultTimeZone: canonicalTimeZone(env.DEFAULT_TIMEZONE) ?? "UTC",
     smtp: smtpConfig(env),
+    appKey: env.OLLINONE_SECRET_APP_KEY ?? "",
     testAccessTokenSeconds: positiveNumber(env.CALENDAR_TEST_ACCESS_TOKEN_SECONDS),
   };
 }

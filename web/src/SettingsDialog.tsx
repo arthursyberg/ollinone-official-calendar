@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, type ViewSettings } from "./api.ts";
 import { weekdayName } from "./dates.ts";
+import { NotificationSettings } from "./Notifications.tsx";
 import { t } from "./i18n.ts";
 import type { Theme } from "./theme.ts";
 
@@ -16,7 +17,7 @@ interface Props {
 
 const DAYS = [0, 1, 2, 3, 4, 5, 6];
 
-/** The User's view settings: week start, weekends, working hours, second time zone, custom view length. */
+/** The User's view settings: week start, weekends, working hours, second time zone, custom view length; and sharing free/busy. */
 export function SettingsDialog({ settings, theme, onTheme, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -29,6 +30,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onClose }: Pr
   const [days, setDays] = useState(new Set(settings.workingHours.days));
   const [secondTimeZone, setSecondTimeZone] = useState(settings.secondTimeZone ?? "");
   const [customDays, setCustomDays] = useState(String(settings.customDays));
+  const [shareFreeBusy, setShareFreeBusy] = useState(settings.shareFreeBusy);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const zones = useMemo(() => Intl.supportedValuesOf("timeZone"), []);
@@ -51,6 +53,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onClose }: Pr
         workingHours: { start, end: endValue, days: DAYS.filter((d) => days.has(d)) },
         secondTimeZone: secondTimeZone.trim() || null,
         customDays: Number(customDays),
+        shareFreeBusy,
       });
     } catch (err) {
       setError(
@@ -120,6 +123,13 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onClose }: Pr
           {t("settings.customDays")}
           <input type="number" min={2} max={14} value={customDays} onChange={(e) => setCustomDays(e.target.value)} required />
         </label>
+        <label className="inline">
+          <input type="checkbox" checked={shareFreeBusy} onChange={(e) => setShareFreeBusy(e.target.checked)} aria-describedby={`${titleId}-freebusy`} />
+          {t("settings.shareFreeBusy")}
+        </label>
+        <p className="hint" id={`${titleId}-freebusy`}>
+          {t("settings.shareFreeBusyHint")}
+        </p>
         <label>
           {t("settings.theme")}
           <select value={theme} onChange={(e) => onTheme(e.target.value as Theme)} aria-describedby={`${titleId}-theme`}>
@@ -131,6 +141,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onClose }: Pr
         <p className="hint" id={`${titleId}-theme`}>
           {t("settings.themeHint")}
         </p>
+        <NotificationSettings />
         {error && (
           <p className="error" role="alert">
             {error}

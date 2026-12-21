@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CALENDAR_COLORS, personName, type CalendarInfo } from "./api.ts";
+import { SavedReminders } from "./Reminders.tsx";
 import { t } from "./i18n.ts";
 import type { SharedRole } from "./api.ts";
 
@@ -84,6 +85,7 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
             />
           ))}
         </fieldset>
+        {calendar.role !== "freebusy" && <SavedReminders calendarId={calendar.id} label={t("reminders.defaults")} />}
         {error && (
           <p className="error" role="alert">
             {error}
