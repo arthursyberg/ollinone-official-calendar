@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AgendaView } from "./AgendaView.tsx";
 import {
   api,
@@ -11,7 +11,6 @@ import {
   type BookingPageInput,
   signOutStarted,
   type CalendarEvent,
-  type CalendarInfo,
   type CalendarInput,
   type EventInput,
   type Occurrence,
@@ -30,6 +29,8 @@ import { CalendarList } from "./CalendarList.tsx";
 import { addDaysToIso, atMinutes, isoDate, minutesInto, parseIsoDate, setTimeZone, startOfDay, timeZones, yearOf } from "./dates.ts";
 import { t } from "./i18n.ts";
 import { ShortcutsDialog } from "./ShortcutsDialog.tsx";
+import { useShortcuts } from "./shortcuts.ts";
+import { useBookings, useCalendars, useOccurrences, useTasks } from "./data.ts";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./theme.ts";
 import { hhmmMinutes } from "./WeekView.tsx";
 import { EventDetails } from "./EventDetails.tsx";
@@ -113,15 +114,8 @@ export function App({ boot }: { boot: Boot }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   useEffect(() => applyTheme(theme), [theme]);
-  /** The User's calendars, in their order. */
-  const [calendarList, setCalendarList] = useState<CalendarInfo[]>([]);
-  const calendars = useMemo(() => new Map(calendarList.map((c) => [c.id, c])), [calendarList]);
-  const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [calendarDialog, setCalendarDialog] = useState<CalendarDialogTarget | null>(null);
-  /** Tasks due in the shown range, and every task (the sidebar lists the undated ones). */
-  const [rangeTasks, setRangeTasks] = useState<Task[]>([]);
-  const [allTasks, setAllTasks] = useState<Task[]>([]);
   const [taskDialog, setTaskDialog] = useState<TaskDialogTarget | null>(null);
   /** An event shown read-only (the User views its shared calendar). */
   const [details, setDetails] = useState<CalendarEvent | null>(null);
@@ -137,19 +131,11 @@ export function App({ boot }: { boot: Boot }) {
     setStatus(change.message);
   }
 
-  // Live updates fetch the list at any moment: keep only the newest
-  // request's answer, and drop answers older than a change made here.
-  const calendarsVersion = useRef(0);
-  const reloadCalendars = useCallback(async () => {
-    const version = ++calendarsVersion.current;
-    const list = await api.calendars();
-    if (version === calendarsVersion.current) setCalendarList(list);
-  }, []);
+  const { calendarList, calendars, reloadCalendars, toggleCalendar, moveCalendar } = useCalendars();
 
   useEffect(() => {
-    reloadCalendars();
     api.settings().then(setSettings);
-  }, [reloadCalendars]);
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), TICK_MS);
@@ -160,68 +146,16 @@ export function App({ boot }: { boot: Boot }) {
   const rangeStart = range?.start.getTime();
   const rangeEnd = range?.end.getTime();
 
+  const { occurrences, reload } = useOccurrences(rangeStart, rangeEnd, timeZone);
+  const { rangeTasks, allTasks, reloadTasks, toggleTask } = useTasks(rangeStart, rangeEnd);
+
   // Hidden calendars' events stay loaded and are filtered out here, so
   // showing a calendar again needs no request.
   const shown = useMemo(() => occurrences.filter((o) => calendars.get(o.calendarId)?.hidden === false), [occurrences, calendars]);
 
-  const latest = useRef(0);
-  const reload = useCallback(async () => {
-    if (rangeStart === undefined || rangeEnd === undefined) return;
-    // Paging quickly can answer out of order: keep only the newest request's answer.
-    const request = ++latest.current;
-    let result: Occurrence[];
-    try {
-      result = await api.occurrences(new Date(rangeStart), new Date(rangeEnd), timeZone);
-    } catch (error) {
-      // Offline with no copy of this range: show it empty rather than the last range's events.
-      if (request === latest.current) setOccurrences([]);
-      throw error;
-    }
-    if (request === latest.current) setOccurrences(result);
-  }, [rangeStart, rangeEnd, timeZone]);
-
-  useEffect(() => {
-    reload();
-  }, [reload]);
-
-  const latestTasks = useRef(0);
-  const reloadTasks = useCallback(async () => {
-    if (rangeStart === undefined || rangeEnd === undefined) return;
-    const request = ++latestTasks.current;
-    const due = { from: isoDate(new Date(rangeStart)), to: isoDate(new Date(rangeEnd)) };
-    let inRange: Task[], all: Task[];
-    try {
-      [inRange, all] = await Promise.all([api.tasks(due), api.tasks()]);
-    } catch (error) {
-      // Offline with no copy of this range: show no tasks rather than the last range's.
-      if (request === latestTasks.current) setRangeTasks([]);
-      throw error;
-    }
-    if (request !== latestTasks.current) return;
-    setRangeTasks(inRange);
-    setAllTasks(all);
-  }, [rangeStart, rangeEnd]);
-
-  useEffect(() => {
-    reloadTasks();
-  }, [reloadTasks]);
-
   // Booking pages and the bookings waiting for approval (sidebar).
-  const [bookingPages, setBookingPages] = useState<BookingPage[]>([]);
-  const [bookings, setBookings] = useState<Booking[]>([]);
+  const { bookingPages, bookings, reloadBookings } = useBookings();
   const [bookingDialog, setBookingDialog] = useState<BookingDialogTarget | null>(null);
-  const latestBookings = useRef(0);
-  const reloadBookings = useCallback(async () => {
-    const request = ++latestBookings.current;
-    const [pages, list] = await Promise.all([api.bookingPages(), api.bookings()]);
-    if (request !== latestBookings.current) return;
-    setBookingPages(pages);
-    setBookings(list);
-  }, []);
-
-  useEffect(() => {
-    reloadBookings().catch(() => {});
-  }, [reloadBookings]);
 
   async function saveBookingPage(input: BookingPageInput) {
     if (bookingDialog?.kind === "edit") await api.updateBookingPage(bookingDialog.page.id, input);
@@ -459,8 +393,7 @@ export function App({ boot }: { boot: Boot }) {
 
   // Keyboard shortcuts (VIEW_KEYS, ShortcutsDialog.tsx), unless the User is
   // typing or a dialog is open. Ctrl+Z (Cmd+Z) undoes.
-  const shortcut = useRef<((e: KeyboardEvent) => boolean) | undefined>(undefined);
-  shortcut.current = (e) => {
+  useShortcuts((e) => {
     if (dialog || calendarDialog || taskDialog || bookingDialog || details || settingsOpen || shortcutsOpen || scopeQuestion) return false;
     if (e.ctrlKey || e.metaKey) {
       if (e.key.toLowerCase() !== "z" || e.shiftKey || e.altKey || !lastChange) return false;
@@ -482,45 +415,11 @@ export function App({ boot }: { boot: Boot }) {
     else if (key === "c") createFromKeyboard();
     else return false;
     return true;
-  };
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.defaultPrevented || e.repeat) return;
-      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable], dialog")) return;
-      if (shortcut.current?.(e)) e.preventDefault();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  });
 
   async function saveSettings(changes: ViewSettings) {
     setSettings(await api.updateSettings(changes));
     setSettingsOpen(false);
-  }
-
-  async function toggleCalendar(calendar: CalendarInfo, show: boolean) {
-    calendarsVersion.current++;
-    setCalendarList((list) => list.map((c) => (c.id === calendar.id ? { ...c, hidden: !show } : c)));
-    try {
-      await api.updateCalendar(calendar.id, { hidden: !show });
-    } finally {
-      await reloadCalendars();
-    }
-  }
-
-  async function moveCalendar(calendar: CalendarInfo, by: -1 | 1) {
-    const ids = calendarList.map((c) => c.id);
-    const from = ids.indexOf(calendar.id);
-    const to = from + by;
-    if (from < 0 || to < 0 || to >= ids.length) return;
-    [ids[from], ids[to]] = [ids[to]!, ids[from]!];
-    calendarsVersion.current++;
-    setCalendarList(ids.map((id) => calendars.get(id)!));
-    try {
-      await api.reorderCalendars(ids);
-    } finally {
-      await reloadCalendars();
-    }
   }
 
   async function saveCalendar(fields: CalendarInput & { name: string }) {
@@ -536,19 +435,6 @@ export function App({ boot }: { boot: Boot }) {
     await api.deleteCalendar(calendarDialog.calendar.id);
     setCalendarDialog(null);
     await Promise.all([reloadCalendars(), reload()]);
-  }
-
-  async function toggleTask(task: Task, completed: boolean) {
-    const mark = (list: Task[]) => list.map((t) => (t.id === task.id ? { ...t, completed } : t));
-    // A reload already in flight read the old state: drop it so it can't undo the tick.
-    latestTasks.current++;
-    setRangeTasks(mark);
-    setAllTasks(mark);
-    try {
-      await api.updateTask(task.id, { completed });
-    } finally {
-      await reloadTasks();
-    }
   }
 
   async function saveTask(fields: TaskInput) {
