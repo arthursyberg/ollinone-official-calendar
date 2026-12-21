@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { ok } from "./harness/people.ts";
 
 // Booking pages in the browser app (#19): made and changed in a dialog
 // from the sidebar, where requests are approved; and the public page a
@@ -34,7 +35,7 @@ beforeEach(async () => {
   hub.addUser("ana");
   ana = calendar.browser();
   await signIn(calendar, hub, ana, "ana");
-  await api("PATCH", "/me", { timeZone: "Europe/Prague" });
+  await ok(ana, "PATCH", "/me", { timeZone: "Europe/Prague" });
   ({ page } = await openPage(chromium, calendar, { signedIn: ana, timezoneId: "Europe/Prague" }));
 });
 
@@ -43,12 +44,6 @@ afterEach(async () => {
   await calendar?.stop();
   await hub?.stop();
 });
-
-async function api(method: string, path: string, body?: unknown) {
-  const res = await ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
-  return res.body ? JSON.parse(res.body) : null;
-}
 
 interface BookingPageJson {
   id: string;
@@ -64,7 +59,7 @@ interface BookingPageJson {
 }
 
 async function pages(): Promise<BookingPageJson[]> {
-  return (await api("GET", "/booking-pages")).bookingPages;
+  return (await ok(ana, "GET", "/booking-pages")).bookingPages;
 }
 
 async function open() {
@@ -132,7 +127,7 @@ test("a User makes a booking page in the dialog, then turns it off and resets it
 });
 
 test("a booker books on the public page; the owner approves the request from the sidebar and sees the event", async () => {
-  const made = (await api("POST", "/booking-pages", {
+  const made = (await ok(ana, "POST", "/booking-pages", {
     title: "An hour with Ana",
     durations: [60],
     windows: [1, 2, 3, 4, 5].map((day) => ({ day, start: "09:00", end: "12:00" })),

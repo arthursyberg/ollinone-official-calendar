@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { eventCreator, ok } from "./harness/people.ts";
 
 // Reminders in the browser app: on events and as calendar defaults, the
 // in-page alert when one comes due, and the devices that get them.
@@ -40,15 +41,7 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function ok(method: string, path: string, body?: unknown) {
-  const res = await ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
-  return res.body ? JSON.parse(res.body) : null;
-}
-
-async function createEvent(event: Record<string, unknown>): Promise<{ id: string; calendarId: string }> {
-  return ok("POST", "/events", { timeZone: "UTC", ...event });
-}
+const createEvent = eventCreator({});
 
 async function openDay(date = "2026-06-15") {
   await page.goto(`${calendar.config.appUrl}/?view=day&date=${date}`);
@@ -60,7 +53,7 @@ function main(): Locator {
 }
 
 test("a User adds reminders to an event in its dialog", async () => {
-  const event = await createEvent({ title: "Dentist", start: "2026-06-15T14:00:00Z", end: "2026-06-15T15:00:00Z" });
+  const event = await createEvent(ana, { title: "Dentist", start: "2026-06-15T14:00:00Z", end: "2026-06-15T15:00:00Z" });
   await openDay();
 
   await main().getByRole("button", { name: /Dentist/ }).click();
@@ -73,7 +66,7 @@ test("a User adds reminders to an event in its dialog", async () => {
   await dialog.getByRole("button", { name: "Save" }).click();
   await dialog.waitFor({ state: "hidden" });
 
-  await expect.poll(() => ok("GET", `/events/${event.id}/reminders`)).toEqual({ reminders: [10, 1440], useDefault: false });
+  await expect.poll(() => ok(ana, "GET", `/events/${event.id}/reminders`)).toEqual({ reminders: [10, 1440], useDefault: false });
 
   // Removing one and going back to the calendar's defaults.
   await main().getByRole("button", { name: /Dentist/ }).click();
@@ -81,7 +74,7 @@ test("a User adds reminders to an event in its dialog", async () => {
   await dialog.getByRole("button", { name: "Use the calendar's default reminders" }).click();
   await dialog.getByRole("button", { name: "Save" }).click();
   await dialog.waitFor({ state: "hidden" });
-  await expect.poll(() => ok("GET", `/events/${event.id}/reminders`)).toEqual({ reminders: [], useDefault: true });
+  await expect.poll(() => ok(ana, "GET", `/events/${event.id}/reminders`)).toEqual({ reminders: [], useDefault: true });
 });
 
 test("a new event is saved with the reminders chosen in its dialog", async () => {
@@ -98,9 +91,9 @@ test("a new event is saved with the reminders chosen in its dialog", async () =>
   await dialog.waitFor({ state: "hidden" });
 
   const range = new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-16T00:00:00Z", timeZone: "UTC" });
-  const [created] = (await ok("GET", `/occurrences?${range}`)).occurrences;
+  const [created] = (await ok(ana, "GET", `/occurrences?${range}`)).occurrences;
   expect(created.title).toBe("Call Bo");
-  await expect.poll(() => ok("GET", `/events/${created.eventId}/reminders`)).toEqual({ reminders: [0], useDefault: false });
+  await expect.poll(() => ok(ana, "GET", `/events/${created.eventId}/reminders`)).toEqual({ reminders: [0], useDefault: false });
 });
 
 test("a new event starts with its calendar's default reminders, set in the calendar's settings", async () => {
@@ -110,22 +103,22 @@ test("a new event starts with its calendar's default reminders, set in the calen
   const defaults = settings.getByRole("group", { name: "Default reminders" });
   await defaults.getByRole("button", { name: "Add reminder" }).click();
   await settings.getByRole("status").getByText("Saved").waitFor();
-  const [own] = (await ok("GET", "/calendars")).calendars;
-  expect(await ok("GET", `/calendars/${own.id}/reminders`)).toEqual({ reminders: [10] });
+  const [own] = (await ok(ana, "GET", "/calendars")).calendars;
+  expect(await ok(ana, "GET", `/calendars/${own.id}/reminders`)).toEqual({ reminders: [10] });
   await settings.getByRole("button", { name: "Cancel" }).click();
 
-  const event = await createEvent({ title: "Gym", start: "2026-06-15T18:00:00Z", end: "2026-06-15T19:00:00Z" });
+  const event = await createEvent(ana, { title: "Gym", start: "2026-06-15T18:00:00Z", end: "2026-06-15T19:00:00Z" });
   await page.reload();
   await main().getByRole("button", { name: /Gym/ }).click();
   const dialog = page.getByRole("dialog", { name: "Edit event" });
   await expect.poll(() => dialog.getByLabel("Reminder 1", { exact: true }).inputValue()).toBe("10");
   await dialog.getByText("The calendar's default reminders").waitFor();
-  expect(await ok("GET", `/events/${event.id}/reminders`)).toEqual({ reminders: [10], useDefault: true });
+  expect(await ok(ana, "GET", `/events/${event.id}/reminders`)).toEqual({ reminders: [10], useDefault: true });
 });
 
 test("a reminder that comes due while Calendar is open shows an alert that opens the event", async () => {
-  const event = await createEvent({ title: "Dentist", location: "Main St 4", start: "2026-06-16T10:00:00Z", end: "2026-06-16T10:30:00Z" });
-  await ok("PUT", `/events/${event.id}/reminders`, { reminders: [30] });
+  const event = await createEvent(ana, { title: "Dentist", location: "Main St 4", start: "2026-06-16T10:00:00Z", end: "2026-06-16T10:30:00Z" });
+  await ok(ana, "PUT", `/events/${event.id}/reminders`, { reminders: [30] });
   await openDay("2026-06-15");
 
   calendar.clock.set("2026-06-16T09:30:00Z");
@@ -141,7 +134,7 @@ test("a reminder that comes due while Calendar is open shows an alert that opens
 });
 
 test("Settings lists the devices that get reminders; one can be removed, and this browser added", async () => {
-  await ok("POST", "/devices", { ...calendar.push.subscribe(), name: "Old laptop" });
+  await ok(ana, "POST", "/devices", { ...calendar.push.subscribe(), name: "Old laptop" });
   // Headless Chromium has no push service: subscribing gets a stand-in subscription.
   const subscription = calendar.push.subscribe();
   await page.context().grantPermissions(["notifications"]);
@@ -160,11 +153,11 @@ test("Settings lists the devices that get reminders; one can be removed, and thi
   await devices.getByText("Old laptop").waitFor();
   await settings.getByRole("button", { name: "Remove Old laptop" }).click();
   await settings.getByText("No devices get your reminders.").waitFor();
-  expect((await ok("GET", "/devices")).devices).toEqual([]);
+  expect((await ok(ana, "GET", "/devices")).devices).toEqual([]);
 
   await settings.getByRole("button", { name: "Get reminders on this device" }).click();
   await devices.getByText("(this device)").waitFor();
-  const [added] = (await ok("GET", "/devices")).devices;
+  const [added] = (await ok(ana, "GET", "/devices")).devices;
   expect(added).toMatchObject({ endpoint: subscription.endpoint, name: expect.stringMatching(/^Chrome/) });
   expect(await settings.getByRole("button", { name: "Get reminders on this device" }).count()).toBe(0);
 });

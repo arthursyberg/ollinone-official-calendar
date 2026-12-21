@@ -25,9 +25,12 @@ interface Cookie {
 export class Browser {
   #aliases: Map<string, string>;
   #cookies = new Map<string, Map<string, Cookie>>();
+  /** Calendar's public address, for a browser made by `calendar.browser()` (see `api` in `people.ts`). */
+  readonly appUrl: string | undefined;
 
-  constructor(aliases: Record<string, string> = {}) {
+  constructor(aliases: Record<string, string> = {}, appUrl?: string) {
     this.#aliases = new Map(Object.entries(aliases));
+    this.appUrl = appUrl;
   }
 
   /** GETs `url` and follows redirects. */

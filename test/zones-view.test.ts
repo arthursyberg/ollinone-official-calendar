@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, eventCreator } from "./harness/people.ts";
 
 // The User's time zone, all-day events and events in other zones, in a
 // real browser. The browser itself sits in Prague; the User doesn't.
@@ -34,7 +35,7 @@ beforeEach(async () => {
   hub.addUser("ana");
   ana = calendar.browser();
   await signIn(calendar, hub, ana, "ana");
-  expect((await api("PATCH", "/me", { timeZone: USER_ZONE })).status).toBe(200);
+  expect((await api(ana, "PATCH", "/me", { timeZone: USER_ZONE })).status).toBe(200);
   ({ page } = await openPage(chromium, calendar, { signedIn: ana, timezoneId: BROWSER_ZONE }));
 });
 
@@ -44,23 +45,15 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-function api(method: string, path: string, body?: unknown) {
-  return ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function createEvent(event: Record<string, unknown>) {
-  const res = await api("POST", "/events", { timeZone: USER_ZONE, ...event });
-  expect(res.status, res.body).toBe(201);
-  return JSON.parse(res.body) as { id: string };
-}
+const createEvent = eventCreator({ timeZone: USER_ZONE });
 
 async function getEvent(id: string) {
-  return JSON.parse((await api("GET", `/events/${id}`)).body) as Record<string, unknown>;
+  return JSON.parse((await api(ana, "GET", `/events/${id}`)).body) as Record<string, unknown>;
 }
 
 async function onlyEvent() {
   const range = new URLSearchParams({ start: "2026-06-01T00:00:00Z", end: "2026-07-01T00:00:00Z", timeZone: "UTC" });
-  const found = JSON.parse((await api("GET", `/occurrences?${range}`)).body).occurrences as { eventId: string }[];
+  const found = JSON.parse((await api(ana, "GET", `/occurrences?${range}`)).body).occurrences as { eventId: string }[];
   expect(found).toHaveLength(1);
   return getEvent(found[0]!.eventId);
 }
@@ -96,7 +89,7 @@ function allDayRow(): Locator {
 
 test("the week shows times in the User's zone, not the browser's, and follows a change of zone", async () => {
   // 10:00 in New York is 16:00 in Prague.
-  await createEvent({ title: "Stand-up", start: "2026-06-16T10:00:00-04:00", end: "2026-06-16T10:30:00-04:00" });
+  await createEvent(ana, { title: "Stand-up", start: "2026-06-16T10:00:00-04:00", end: "2026-06-16T10:30:00-04:00" });
   await openWeek();
 
   await eventBlock("Stand-up").waitFor();
@@ -109,14 +102,14 @@ test("the week shows times in the User's zone, not the browser's, and follows a 
   await expect
     .poll(async () => (await boxOf(eventBlock("Stand-up"))).y - (await yAt("2026-06-16", "23:00")))
     .toBeCloseTo(0, -1);
-  expect(JSON.parse((await api("GET", "/me")).body).timeZone).toBe("Asia/Tokyo");
+  expect(JSON.parse((await api(ana, "GET", "/me")).body).timeZone).toBe("Asia/Tokyo");
 });
 
 test("all-day and multi-day events sit in the all-day row across their days", async () => {
-  await createEvent({ title: "Conference", allDay: true, start: "2026-06-16", end: "2026-06-19" });
+  await createEvent(ana, { title: "Conference", allDay: true, start: "2026-06-16", end: "2026-06-19" });
   // Two days and a bit: shown with the all-day events too.
-  await createEvent({ title: "Road trip", start: "2026-06-18T09:00:00-04:00", end: "2026-06-20T18:00:00-04:00" });
-  await createEvent({ title: "Lunch", start: "2026-06-17T12:00:00-04:00", end: "2026-06-17T13:00:00-04:00" });
+  await createEvent(ana, { title: "Road trip", start: "2026-06-18T09:00:00-04:00", end: "2026-06-20T18:00:00-04:00" });
+  await createEvent(ana, { title: "Lunch", start: "2026-06-17T12:00:00-04:00", end: "2026-06-17T13:00:00-04:00" });
   await openWeek();
 
   await eventBlock("Conference").waitFor();
@@ -143,7 +136,7 @@ test("all-day and multi-day events sit in the all-day row across their days", as
 });
 
 test("an all-day event is on the same dates whatever the User's zone", async () => {
-  await createEvent({ title: "Holiday", allDay: true, start: "2026-06-17", end: "2026-06-18", timeZone: "Asia/Tokyo" });
+  await createEvent(ana, { title: "Holiday", allDay: true, start: "2026-06-17", end: "2026-06-18", timeZone: "Asia/Tokyo" });
   await openWeek();
 
   await eventBlock("Holiday").waitFor();
@@ -155,7 +148,7 @@ test("an all-day event is on the same dates whatever the User's zone", async () 
 
 test("month, agenda and year views put all-day events on their dates", async () => {
   // Written in Tokyo; the User is in New York, where 00:00 Tokyo is the day before.
-  await createEvent({ title: "Conference", allDay: true, start: "2026-06-16", end: "2026-06-18", timeZone: "Asia/Tokyo" });
+  await createEvent(ana, { title: "Conference", allDay: true, start: "2026-06-16", end: "2026-06-18", timeZone: "Asia/Tokyo" });
 
   await page.goto(`${calendar.config.appUrl}/?view=month&date=2026-06-16`);
   const cell = (date: string) => page.locator(`[data-date="${date}"]`).getByRole("button", { name: /^Conference/ });

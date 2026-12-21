@@ -1,12 +1,11 @@
 import type { Browser as Chromium, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startRecordingSmtpServer, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { eventCreator, ok, signedIn, type Person } from "./harness/people.ts";
 
 // Guests outside the Hub (#18), in a real browser: the organizer invites
 // by email from the event dialog, and the guest answers on the link's page.
@@ -45,33 +44,15 @@ afterEach(async () => {
   await smtp?.stop();
 });
 
-async function signedIn(username: string): Promise<Browser> {
-  hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  await browser.json("PATCH", `${calendar.config.appUrl}/api/me`, { timeZone: ZONE });
-  return browser;
-}
+const createEvent = eventCreator({ title: "Planning", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE });
 
-async function createEvent(who: Browser, fields: Record<string, unknown> = {}) {
-  const res = await who.json("POST", `${calendar.config.appUrl}/api/events`, {
-    title: "Planning",
-    start: "2026-06-16T10:00:00+02:00",
-    end: "2026-06-16T11:00:00+02:00",
-    timeZone: ZONE,
-    ...fields,
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as { id: string };
-}
-
-async function emailGuests(who: Browser, id: string): Promise<[string, string][]> {
-  const event = JSON.parse((await who.json("GET", `${calendar.config.appUrl}/api/events/${id}`)).body) as { emailGuests: { email: string; response: string }[] };
+async function emailGuests(who: Person, id: string): Promise<[string, string][]> {
+  const event = (await ok(who, "GET", `/events/${id}`)) as { emailGuests: { email: string; response: string }[] };
   return event.emailGuests.map((g) => [g.email, g.response]);
 }
 
-async function openWeek(who: Browser): Promise<Page> {
-  const { page } = await openPage(chromium, calendar, { signedIn: who, timezoneId: ZONE });
+async function openWeek(who: Person): Promise<Page> {
+  const { page } = await openPage(chromium, calendar, { signedIn: who.browser, timezoneId: ZONE });
   pages.push(page);
   await page.goto(`${calendar.config.appUrl}/?date=2026-06-16`);
   await page.getByRole("grid").waitFor();
@@ -85,7 +66,7 @@ async function linkFor(address: string, n = 1): Promise<string> {
 
 test("the organizer invites someone by email from the event dialog; they answer on the link's page without signing in", async () => {
   await start(true);
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
   const planning = await createEvent(ana);
 
   const anas = await openWeek(ana);
@@ -122,7 +103,7 @@ test("the organizer invites someone by email from the event dialog; they answer 
 
 test("a new event's guests invited by email are emailed once it's saved", async () => {
   await start(true);
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
   const anas = await openWeek(ana);
 
   await anas.keyboard.press("c");
@@ -141,7 +122,7 @@ test("a new event's guests invited by email are emailed once it's saved", async 
 
 test("without mail set up, the event dialog offers no inviting by email", async () => {
   await start(false);
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
   await createEvent(ana);
 
   const anas = await openWeek(ana);

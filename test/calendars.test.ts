@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, createEvent, signedIn } from "./harness/people.ts";
 
 let hub: StandInHub;
 let calendar: RunningCalendar;
@@ -70,17 +71,6 @@ test("each User sees only their own calendars", async () => {
   expect((await calendars(ben)).map((c) => c.name)).toEqual(["ben"]);
 });
 
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function signedIn(username: string): Promise<{ sub: string; browser: Browser }> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
-
 async function createCalendar(browser: Browser, body: Record<string, unknown>) {
   const res = await api(browser, "POST", "/calendars", body);
   expect(res.status).toBe(201);
@@ -88,7 +78,7 @@ async function createCalendar(browser: Browser, body: Record<string, unknown>) {
 }
 
 test("a User creates more calendars with a name, a color and a description", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   const work = await createCalendar(browser, { name: "Work", color: "#0b8043", description: "Office hours" });
 
@@ -103,7 +93,7 @@ test("a User creates more calendars with a name, a color and a description", asy
 });
 
 test("a User renames, recolors, describes, hides and shows their calendar", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const work = await createCalendar(browser, { name: "Work" });
 
   const res = await api(browser, "PATCH", `/calendars/${work.id}`, { name: "Office", color: "#D50000", description: "9 to 5", hidden: true });
@@ -122,16 +112,8 @@ test("a User renames, recolors, describes, hides and shows their calendar", asyn
 
 const WEEK = new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-22T00:00:00Z", timeZone: "UTC" });
 
-async function createEvent(browser: Browser, title: string, calendarId?: string) {
-  const res = await api(browser, "POST", "/events", {
-    title,
-    start: "2026-06-16T09:00:00Z",
-    end: "2026-06-16T10:00:00Z",
-    timeZone: "UTC",
-    ...(calendarId ? { calendarId } : {}),
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as { id: string; calendarId: string };
+async function newEvent(browser: Browser, title: string, calendarId?: string) {
+  return createEvent(browser, { title, ...(calendarId ? { calendarId } : {}) });
 }
 
 async function titles(browser: Browser) {
@@ -140,10 +122,10 @@ async function titles(browser: Browser) {
 }
 
 test("deleting a calendar deletes its events", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const work = await createCalendar(browser, { name: "Work" });
-  const review = await createEvent(browser, "Review", work.id);
-  await createEvent(browser, "Dentist");
+  const review = await newEvent(browser, "Review", work.id);
+  await newEvent(browser, "Dentist");
 
   const res = await api(browser, "DELETE", `/calendars/${work.id}`);
 
@@ -155,7 +137,7 @@ test("deleting a calendar deletes its events", async () => {
 });
 
 test("the default calendar can't be deleted until another is the default", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const [main] = await calendars(browser);
 
   const res = await api(browser, "DELETE", `/calendars/${main!.id}`);
@@ -166,7 +148,7 @@ test("the default calendar can't be deleted until another is the default", async
 });
 
 test("a User sets another calendar as the default, and new events land there", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const [main] = await calendars(browser);
   const work = await createCalendar(browser, { name: "Work" });
 
@@ -178,14 +160,14 @@ test("a User sets another calendar as the default, and new events land there", a
     ["ana", false],
     ["Work", true],
   ]);
-  expect((await createEvent(browser, "Review")).calendarId).toBe(work.id);
+  expect((await newEvent(browser, "Review")).calendarId).toBe(work.id);
   // Now the old default can go; there's no "not default" to set, only another default.
   expect((await api(browser, "PATCH", `/calendars/${work.id}`, { isDefault: false })).status).toBe(400);
   expect((await api(browser, "DELETE", `/calendars/${main!.id}`)).status).toBe(204);
 });
 
 test("making calendars the default at the same time leaves exactly one default", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const made = await Promise.all(["A", "B", "C", "D"].map((name) => createCalendar(browser, { name })));
 
   const results = await Promise.all(made.map((c) => api(browser, "PATCH", `/calendars/${c.id}`, { isDefault: true })));
@@ -195,7 +177,7 @@ test("making calendars the default at the same time leaves exactly one default",
 });
 
 test("a User reorders their calendars", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const [main] = await calendars(browser);
   const work = await createCalendar(browser, { name: "Work" });
   const gym = await createCalendar(browser, { name: "Gym" });
@@ -210,8 +192,8 @@ test("a User reorders their calendars", async () => {
 });
 
 test("an order must name each of the User's calendars once", async () => {
-  const { browser } = await signedIn("ana");
-  const { browser: ben } = await signedIn("ben");
+  const { browser } = await signedIn(calendar, hub, "ana");
+  const { browser: ben } = await signedIn(calendar, hub, "ben");
   const [main] = await calendars(browser);
   const [bens] = await calendars(ben);
   const work = await createCalendar(browser, { name: "Work" });
@@ -225,8 +207,8 @@ test("an order must name each of the User's calendars once", async () => {
 });
 
 test("User Deletion erases the User's calendars and their settings", async () => {
-  const { sub, browser } = await signedIn("ana");
-  const { browser: ben } = await signedIn("ben");
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
+  const { browser: ben } = await signedIn(calendar, hub, "ben");
   const [main] = await calendars(browser);
   const work = await createCalendar(browser, { name: "Work", description: "Office" });
   await api(browser, "PATCH", `/calendars/${work.id}`, { isDefault: true });
@@ -248,8 +230,8 @@ test("User Deletion erases the User's calendars and their settings", async () =>
 });
 
 test("a User can't see or change someone else's calendar", async () => {
-  const { browser: ana } = await signedIn("ana");
-  const { browser: ben } = await signedIn("ben");
+  const { browser: ana } = await signedIn(calendar, hub, "ana");
+  const { browser: ben } = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana, { name: "Work" });
 
   for (const [method, path, body] of [

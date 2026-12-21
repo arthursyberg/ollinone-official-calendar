@@ -1,11 +1,10 @@
 import type { Browser as Chromium, Locator, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, createEvent, signedIn, type Person } from "./harness/people.ts";
 
 // What a deleted User leaves behind, in a real browser: "deleted user".
 
@@ -37,35 +36,12 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  sub: string;
-  browser: Browser;
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
-
-async function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 async function calendarIds(person: Person): Promise<string[]> {
   return JSON.parse((await api(person, "GET", "/calendars")).body).calendars.map((c: { id: string }) => c.id);
 }
 
-async function createEvent(person: Person, calendarId: string, title: string, day = 16) {
-  const res = await api(person, "POST", "/events", {
-    title,
-    start: `2026-06-${day}T10:00:00+02:00`,
-    end: `2026-06-${day}T11:00:00+02:00`,
-    timeZone: ZONE,
-    calendarId,
-  });
-  expect(res.status).toBe(201);
+async function newEvent(person: Person, calendarId: string, title: string, day = 16) {
+  await createEvent(person, { title, start: `2026-06-${day}T10:00:00+02:00`, end: `2026-06-${day}T11:00:00+02:00`, timeZone: ZONE, calendarId });
 }
 
 async function share(owner: Person, calendarId: string, username: string, role: string) {
@@ -89,11 +65,11 @@ function sidebar(p: Page): Locator {
 }
 
 test("a viewer of a deleted User's calendar sees it owned and its events created by deleted user", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const res = await api(ana, "POST", "/calendars", { name: "Work" });
   const work = JSON.parse(res.body) as { id: string };
-  await createEvent(ana, work.id, "Review");
+  await newEvent(ana, work.id, "Review");
   await share(ana, work.id, "ben", "viewer");
   await erase(ana);
   const p = await openWeek(ben);
@@ -116,12 +92,12 @@ test("a viewer of a deleted User's calendar sees it owned and its events created
 });
 
 test("an event a deleted User made in my calendar says so when I open it", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const [bens] = await calendarIds(ben);
   await share(ben, bens!, "ana", "editor");
-  await createEvent(ana, bens!, "Planning");
-  await createEvent(ben, bens!, "Mine", 17);
+  await newEvent(ana, bens!, "Planning");
+  await newEvent(ben, bens!, "Mine", 17);
   await erase(ana);
   const p = await openWeek(ben);
 

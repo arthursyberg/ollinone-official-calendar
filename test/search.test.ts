@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, signedIn, type Who } from "./harness/people.ts";
 
 // Searching events through the API: by title, location and description,
 // across every calendar the User can see, within the sharing rules; a
@@ -12,13 +11,13 @@ import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
 
 let hub: StandInHub;
 let calendar: RunningCalendar;
-let ana: Browser;
+let ana: Who;
 
 beforeEach(async () => {
   hub = await startStandInHub();
   calendar = await startCalendar({ hub, database: await createTestDatabase() });
   await calendar.ready;
-  ana = await signedIn("ana");
+  ana = await signedIn(calendar, hub, "ana");
 });
 
 afterEach(async () => {
@@ -26,20 +25,9 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function signedIn(username: string): Promise<Browser> {
-  hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return browser;
-}
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 type Json = Record<string, unknown> & { id: string };
 
-async function create(browser: Browser, event: Record<string, unknown>): Promise<Json> {
+async function create(browser: Who, event: Record<string, unknown>): Promise<Json> {
   const res = await api(browser, "POST", "/events", { timeZone: "UTC", ...event });
   expect(res.status, res.body).toBe(201);
   return JSON.parse(res.body);
@@ -47,7 +35,7 @@ async function create(browser: Browser, event: Record<string, unknown>): Promise
 
 type Result = Record<string, unknown> & { eventId: string; title: string; start: string };
 
-async function search(browser: Browser, q: string): Promise<Result[]> {
+async function search(browser: Who, q: string): Promise<Result[]> {
   const res = await api(browser, "GET", `/search?${new URLSearchParams({ q })}`);
   expect(res.status, res.body).toBe(200);
   return JSON.parse(res.body).results;
@@ -180,7 +168,7 @@ test("an all-day repeating event's next occurrence counts in the User's zone", a
 });
 
 test("a private occurrence of a shared repeating event isn't found by a viewer", async () => {
-  const bo = await signedIn("bo");
+  const bo = await signedIn(calendar, hub, "bo");
   const team = await newCalendar(bo, "Team");
   await share(bo, team, "ana", "viewer");
   const weekly = await create(bo, {
@@ -198,20 +186,20 @@ test("a private occurrence of a shared repeating event isn't found by a viewer",
   expect(await search(bo, "1:1")).toMatchObject([{ start: "2026-06-15T10:00:00.000Z" }]);
 });
 
-async function newCalendar(browser: Browser, name: string): Promise<string> {
+async function newCalendar(browser: Who, name: string): Promise<string> {
   const res = await api(browser, "POST", "/calendars", { name });
   expect(res.status, res.body).toBe(201);
   return JSON.parse(res.body).id;
 }
 
-async function share(owner: Browser, calendarId: string, username: string, role: string) {
+async function share(owner: Who, calendarId: string, username: string, role: string) {
   const res = await api(owner, "POST", `/calendars/${calendarId}/shares`, { username, role });
   expect(res.status, res.body).toBe(200);
 }
 
 test("searches every calendar the User can see, and only what their role lets them read", async () => {
-  const bo = await signedIn("bo");
-  const cy = await signedIn("cy");
+  const bo = await signedIn(calendar, hub, "bo");
+  const cy = await signedIn(calendar, hub, "cy");
   const at = { start: "2026-06-16T12:00:00Z", end: "2026-06-16T13:00:00Z" };
 
   await create(ana, { title: "Offsite in my own calendar", ...at });

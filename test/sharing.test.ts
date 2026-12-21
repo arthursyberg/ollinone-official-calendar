@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, createEvent, signedIn } from "./harness/people.ts";
 
 // Sharing calendars with other Users, through the JSON API.
 
@@ -32,22 +32,6 @@ interface CalendarJson {
   owner: { sub: string; username: string };
 }
 
-interface Person {
-  sub: string;
-  browser: Browser;
-}
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
-
 async function calendars(browser: Browser) {
   const res = await api(browser, "GET", "/calendars");
   expect(res.status).toBe(200);
@@ -68,18 +52,8 @@ async function share(owner: Browser, calendarId: string, username: string, role:
 
 const WEEK = new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-22T00:00:00Z", timeZone: "UTC" });
 
-async function createEvent(browser: Browser, calendarId?: string, fields: Record<string, unknown> = {}) {
-  const res = await api(browser, "POST", "/events", {
-    title: "Review",
-    start: "2026-06-16T09:00:00Z",
-    end: "2026-06-16T10:00:00Z",
-    timeZone: "UTC",
-    location: "Room 4",
-    calendarId,
-    ...fields,
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as { id: string; calendarId: string; title: string };
+async function newEvent(browser: Browser, calendarId?: string, fields: Record<string, unknown> = {}) {
+  return createEvent(browser, { title: "Review", location: "Room 4", calendarId, ...fields });
 }
 
 async function occurrences(browser: Browser) {
@@ -89,10 +63,10 @@ async function occurrences(browser: Browser) {
 }
 
 test("a calendar shared with a viewer appears in their sidebar with its owner, events and all", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana.browser, { name: "Work", color: "#0b8043" });
-  await createEvent(ana.browser, work.id);
+  await newEvent(ana.browser, work.id);
 
   const shared = await share(ana.browser, work.id, "ben", "viewer");
 
@@ -105,14 +79,14 @@ test("a calendar shared with a viewer appears in their sidebar with its owner, e
 });
 
 test("an editor manages the calendar's events, but only the owner renames, deletes or shares it", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  await signedIn(calendar, hub, "cy");
   const work = await createCalendar(ana.browser, { name: "Work" });
-  const anas = await createEvent(ana.browser, work.id);
+  const anas = await newEvent(ana.browser, work.id);
   await share(ana.browser, work.id, "ben", "editor");
 
-  const bens = await createEvent(ben.browser, work.id, { title: "Planning" });
+  const bens = await newEvent(ben.browser, work.id, { title: "Planning" });
   expect(bens.calendarId).toBe(work.id);
   expect((await api(ben.browser, "PATCH", `/events/${anas.id}`, { title: "Review (moved)" })).status).toBe(200);
   expect((await api(ben.browser, "DELETE", `/events/${bens.id}`)).status).toBe(204);
@@ -133,14 +107,14 @@ test("an editor manages the calendar's events, but only the owner renames, delet
   }
   expect((await calendars(ana.browser))[1]).toMatchObject({ name: "Work", description: "" });
   // Events without a calendar still land in Ben's own default.
-  expect((await createEvent(ben.browser)).calendarId).not.toBe(work.id);
+  expect((await newEvent(ben.browser)).calendarId).not.toBe(work.id);
 });
 
 test("a viewer reads events but can't create, change or delete them", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana.browser, { name: "Work" });
-  const review = await createEvent(ana.browser, work.id, { description: "Agenda" });
+  const review = await newEvent(ana.browser, work.id, { description: "Agenda" });
   await share(ana.browser, work.id, "ben", "viewer");
 
   const res = await api(ben.browser, "GET", `/events/${review.id}`);
@@ -163,11 +137,11 @@ test("a viewer reads events but can't create, change or delete them", async () =
 const BUSY_BLOCK = { eventId: "", title: "", location: "", busyOnly: true, showAs: "busy", kind: "event" };
 
 test("free/busy only shows busy blocks, without details and without events marked free", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana.browser, { name: "Work" });
-  const review = await createEvent(ana.browser, work.id);
-  await createEvent(ana.browser, work.id, { title: "Lunch", showAs: "free", start: "2026-06-17T12:00:00Z", end: "2026-06-17T13:00:00Z" });
+  const review = await newEvent(ana.browser, work.id);
+  await newEvent(ana.browser, work.id, { title: "Lunch", showAs: "free", start: "2026-06-17T12:00:00Z", end: "2026-06-17T13:00:00Z" });
   await share(ana.browser, work.id, "ben", "freebusy");
 
   expect((await calendars(ben.browser))[1]).toMatchObject({ id: work.id, role: "freebusy", name: "Work" });
@@ -181,11 +155,11 @@ test("free/busy only shows busy blocks, without details and without events marke
 });
 
 test("a private event shows only as busy to viewers, in full to editors", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const work = await createCalendar(ana.browser, { name: "Work" });
-  const secret = await createEvent(ana.browser, work.id, { title: "Doctor", visibility: "private" });
+  const secret = await newEvent(ana.browser, work.id, { title: "Doctor", visibility: "private" });
   await share(ana.browser, work.id, "ben", "viewer");
   await share(ana.browser, work.id, "cy", "editor");
 
@@ -196,11 +170,11 @@ test("a private event shows only as busy to viewers, in full to editors", async 
 });
 
 test("the owner lists, changes and removes access", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const work = await createCalendar(ana.browser, { name: "Work" });
-  await createEvent(ana.browser, work.id);
+  await newEvent(ana.browser, work.id);
   await share(ana.browser, work.id, "ben", "viewer");
   await share(ana.browser, work.id, "cy", "freebusy");
 
@@ -234,7 +208,7 @@ test("the owner lists, changes and removes access", async () => {
 });
 
 test("sharing with a username Calendar has never seen says so", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   hub.addUser("dora"); // on the Hub, but has never opened Calendar
   const work = await createCalendar(ana.browser, { name: "Work" });
 
@@ -245,10 +219,10 @@ test("sharing with a username Calendar has never seen says so", async () => {
 });
 
 test("a recipient picks their own color, hides, reorders and leaves a shared calendar", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana.browser, { name: "Work", color: "#0b8043" });
-  await createEvent(ana.browser, work.id);
+  await newEvent(ana.browser, work.id);
   await share(ana.browser, work.id, "ben", "editor");
   const [bens] = await calendars(ben.browser);
 
@@ -275,10 +249,10 @@ test("a recipient picks their own color, hides, reorders and leaves a shared cal
 });
 
 test("autocomplete finds Users known to Calendar by the start of their username", async () => {
-  const ana = await signedIn("ana");
-  await signedIn("ben");
-  await signedIn("benedikt");
-  await signedIn("Bea");
+  const ana = await signedIn(calendar, hub, "ana");
+  await signedIn(calendar, hub, "ben");
+  await signedIn(calendar, hub, "benedikt");
+  await signedIn(calendar, hub, "Bea");
   hub.addUser("bernard"); // never opened Calendar
 
   const res = await api(ana.browser, "GET", "/people?q=be");

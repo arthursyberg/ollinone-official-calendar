@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, type Who } from "./harness/people.ts";
 
 // Repeating events through the API: rules, expansion over a range in a
 // zone, daylight saving, and edits of one, following or all occurrences.
@@ -26,20 +27,16 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-function api(method: string, path: string, body?: unknown) {
-  return ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 type Json = Record<string, unknown> & { id: string };
 
 async function create(event: Record<string, unknown>): Promise<Json> {
-  const res = await api("POST", "/events", event);
+  const res = await api(ana, "POST", "/events", event);
   expect(res.status, res.body).toBe(201);
   return JSON.parse(res.body);
 }
 
 async function occurrences(start: string, end: string, timeZone = "UTC") {
-  const res = await api("GET", `/occurrences?${new URLSearchParams({ start, end, timeZone })}`);
+  const res = await api(ana, "GET", `/occurrences?${new URLSearchParams({ start, end, timeZone })}`);
   expect(res.status, res.body).toBe(200);
   return JSON.parse(res.body).occurrences as (Record<string, unknown> & { start: string; end: string })[];
 }
@@ -143,13 +140,13 @@ test("a custom RRULE: the last weekday of each month", async () => {
     ),
   ).toEqual(["2026-01-30T16:00:00.000Z", "2026-02-27T16:00:00.000Z", "2026-03-31T16:00:00.000Z", "2026-04-30T16:00:00.000Z", "2026-05-29T16:00:00.000Z"]);
   const [event] = await occurrences("2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z");
-  const read = await api("GET", `/events/${event!.eventId}`);
+  const read = await api(ana, "GET", `/events/${event!.eventId}`);
   expect(JSON.parse(read.body).rrule).toBe("FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1");
 });
 
 test("rules Calendar can't follow are refused", async () => {
   for (const rrule of ["FREQ=HOURLY", "FREQ=WEEKLY;COUNT=3;UNTIL=20270101", "FREQ=DAILY;BYHOUR=9", "nonsense", "FREQ=WEEKLY;BYDAY=2MO", "", 5]) {
-    const res = await api("POST", "/events", timed("2026-01-01T10:00:00Z", rrule));
+    const res = await api(ana, "POST", "/events", timed("2026-01-01T10:00:00Z", rrule));
     expect(res.status, String(rrule)).toBe(400);
     expect(JSON.parse(res.body)).toEqual({ error: "invalid_event" });
   }
@@ -226,18 +223,18 @@ function at(id: string, occurrence: string, scope?: string) {
 test("deleting one occurrence leaves the rest", async () => {
   const event = await standup();
 
-  const res = await api("DELETE", at(event.id, day(3), "this"));
+  const res = await api(ana, "DELETE", at(event.id, day(3), "this"));
   expect(res.status).toBe(204);
 
   expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(4), day(5)]);
-  expect((await api("GET", at(event.id, day(3)))).status).toBe(404);
-  expect((await api("GET", at(event.id, day(4)))).status).toBe(200);
+  expect((await api(ana, "GET", at(event.id, day(3)))).status).toBe(404);
+  expect((await api(ana, "GET", at(event.id, day(4)))).status).toBe(200);
 });
 
 test("changing one occurrence changes only it, and later changes to the series show through the rest of it", async () => {
   const event = await standup();
 
-  const res = await api("PATCH", at(event.id, day(2), "this"), {
+  const res = await api(ana, "PATCH", at(event.id, day(2), "this"), {
     title: "Demo",
     start: "2026-06-02T15:00:00Z",
     end: "2026-06-02T16:00:00Z",
@@ -253,17 +250,17 @@ test("changing one occurrence changes only it, and later changes to the series s
     ["Standup", day(4), day(4)],
     ["Standup", day(5), day(5)],
   ]);
-  const read = await api("GET", at(event.id, day(2)));
+  const read = await api(ana, "GET", at(event.id, day(2)));
   expect(JSON.parse(read.body)).toMatchObject({ title: "Demo", location: "Room 1", start: "2026-06-02T15:00:00.000Z", end: "2026-06-02T16:00:00.000Z" });
 
   // The whole series moves to Room 2; the changed occurrence keeps its title and time.
-  await api("PATCH", `/events/${event.id}`, { location: "Room 2" });
+  await api(ana, "PATCH", `/events/${event.id}`, { location: "Room 2" });
   expect(await occurrences(...JUNE)).toEqual(expect.arrayContaining([expect.objectContaining({ title: "Demo", location: "Room 2", start: "2026-06-02T15:00:00.000Z" })]));
 });
 
 test("an occurrence moved out of the range is gone from it, and one moved into it shows", async () => {
   const event = await standup();
-  await api("PATCH", at(event.id, day(5), "this"), { start: "2026-07-10T10:00:00Z", end: "2026-07-10T10:30:00Z" });
+  await api(ana, "PATCH", at(event.id, day(5), "this"), { start: "2026-07-10T10:00:00Z", end: "2026-07-10T10:30:00Z" });
 
   expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(3), day(4)]);
   expect(await occurrences("2026-07-10T00:00:00Z", "2026-07-11T00:00:00Z")).toMatchObject([{ eventId: event.id, originalStart: day(5) }]);
@@ -272,7 +269,7 @@ test("an occurrence moved out of the range is gone from it, and one moved into i
 test("changing this and the following occurrences splits the series in two", async () => {
   const event = await standup();
 
-  const res = await api("PATCH", at(event.id, day(4), "following"), { title: "Sync", start: "2026-06-04T11:00:00Z", end: "2026-06-04T11:30:00Z" });
+  const res = await api(ana, "PATCH", at(event.id, day(4), "following"), { title: "Sync", start: "2026-06-04T11:00:00Z", end: "2026-06-04T11:30:00Z" });
   expect(res.status, res.body).toBe(200);
   const after = JSON.parse(res.body);
   expect(after).toMatchObject({ title: "Sync", start: "2026-06-04T11:00:00.000Z", rrule: "FREQ=DAILY;COUNT=2" });
@@ -290,7 +287,7 @@ test("changing this and the following occurrences splits the series in two", asy
 
 test("this and following of a never-ending series: the old one ends, the new one goes on", async () => {
   const event = await standup("FREQ=WEEKLY;BYDAY=MO,WE");
-  const res = await api("PATCH", at(event.id, "2026-06-10T10:00:00.000Z", "following"), { location: "Room 9" });
+  const res = await api(ana, "PATCH", at(event.id, "2026-06-10T10:00:00.000Z", "following"), { location: "Room 9" });
   const after = JSON.parse(res.body);
 
   const found = await occurrences(...JUNE);
@@ -310,11 +307,11 @@ test("this and following of a never-ending series: the old one ends, the new one
 
 test("this and following keeps the changed occurrences after the split", async () => {
   const event = await standup();
-  await api("PATCH", at(event.id, day(5), "this"), { title: "Retro" });
-  await api("DELETE", at(event.id, day(4), "this"));
+  await api(ana, "PATCH", at(event.id, day(5), "this"), { title: "Retro" });
+  await api(ana, "DELETE", at(event.id, day(4), "this"));
 
   // The series' own rule, sent back as a form does, keeps the rule.
-  await api("PATCH", at(event.id, day(3), "following"), { location: "Room 3", rrule: "FREQ=DAILY;COUNT=5" });
+  await api(ana, "PATCH", at(event.id, day(3), "following"), { location: "Room 3", rrule: "FREQ=DAILY;COUNT=5" });
 
   const found = await occurrences(...JUNE);
   expect(found.map((o) => [o.title, o.start, o.location])).toEqual([
@@ -327,34 +324,34 @@ test("this and following keeps the changed occurrences after the split", async (
 
 test("this and following from the first occurrence changes the whole series", async () => {
   const event = await standup();
-  const res = await api("PATCH", at(event.id, day(1), "following"), { title: "All of it" });
+  const res = await api(ana, "PATCH", at(event.id, day(1), "following"), { title: "All of it" });
   expect(JSON.parse(res.body).id).toBe(event.id);
   expect((await occurrences(...JUNE)).map((o) => o.title)).toEqual(Array(5).fill("All of it"));
 });
 
 test("deleting this and the following occurrences ends the series before it", async () => {
   const event = await standup("FREQ=DAILY");
-  expect((await api("DELETE", at(event.id, day(3), "following"))).status).toBe(204);
+  expect((await api(ana, "DELETE", at(event.id, day(3), "following"))).status).toBe(204);
   expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2)]);
 
   // From the first occurrence, the whole event goes.
-  expect((await api("DELETE", at(event.id, day(1), "following"))).status).toBe(204);
-  expect((await api("GET", `/events/${event.id}`)).status).toBe(404);
+  expect((await api(ana, "DELETE", at(event.id, day(1), "following"))).status).toBe(204);
+  expect((await api(ana, "GET", `/events/${event.id}`)).status).toBe(404);
 });
 
 test("deleting all occurrences deletes the event", async () => {
   const event = await standup();
-  expect((await api("DELETE", at(event.id, day(4), "all"))).status).toBe(204);
+  expect((await api(ana, "DELETE", at(event.id, day(4), "all"))).status).toBe(204);
   expect(await occurrences(...JUNE)).toEqual([]);
 });
 
 test("moving all occurrences from one of them moves every one by as much, keeping changed ones", async () => {
   const event = await standup();
-  await api("PATCH", at(event.id, day(2), "this"), { title: "Demo" });
-  await api("DELETE", at(event.id, day(4), "this"));
+  await api(ana, "PATCH", at(event.id, day(2), "this"), { title: "Demo" });
+  await api(ana, "DELETE", at(event.id, day(4), "this"));
 
   // From Wednesday's: 10:00–10:30 becomes 09:00–10:00.
-  const res = await api("PATCH", at(event.id, day(3), "all"), { start: "2026-06-03T09:00:00Z", end: "2026-06-03T10:00:00Z", title: "Standup" });
+  const res = await api(ana, "PATCH", at(event.id, day(3), "all"), { start: "2026-06-03T09:00:00Z", end: "2026-06-03T10:00:00Z", title: "Standup" });
   expect(res.status, res.body).toBe(200);
   expect(JSON.parse(res.body)).toMatchObject({ id: event.id, start: "2026-06-01T09:00:00.000Z", end: "2026-06-01T10:00:00.000Z" });
 
@@ -371,7 +368,7 @@ test("moving all of a weekly series to another day moves its weekdays", async ()
   const event = await create({ title: "Gym", ...timed("2026-06-01T18:00:00+02:00", "FREQ=WEEKLY;BYDAY=MO,WE", "Europe/Prague") });
 
   // Wednesday's occurrence to Thursday, an hour later.
-  const res = await api("PATCH", at(event.id, "2026-06-03T16:00:00.000Z", "all"), { start: "2026-06-04T19:00:00+02:00", end: "2026-06-04T19:30:00+02:00" });
+  const res = await api(ana, "PATCH", at(event.id, "2026-06-03T16:00:00.000Z", "all"), { start: "2026-06-04T19:00:00+02:00", end: "2026-06-04T19:30:00+02:00" });
   expect(JSON.parse(res.body)).toMatchObject({ rrule: "FREQ=WEEKLY;BYDAY=TU,TH", start: "2026-06-02T17:00:00.000Z" });
   expect(starts(await occurrences("2026-06-01T00:00:00Z", "2026-06-08T00:00:00Z"))).toEqual(["2026-06-02T17:00:00.000Z", "2026-06-04T17:00:00.000Z"]);
 });
@@ -380,7 +377,7 @@ test("moving all occurrences keeps their local time across daylight saving", asy
   // Weekly on Mondays at 09:00 New York from 2 March; DST begins 8 March.
   const event = await create({ title: "Review", ...timed("2026-03-02T09:00:00-05:00", "FREQ=WEEKLY", "America/New_York") });
   // From the 9 March one (EDT), everything to 10:00 local.
-  await api("PATCH", at(event.id, "2026-03-09T13:00:00.000Z", "all"), { start: "2026-03-09T10:00:00-04:00", end: "2026-03-09T10:30:00-04:00" });
+  await api(ana, "PATCH", at(event.id, "2026-03-09T13:00:00.000Z", "all"), { start: "2026-03-09T10:00:00-04:00", end: "2026-03-09T10:30:00-04:00" });
   expect(starts(await occurrences("2026-03-01T00:00:00Z", "2026-03-17T00:00:00Z"))).toEqual([
     "2026-03-02T15:00:00.000Z",
     "2026-03-09T14:00:00.000Z",
@@ -390,59 +387,59 @@ test("moving all occurrences keeps their local time across daylight saving", asy
 
 test("changing the rule of all occurrences drops changes to single ones", async () => {
   const event = await standup();
-  await api("DELETE", at(event.id, day(2), "this"));
-  await api("PATCH", at(event.id, day(1), "all"), { rrule: "FREQ=DAILY;COUNT=3" });
+  await api(ana, "DELETE", at(event.id, day(2), "this"));
+  await api(ana, "PATCH", at(event.id, day(1), "all"), { rrule: "FREQ=DAILY;COUNT=3" });
   expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(3)]);
 });
 
 test("a repeating event becomes a one-off, and a one-off starts repeating", async () => {
   const event = await standup();
-  const once = await api("PATCH", `/events/${event.id}`, { rrule: null });
+  const once = await api(ana, "PATCH", `/events/${event.id}`, { rrule: null });
   expect(JSON.parse(once.body).rrule).toBeNull();
   expect(starts(await occurrences(...JUNE))).toEqual([day(1)]);
   expect((await occurrences(...JUNE))[0]).not.toHaveProperty("originalStart");
 
-  await api("PATCH", `/events/${event.id}`, { rrule: "FREQ=DAILY;COUNT=2" });
+  await api(ana, "PATCH", `/events/${event.id}`, { rrule: "FREQ=DAILY;COUNT=2" });
   expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2)]);
 });
 
 test("one occurrence can't take its own rule, and edits need a scope and an occurrence the series has", async () => {
   const event = await standup();
-  const ruled = await api("PATCH", at(event.id, day(2), "this"), { rrule: "FREQ=WEEKLY" });
+  const ruled = await api(ana, "PATCH", at(event.id, day(2), "this"), { rrule: "FREQ=WEEKLY" });
   expect(ruled.status).toBe(400);
 
   for (const scope of [undefined, "some"]) {
-    const res = await api("PATCH", at(event.id, day(2), scope), { title: "x" });
+    const res = await api(ana, "PATCH", at(event.id, day(2), scope), { title: "x" });
     expect(res.status).toBe(400);
     expect(JSON.parse(res.body)).toEqual({ error: "invalid_scope" });
-    expect((await api("DELETE", at(event.id, day(2), scope))).status).toBe(400);
+    expect((await api(ana, "DELETE", at(event.id, day(2), scope))).status).toBe(400);
   }
-  expect((await api("PATCH", `/events/${event.id}?scope=all`, { title: "x" })).status).toBe(400);
+  expect((await api(ana, "PATCH", `/events/${event.id}?scope=all`, { title: "x" })).status).toBe(400);
   for (const occurrence of ["2026-06-02T11:00:00.000Z", "2026-06-06T10:00:00.000Z", "yesterday"]) {
-    expect((await api("PATCH", at(event.id, occurrence, "this"), { title: "x" })).status).toBe(404);
-    expect((await api("DELETE", at(event.id, occurrence, "all"))).status).toBe(404);
-    expect((await api("GET", at(event.id, occurrence))).status).toBe(404);
+    expect((await api(ana, "PATCH", at(event.id, occurrence, "this"), { title: "x" })).status).toBe(404);
+    expect((await api(ana, "DELETE", at(event.id, occurrence, "all"))).status).toBe(404);
+    expect((await api(ana, "GET", at(event.id, occurrence))).status).toBe(404);
   }
-  const ending = await api("PATCH", at(event.id, day(2), "this"), { end: "2026-06-02T09:00:00Z" });
+  const ending = await api(ana, "PATCH", at(event.id, day(2), "this"), { end: "2026-06-02T09:00:00Z" });
   expect(ending.status).toBe(400);
   expect(starts(await occurrences(...JUNE))).toEqual([day(1), day(2), day(3), day(4), day(5)]);
 });
 
 test("a viewer sees a private occurrence only as busy, a free/busy recipient sees bare busy blocks, and neither may edit", async () => {
   const event = await standup();
-  await api("PATCH", at(event.id, day(2), "this"), { visibility: "private", title: "Doctor" });
-  const [own] = JSON.parse((await api("GET", "/calendars")).body).calendars;
+  await api(ana, "PATCH", at(event.id, day(2), "this"), { visibility: "private", title: "Doctor" });
+  const [own] = JSON.parse((await api(ana, "GET", "/calendars")).body).calendars;
   const as = async (username: string, role: string) => {
     hub.addUser(username);
     const browser = calendar.browser();
     await signIn(calendar, hub, browser, username);
-    const res = await api("POST", `/calendars/${own.id}/shares`, { username, role });
+    const res = await api(ana, "POST", `/calendars/${own.id}/shares`, { username, role });
     expect(res.status).toBe(200);
-    return (method: string, path: string, body?: unknown) => browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
+    return browser;
   };
   const bo = await as("bo", "viewer");
   const cy = await as("cy", "freebusy");
-  const list = async (call: typeof api) => JSON.parse((await call("GET", `/occurrences?${new URLSearchParams({ start: JUNE[0], end: JUNE[1], timeZone: "UTC" })}`)).body).occurrences;
+  const list = async (who: Who) => JSON.parse((await api(who, "GET", `/occurrences?${new URLSearchParams({ start: JUNE[0], end: JUNE[1], timeZone: "UTC" })}`)).body).occurrences;
 
   const viewed = await list(bo);
   expect(viewed.map((o: Record<string, unknown>) => [o.title, o.busyOnly ?? false])).toEqual([
@@ -453,21 +450,21 @@ test("a viewer sees a private occurrence only as busy, a free/busy recipient see
     ["Standup", false],
   ]);
   expect(viewed[1]).not.toHaveProperty("originalStart");
-  expect((await bo("GET", at(event.id, day(2)))).status).toBe(404);
-  expect((await bo("GET", at(event.id, day(3)))).status).toBe(200);
-  expect((await bo("DELETE", at(event.id, day(3), "this"))).status).toBe(403);
+  expect((await api(bo, "GET", at(event.id, day(2)))).status).toBe(404);
+  expect((await api(bo, "GET", at(event.id, day(3)))).status).toBe(200);
+  expect((await api(bo, "DELETE", at(event.id, day(3), "this"))).status).toBe(403);
 
   const blocks = await list(cy);
   expect(blocks).toHaveLength(5);
   for (const block of blocks) expect(block).toMatchObject({ eventId: "", title: "", busyOnly: true });
   for (const block of blocks) expect(block).not.toHaveProperty("originalStart");
-  expect((await cy("PATCH", at(event.id, day(3), "all"), { title: "x" })).status).toBe(404);
+  expect((await api(cy, "PATCH", at(event.id, day(3), "all"), { title: "x" })).status).toBe(404);
 });
 
 test("one occurrence of an all-day series is named by its date", async () => {
   const event = await create({ title: "Bins", allDay: true, start: "2026-06-01", end: "2026-06-02", timeZone: "UTC", rrule: "FREQ=WEEKLY" });
-  expect((await api("DELETE", at(event.id, "2026-06-08", "this"))).status).toBe(204);
-  const moved = await api("PATCH", at(event.id, "2026-06-15T00:00:00.000Z", "this"), { start: "2026-06-16", end: "2026-06-17" });
+  expect((await api(ana, "DELETE", at(event.id, "2026-06-08", "this"))).status).toBe(204);
+  const moved = await api(ana, "PATCH", at(event.id, "2026-06-15T00:00:00.000Z", "this"), { start: "2026-06-16", end: "2026-06-17" });
   expect(JSON.parse(moved.body)).toMatchObject({ start: "2026-06-16", end: "2026-06-17", originalStart: "2026-06-15T00:00:00.000Z" });
   expect(starts(await occurrences(...JUNE))).toEqual(["2026-06-01", "2026-06-16", "2026-06-22", "2026-06-29"]);
 });

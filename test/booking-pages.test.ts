@@ -5,6 +5,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startRecordingSmtpServer, type Mail, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, defaultCalendar, eventCreator, signedIn, type Person } from "./harness/people.ts";
 
 // Booking pages (#19): a User publishes a page with durations, weekly
 // availability windows, buffers, minimum notice and a horizon; anyone with
@@ -33,12 +34,6 @@ afterEach(async () => {
   await smtp?.stop();
 });
 
-interface Person {
-  sub: string;
-  username: string;
-  browser: Browser;
-}
-
 interface BookingPageJson {
   id: string;
   title: string;
@@ -62,24 +57,7 @@ interface BookingJson {
   eventId: string | null;
 }
 
-function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
 
-async function signedIn(username: string, timeZone = "Europe/Prague"): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  const person = { sub, username, browser };
-  await api(person, "PATCH", "/me", { timeZone });
-  return person;
-}
-
-async function defaultCalendar(person: Person): Promise<string> {
-  const res = await api(person, "GET", "/calendars");
-  const { calendars } = JSON.parse(res.body) as { calendars: { id: string; isDefault: boolean }[] };
-  return calendars.find((c) => c.isDefault)!.id;
-}
 
 const WEEKDAYS_9_TO_12 = [1, 2, 3, 4, 5].map((day) => ({ day, start: "09:00", end: "12:00" }));
 
@@ -97,11 +75,7 @@ async function createPage(person: Person, fields: Record<string, unknown> = {}):
   return JSON.parse(res.body) as BookingPageJson;
 }
 
-async function createEvent(person: Person, fields: Record<string, unknown>) {
-  const res = await api(person, "POST", "/events", { title: "Busy thing", timeZone: "Europe/Prague", ...fields });
-  expect(res.status, res.body).toBe(201);
-  return JSON.parse(res.body) as { id: string; title: string; start: string; end: string; calendarId: string };
-}
+const createEvent = eventCreator<{ id: string; title: string; start: string; end: string; calendarId: string }>({ title: "Busy thing", timeZone: "Europe/Prague" });
 
 /** A booker: a browser with no session at all. */
 function booker(): Browser {
@@ -126,7 +100,7 @@ function text(page: { body: string }): string {
 
 test("a booking page offers only free slots in its windows, after the notice and within the horizon", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const main = await defaultCalendar(ana);
   const gymRes = await api(ana, "POST", "/calendars", { name: "Gym", color: "#00aa00" });
   const gym = (JSON.parse(gymRes.body) as { id: string }).id;
@@ -180,7 +154,7 @@ async function bookingsOf(person: Person): Promise<BookingJson[]> {
 
 test("a booker books a slot without signing in: it lands on the owner's calendar and is no longer offered", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
 
   const done = await book(page, "2026-06-16T07:00:00Z", { note: "About the garden" });
@@ -210,7 +184,7 @@ test("a booker books a slot without signing in: it lands on the owner's calendar
 
 test("two bookers sending the same slot at once: one gets it", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
 
   const results = await Promise.all(
@@ -223,7 +197,7 @@ test("two bookers sending the same slot at once: one gets it", async () => {
 
 test("a booker can't book a time that isn't offered, nor without a name", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
 
   for (const start of ["2026-06-16T07:15:00Z", "2026-06-15T10:00:00Z", "2026-06-20T07:00:00Z", "2026-06-30T07:00:00Z", "nonsense"]) {
@@ -239,7 +213,7 @@ test("a booker can't book a time that isn't offered, nor without a name", async 
 
 test("a booker cancels through their link: the event goes and the slot is offered again", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   const done = await book(page, "2026-06-16T07:00:00Z");
 
@@ -256,7 +230,7 @@ test("a booker cancels through their link: the event goes and the slot is offere
 
 test("a booking can't be cancelled by its booker once it has begun", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   const done = await book(page, "2026-06-16T07:00:00Z");
   expect(done.body).toContain("Cancel booking");
@@ -270,7 +244,7 @@ test("a booking can't be cancelled by its booker once it has begun", async () =>
 
 test("the owner deleting a booking's event cancels the booking", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   const done = await book(page, "2026-06-16T07:00:00Z");
   const [booking] = await bookingsOf(ana);
@@ -283,7 +257,7 @@ test("the owner deleting a booking's event cancels the booking", async () => {
 
 test("approve-first: a booking waits, holds its slot, and becomes an event only once approved", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana, { requiresApproval: true });
 
   const first = await book(page, "2026-06-16T07:00:00Z");
@@ -313,8 +287,8 @@ test("approve-first: a booking waits, holds its slot, and becomes an event only 
 
 test("only the owner sees and decides their bookings", async () => {
   await start();
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: "Europe/Prague" });
   const page = await createPage(ana, { requiresApproval: true });
   await book(page, "2026-06-16T07:00:00Z");
   const [booking] = await bookingsOf(ana);
@@ -329,7 +303,7 @@ test("only the owner sees and decides their bookings", async () => {
 
 test("turning a page off, resetting its link and deleting it each stop bookings", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
 
   const off = await api(ana, "PATCH", `/booking-pages/${page.id}`, { enabled: false });
@@ -352,7 +326,7 @@ test("turning a page off, resetting its link and deleting it each stop bookings"
 
 test("buffers keep slots away from busy time on both sides", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   // Tuesday 10:30–11:00 Prague.
   await createEvent(ana, { start: "2026-06-16T08:30:00Z", end: "2026-06-16T09:00:00Z" });
   const page = await createPage(ana, { durations: [30], bufferBefore: 30, bufferAfter: 15 });
@@ -367,7 +341,7 @@ test("buffers keep slots away from busy time on both sides", async () => {
 
 test("a page offers each of its durations; a page can't be made with nonsense", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana, { durations: [30, 90] });
   const shown = await booker().get(page.url);
   expect(text(shown)).toContain("30 minutes");
@@ -400,8 +374,8 @@ test("a page offers each of its durations; a page can't be made with nonsense", 
 
 test("a booking page reveals nothing of the events behind it, and only calendars the owner may use count", async () => {
   await start();
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: "Europe/Prague" });
   const bensRes = await api(ben, "POST", "/calendars", { name: "Ben's", color: "#123456" });
   const bens = (JSON.parse(bensRes.body) as { id: string }).id;
   await createEvent(ana, { title: "Secret dentist", visibility: "private", location: "Clinic", start: "2026-06-16T07:00:00Z", end: "2026-06-16T08:00:00Z" });
@@ -429,7 +403,7 @@ test("a booking page reveals nothing of the events behind it, and only calendars
 
 test("slots are shown in the time zone the booker picks", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
 
   const inNewYork = await booker().get(`${page.url}?tz=America/New_York&from=2026-06-17`);
@@ -446,7 +420,7 @@ test("slots are shown in the time zone the booker picks", async () => {
 
 test("windows follow the page's wall clock across a daylight-saving change", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   calendar.clock.set("2026-10-22T09:00:00Z");
   const page = await createPage(ana, { minimumNotice: 0 });
 
@@ -459,7 +433,7 @@ test("windows follow the page's wall clock across a daylight-saving change", asy
 
 test("with mail set up, a booker may give an email and gets a confirmation with a cancel link", async () => {
   await start({ mail: true });
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   expect((await booker().get(slotLink(page, "2026-06-16T07:00:00Z"))).body).toContain('name="email"');
 
@@ -484,7 +458,7 @@ test("with mail set up, a booker may give an email and gets a confirmation with 
 
 test("approve-first with mail: the booker is emailed the request and then the answer", async () => {
   await start({ mail: true });
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana, { requiresApproval: true });
   await book(page, "2026-06-16T07:00:00Z", { email: "zoe@example.org" });
   await book(page, "2026-06-17T07:00:00Z", { email: "yan@example.org", name: "Yan" });
@@ -502,7 +476,7 @@ test("approve-first with mail: the booker is emailed the request and then the an
 
 test("without mail, an email sent anyway is dropped and nothing is mailed", async () => {
   await start({ mail: false });
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
 
   await book(page, "2026-06-16T07:00:00Z", { email: "zoe@example.org" });
@@ -513,7 +487,7 @@ test("without mail, an email sent anyway is dropped and nothing is mailed", asyn
 
 test("the owner gets a push for each new booking, request and cancellation", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const device = calendar.push.subscribe();
   expect((await api(ana, "POST", "/devices", { ...device, name: "laptop" })).status).toBe(201);
   const pushes = () => calendar.push.received.filter((p) => p.endpoint === device.endpoint && p.payload.type === "booking").map((p) => p.payload.title);
@@ -534,7 +508,7 @@ test("the owner gets a push for each new booking, request and cancellation", asy
 
 test("the owner's browsers hear when a booking comes in", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana, { requiresApproval: true });
   const stream = await ana.browser.events(`${calendar.config.appUrl}/api/updates`);
   expect(await stream.nextOf("ready")).not.toBeNull();
@@ -549,7 +523,7 @@ const TEN_MINUTES = 10 * 60 * 1000;
 
 test("a booking page is rate limited per IP: 100 requests in ten minutes, guessing included", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   const from = (ip: string) => ({ headers: { "cf-connecting-ip": ip } });
 
@@ -570,7 +544,7 @@ test("a booking page is rate limited per IP: 100 requests in ten minutes, guessi
 
 test("a booking page takes at most 20 bookings in ten minutes, from anywhere", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana, { durations: [15], windows: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start: "00:00", end: "24:00" })) });
   const starts = slotStarts(await booker().get(page.url));
 
@@ -587,7 +561,7 @@ test("a booking page takes at most 20 bookings in ten minutes, from anywhere", a
 
 test("public booking pages are not cached, indexed, framed or referred", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   const done = await book(page, "2026-06-16T07:00:00Z");
 
@@ -601,7 +575,7 @@ test("public booking pages are not cached, indexed, framed or referred", async (
 
 test("User Deletion erases the User's booking pages and bookings", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana, { requiresApproval: true });
   const done = await book(page, "2026-06-16T07:00:00Z");
 
@@ -620,7 +594,7 @@ test("User Deletion erases the User's booking pages and bookings", async () => {
 
 test("User Deletion of an owner with confirmed bookings succeeds", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   const done = await book(page, "2026-06-16T07:00:00Z");
 
@@ -632,7 +606,7 @@ test("User Deletion of an owner with confirmed bookings succeeds", async () => {
 
 test("the booking API needs a session and JSON", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
   expect((await booker().json("GET", `${calendar.config.appUrl}/api/booking-pages`)).status).toBe(401);
   const form = await ana.browser.post(`${calendar.config.appUrl}/api/booking-pages/${page.id}/reset-link`, {}, { follow: false });

@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { createEvent } from "./harness/people.ts";
 
 // Every view, navigation and the view settings, in a real browser.
 
@@ -43,9 +44,8 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function createEvent(title: string, start: string, end: string) {
-  const res = await ana.json("POST", `${calendar.config.appUrl}/api/events`, { title, start, end, timeZone: ZONE });
-  expect(res.status).toBe(201);
+async function newEvent(title: string, start: string, end: string) {
+  await createEvent(ana, { title, start, end, timeZone: ZONE });
 }
 
 async function setSettings(changes: Record<string, unknown>) {
@@ -103,9 +103,9 @@ async function yAt(date: string, time: string) {
 }
 
 test("each view shows the User's events, and the view is kept in the address", async () => {
-  await createEvent("Design review", "2026-06-16T10:00:00+02:00", "2026-06-16T11:00:00+02:00");
-  await createEvent("Retro", "2026-06-23T09:00:00+02:00", "2026-06-23T10:00:00+02:00");
-  await createEvent("Offsite", "2026-09-03T09:00:00+02:00", "2026-09-03T17:00:00+02:00");
+  await newEvent("Design review", "2026-06-16T10:00:00+02:00", "2026-06-16T11:00:00+02:00");
+  await newEvent("Retro", "2026-06-23T09:00:00+02:00", "2026-06-23T10:00:00+02:00");
+  await newEvent("Offsite", "2026-09-03T09:00:00+02:00", "2026-09-03T17:00:00+02:00");
 
   await open("view=day&date=2026-06-16");
   await event("Design review").waitFor();
@@ -150,7 +150,7 @@ test("each view shows the User's events, and the view is kept in the address", a
 });
 
 test("clicking an event in the day, month, agenda and custom views opens it", async () => {
-  await createEvent("Design review", "2026-06-16T10:00:00+02:00", "2026-06-16T11:00:00+02:00");
+  await newEvent("Design review", "2026-06-16T10:00:00+02:00", "2026-06-16T11:00:00+02:00");
 
   for (const view of ["month", "agenda", "custom", "day"]) {
     await open(`view=${view}&date=2026-06-16`);

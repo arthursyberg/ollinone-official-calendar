@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, ok, signedIn, type Person } from "./harness/people.ts";
 
 // Find a time, through the JSON API: other Users' busy blocks side by side,
 // and suggested slots that fit everyone's working hours.
@@ -24,12 +23,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  sub: string;
-  username: string;
-  browser: Browser;
-}
-
 interface FreeBusy {
   people: {
     sub: string;
@@ -42,24 +35,6 @@ interface FreeBusy {
   suggestions: { start: string; end: string }[];
 }
 
-function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function ok(person: Person, method: string, path: string, body?: unknown) {
-  const res = await api(person, method, path, body);
-  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
-  return JSON.parse(res.body || "null");
-}
-
-async function signedIn(username: string, timeZone = "UTC"): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  const person = { sub, username, browser };
-  if (timeZone !== "UTC") await ok(person, "PATCH", "/me", { timeZone });
-  return person;
-}
 
 function event(person: Person, fields: Record<string, unknown>) {
   return ok(person, "POST", "/events", { title: "Secret plan", location: "Room 4", timeZone: "UTC", ...fields });
@@ -72,8 +47,8 @@ async function freeBusy(person: Person, query: Record<string, string>): Promise<
 const MONDAY = { start: "2026-06-15T00:00:00Z", end: "2026-06-16T00:00:00Z" };
 
 test("an invitee's busy times show as blocks only, never what they are", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   await event(ben, { start: "2026-06-15T10:00:00Z", end: "2026-06-15T11:00:00Z" });
   await event(ben, { start: "2026-06-15T13:00:00Z", end: "2026-06-15T14:00:00Z", visibility: "private" });
   // Overlapping blocks merge, so nothing tells two events apart.
@@ -97,9 +72,9 @@ test("an invitee's busy times show as blocks only, never what they are", async (
 });
 
 test("free events, declined invitations and calendars shared with them don't make someone busy", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   await event(ben, { start: "2026-06-15T08:00:00Z", end: "2026-06-15T09:00:00Z", showAs: "free" });
   // A repeating busy event with Monday's occurrence changed to free.
   const daily = await event(ben, { start: "2026-06-14T12:00:00Z", end: "2026-06-14T12:30:00Z", rrule: "FREQ=DAILY;COUNT=2" });
@@ -125,8 +100,8 @@ test("free events, declined invitations and calendars shared with them don't mak
 });
 
 test("the asking User comes first; unknown usernames are left out", async () => {
-  const ana = await signedIn("ana");
-  await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  await signedIn(calendar, hub, "ben");
   await event(ana, { start: "2026-06-15T10:00:00Z", end: "2026-06-15T11:00:00Z" });
 
   const answer = await freeBusy(ana, { users: "ben,nobody,ana", ...MONDAY });
@@ -136,8 +111,8 @@ test("the asking User comes first; unknown usernames are left out", async () => 
 });
 
 test("a User who hides their free/busy shows nothing, and suggestions don't wait for them", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   await event(ben, { start: "2026-06-15T09:00:00Z", end: "2026-06-15T17:00:00Z" });
   expect((await ok(ben, "PATCH", "/settings", { shareFreeBusy: false })).shareFreeBusy).toBe(false);
 
@@ -153,8 +128,8 @@ test("a User who hides their free/busy shows nothing, and suggestions don't wait
 test("suggestions fit everyone's working hours in their own zones and avoid their busy times", async () => {
   // ana in Prague (UTC+2 in June) works 09:00-17:00 = 07:00-15:00 UTC;
   // ben in New York (UTC-4) works 08:00-12:00 = 12:00-16:00 UTC.
-  const ana = await signedIn("ana", "Europe/Prague");
-  const ben = await signedIn("ben", "America/New_York");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: "America/New_York" });
   await ok(ben, "PATCH", "/settings", { workingHours: { start: "08:00", end: "12:00", days: [1, 2, 3, 4, 5] } });
   await event(ana, { start: "2026-06-15T13:00:00Z", end: "2026-06-15T13:30:00Z" });
 
@@ -172,7 +147,7 @@ test("suggestions fit everyone's working hours in their own zones and avoid thei
 });
 
 test("suggestions skip non-working days and times already past", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   hub.clock.set("2026-06-19T15:10:00Z"); // Friday afternoon
 
   const answer = await freeBusy(ana, { start: "2026-06-19T00:00:00Z", end: "2026-06-22T12:00:00Z", duration: "90" });
@@ -183,7 +158,7 @@ test("suggestions skip non-working days and times already past", async () => {
 });
 
 test("malformed queries are refused", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   for (const query of [
     {},
     { start: MONDAY.start },

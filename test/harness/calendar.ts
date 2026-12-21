@@ -68,5 +68,5 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
     workerIntervalMs: 50,
     pushFetch: push.fetch,
   });
-  return { ...server, clock, config, push, browser: () => new Browser({ [config.appUrl]: server.url }) };
+  return { ...server, clock, config, push, browser: () => new Browser({ [config.appUrl]: server.url }, config.appUrl) };
 }
