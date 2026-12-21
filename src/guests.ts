@@ -160,13 +160,15 @@ export async function findUser(db: NodePgDatabase, username: string): Promise<{ 
   return person ?? null;
 }
 
-/** Invites `subs` to the event (unanswered); those already invited stay as they are. */
-export async function addGuests(db: NodePgDatabase, eventId: string, subs: string[], now: Date): Promise<void> {
-  if (subs.length === 0) return;
-  await db
+/** Invites `subs` to the event (unanswered); those already invited stay as they are. Answers those newly invited. */
+export async function addGuests(db: NodePgDatabase, eventId: string, subs: string[], now: Date): Promise<string[]> {
+  if (subs.length === 0) return [];
+  const added = await db
     .insert(eventGuests)
     .values(subs.map((sub) => ({ eventId, sub, createdAt: now })))
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ sub: eventGuests.sub });
+  return added.map((a) => a.sub);
 }
 
 /**
