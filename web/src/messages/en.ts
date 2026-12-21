@@ -105,6 +105,13 @@ export const en = {
   "eventDialog.visibilityPublic": "Public",
   "eventDialog.visibilityPrivate": "Private",
   "eventDialog.duplicate": "Duplicate",
+  "eventDialog.kind": "Type",
+  "eventDialog.declineMessage": "Decline message",
+  "eventDialog.declineHint": "Invitations during this time are declined with this message.",
+  "eventDialog.silenceNotifications": "Silence notifications",
+  "kind.event": "Event",
+  "kind.outOfOffice": "Out of office",
+  "kind.focusTime": "Focus time",
   "eventDialog.needTimes": "Enter a start and an end.",
   "eventDialog.endBeforeStart": "The event must end after it starts.",
   "eventDialog.invalid": "Check the event's details and how it repeats.",
@@ -160,6 +167,7 @@ export const en = {
   "guests.emailHint": "For people who aren't on this Hub: they get an email with a link to answer, no account needed.",
   "guests.invalidEmail": "That doesn't look like an email address.",
   "guests.tooManyEmail": "An event can have at most 100 guests invited by email.",
+  "guests.message": "“{message}”",
 
   // Settings dialog
   // Find a time

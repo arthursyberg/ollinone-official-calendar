@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { canEditOccurrence, invitationNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditOccurrence, invitationNote, kindNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { allDayBars, isBanner } from "./all-day.ts";
 import {
   addDays,
@@ -155,7 +155,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   aria-describedby={editable ? "event-keys-help" : undefined}
                   className="all-day-event"
                   data-response={o.invitation?.response}
-                  aria-label={[title, when, o.location, invitationNote(o)].filter(Boolean).join(", ")}
+                  data-kind={o.kind}
+                  aria-label={[title, when, o.location, kindNote(o), invitationNote(o)].filter(Boolean).join(", ")}
                   style={color}
                   onClick={() => onOpen(o)}
                   onPointerDown={(e) => onEventPointerDown(e, o)}
@@ -236,7 +237,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                       aria-describedby={editable ? "event-keys-help" : undefined}
                       className="event"
                       data-response={o.invitation?.response}
-                      aria-label={[title, time, o.location, invitationNote(o)].filter(Boolean).join(", ")}
+                      data-kind={o.kind}
+                      aria-label={[title, time, o.location, kindNote(o), invitationNote(o)].filter(Boolean).join(", ")}
                       style={{
                         top: pct(item.top),
                         height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),

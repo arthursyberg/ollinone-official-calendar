@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, gte } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { declineWhileAway } from "./away.ts";
 import { eventAccess, type Role } from "./calendars.ts";
-import { calendars, eventGuests, events, users } from "./db/schema.ts";
+import { calendars, eventEmailGuests, eventGuests, events, users } from "./db/schema.ts";
 
 /**
  * Guests of events (invitations): who is invited, what they answered and
@@ -39,6 +40,8 @@ export interface Guest {
   sub: string;
   username: string;
   response: GuestResponse;
+  /** What their answer came with: the message of the out of office that declined it (#21); null for none. */
+  message: string | null;
   proposal: Proposal | null;
 }
 
@@ -137,6 +140,7 @@ export async function guestsFor(
       sub: guest.sub,
       username,
       response: guest.response as GuestResponse,
+      message: guest.message,
       proposal: level === "edit" || guest.sub === viewer ? proposalOf(guest) : null,
     }));
 }
@@ -160,7 +164,11 @@ export async function findUser(db: NodePgDatabase, username: string): Promise<{ 
   return person ?? null;
 }
 
-/** Invites `subs` to the event (unanswered); those already invited stay as they are. Answers those newly invited. */
+/**
+ * Invites `subs` to the event (unanswered, or declined for those out of
+ * office then: `declineWhileAway`); those already invited stay as they are.
+ * Answers those newly invited.
+ */
 export async function addGuests(db: NodePgDatabase, eventId: string, subs: string[], now: Date): Promise<string[]> {
   if (subs.length === 0) return [];
   const added = await db
@@ -168,7 +176,21 @@ export async function addGuests(db: NodePgDatabase, eventId: string, subs: strin
     .values(subs.map((sub) => ({ eventId, sub, createdAt: now })))
     .onConflictDoNothing()
     .returning({ sub: eventGuests.sub });
+  await declineWhileAway(
+    db,
+    eventId,
+    added.map((g) => g.sub),
+  );
   return added.map((a) => a.sub);
+}
+
+/** Whether anyone is invited to the event. */
+export async function hasGuests(db: NodePgDatabase, eventId: string): Promise<boolean> {
+  const [row] = await db.select({ sub: eventGuests.sub }).from(eventGuests).where(eq(eventGuests.eventId, eventId)).limit(1);
+  if (row) return true;
+  // Guests outside the Hub (#18) count too.
+  const [email] = await db.select({ id: eventEmailGuests.id }).from(eventEmailGuests).where(eq(eventEmailGuests.eventId, eventId)).limit(1);
+  return email !== undefined;
 }
 
 /**

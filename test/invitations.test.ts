@@ -99,7 +99,7 @@ test("an invitation appears on the guest's default calendar, unanswered", async 
 
   const guest = await invite(ana, planning.id, "ben");
 
-  expect(guest).toEqual({ sub: ben.sub, username: "ben", response: "needsAction", proposal: null });
+  expect(guest).toEqual({ sub: ben.sub, username: "ben", response: "needsAction", message: null, proposal: null });
   const bensDefault = await defaultCalendar(ben);
   expect(await occurrences(ben)).toEqual([
     expect.objectContaining({ eventId: planning.id, calendarId: bensDefault, title: "Planning", location: "Room 4", invitation: { response: "needsAction" } }),
@@ -110,10 +110,10 @@ test("an invitation appears on the guest's default calendar, unanswered", async 
     calendarId: bensDefault,
     organizer: { sub: ana.sub, username: "ana" },
     invitation: { response: "needsAction", hidden: false },
-    guests: [{ sub: ben.sub, username: "ben", response: "needsAction", proposal: null }],
+    guests: [{ sub: ben.sub, username: "ben", response: "needsAction", message: null, proposal: null }],
   });
   const organizers = await event(ana, planning.id);
-  expect(organizers.guests).toEqual([{ sub: ben.sub, username: "ben", response: "needsAction", proposal: null }]);
+  expect(organizers.guests).toEqual([{ sub: ben.sub, username: "ben", response: "needsAction", message: null, proposal: null }]);
   expect(organizers.invitation).toBeUndefined();
   expect(organizers.guestPermissions).toEqual({ seeGuests: true, invite: true, modify: false });
 });
@@ -285,9 +285,9 @@ test("splitting a repeating event at an occurrence keeps the guests and their an
   const later = JSON.parse(split.body) as EventJson;
 
   expect(later.guests).toEqual([
-    { sub: ben.sub, username: "ben", response: "accepted", proposal: { start: "2026-06-19T11:00:00.000Z", end: "2026-06-19T12:00:00.000Z", occurrence: "2026-06-19T09:00:00.000Z" } },
+    { sub: ben.sub, username: "ben", response: "accepted", message: null, proposal: { start: "2026-06-19T11:00:00.000Z", end: "2026-06-19T12:00:00.000Z", occurrence: "2026-06-19T09:00:00.000Z" } },
   ]);
-  expect((await event(ana, standup.id)).guests).toEqual([{ sub: ben.sub, username: "ben", response: "accepted", proposal: null }]);
+  expect((await event(ana, standup.id)).guests).toEqual([{ sub: ben.sub, username: "ben", response: "accepted", message: null, proposal: null }]);
   expect((await occurrences(ben)).map((o) => [o.title, o.invitation])).toEqual([
     ["Standup", { response: "accepted" }],
     ["Standup", { response: "accepted" }],
