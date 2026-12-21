@@ -19,8 +19,12 @@ import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
  * keeps the session for the next try.
  */
 export interface Sessions {
-  /** Starts a session for a User who just signed in; returns the cookie value. */
-  create(tokens: HubTokens): Promise<string>;
+  /**
+   * Starts a session for a User who just signed in; returns the cookie
+   * value. `locale` (their browser's, null: unknown) becomes the User's for
+   * dates in pushes; an unknown one keeps what was there.
+   */
+  create(tokens: HubTokens, locale?: string | null): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
   /**
@@ -67,18 +71,22 @@ export function createSessions(
   erasing?: (tx: NodePgDatabase, sub: string) => Promise<void>,
 ): Sessions {
   return {
-    async create(tokens) {
+    async create(tokens, locale = null) {
       const now = clock.now();
       const cookie = randomBytes(32).toString("base64url");
       await db.transaction(async (tx) => {
         await tx
           .insert(users)
-          .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, createdAt: now })
+          .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, locale, createdAt: now })
           .onConflictDoUpdate({
             target: users.sub,
             // A User from before time zones gets the default now; anyone
             // else keeps theirs.
-            set: { username: tokens.username, timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})` },
+            set: {
+              username: tokens.username,
+              timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})`,
+              locale: sql`coalesce(${locale}, ${users.locale})`,
+            },
           });
         await tx.insert(sessions).values({
           id: sessionId(cookie),

@@ -9,6 +9,7 @@ import type { Mail, OutgoingMail } from "./mail.ts";
 import { expandOccurrences } from "./occurrences.ts";
 import { parseRule } from "./recurrence.ts";
 import type { Master, Stored } from "./series.ts";
+import { formats, t, type Formats, type Locale, type MessageKey } from "./i18n.ts";
 import { DAY_MS } from "./time.ts";
 
 /**
@@ -50,10 +51,10 @@ export interface OutsideGuests {
    * outside guests are emailed that they're cancelled.
    */
   ownerErasing(tx: NodePgDatabase, sub: string): Promise<void>;
-  /** What the link `token` shows, or null for no such link. */
-  byToken(token: string): Promise<RsvpView | null>;
+  /** What the link `token` shows (times in `locale`, the guest's browser's), or null for no such link. */
+  byToken(token: string, locale?: Locale): Promise<RsvpView | null>;
   /** The guest behind `token` answers; null for no such link. */
-  answer(token: string, response: Exclude<GuestResponse, "needsAction">): Promise<RsvpView | null>;
+  answer(token: string, response: Exclude<GuestResponse, "needsAction">, locale?: Locale): Promise<RsvpView | null>;
 }
 
 /** An outside guest as event JSON lists them (`emailGuests`). */
@@ -119,21 +120,22 @@ export function createOutsideGuests(db: NodePgDatabase, clock: Clock, mail: Mail
     };
   }
 
-  async function summary(tx: NodePgDatabase, stored: Stored): Promise<EventSummary> {
+  /** The event in words; `locale` is the reader's (null for email: Calendar doesn't know the guest's). */
+  async function summary(tx: NodePgDatabase, stored: Stored, locale: Locale = null): Promise<EventSummary> {
     const organizer = await organizerOf(tx, stored.master.calendarId);
-    return summarize(stored, organizer?.username ?? null, clock.now());
+    return summarize(stored, organizer?.username ?? null, clock.now(), locale);
   }
 
   async function guestsOf(tx: NodePgDatabase, eventId: string) {
     return tx.select().from(eventEmailGuests).where(eq(eventEmailGuests.eventId, eventId)).orderBy(asc(eventEmailGuests.createdAt), asc(eventEmailGuests.email));
   }
 
-  async function view(token: string): Promise<RsvpView | null> {
+  async function view(token: string, locale: Locale): Promise<RsvpView | null> {
     const [guest] = await db.select().from(eventEmailGuests).where(eq(eventEmailGuests.token, token));
     if (!guest) return null;
     const found = await storedOf(db, guest.eventId);
     if (!found) return null;
-    return { email: guest.email, response: guest.response as GuestResponse, event: await summary(db, found.stored) };
+    return { email: guest.email, response: guest.response as GuestResponse, event: await summary(db, found.stored, locale) };
   }
 
   return {
@@ -227,14 +229,14 @@ export function createOutsideGuests(db: NodePgDatabase, clock: Clock, mail: Mail
       }
     },
 
-    async byToken(token) {
-      return TOKEN.test(token) ? view(token) : null;
+    async byToken(token, locale = null) {
+      return TOKEN.test(token) ? view(token, locale) : null;
     },
 
-    async answer(token, response) {
+    async answer(token, response, locale = null) {
       if (!TOKEN.test(token)) return null;
       await db.update(eventEmailGuests).set({ response }).where(eq(eventEmailGuests.token, token));
-      return view(token);
+      return view(token, locale);
     },
   };
 }
@@ -258,98 +260,99 @@ function fingerprint({ master, exceptions }: Stored): string {
 }
 
 export function titleOf(title: string): string {
-  return title.trim() === "" ? "Untitled event" : title;
+  return title.trim() === "" ? t("common.untitledEvent") : title;
 }
 
-/** The event in words. Times are in the event's own zone (Calendar doesn't know the guest's). */
-export function summarize(stored: Stored, organizer: string | null, now: Date): EventSummary {
+/** The event in words, for a reader in `locale`. Times are in the event's own zone (Calendar doesn't know the guest's). */
+export function summarize(stored: Stored, organizer: string | null, now: Date, locale: Locale = null): EventSummary {
   const { master } = stored;
+  const f = formats(locale);
   let next: string[] = [];
   if (master.rrule) {
     const range = { start: now, end: new Date(now.getTime() + 400 * DAY_MS), timeZone: master.timeZone };
     next = expandOccurrences([{ ...master, exceptions: stored.exceptions }], range)
       .slice(0, 5)
-      .map((o) => describeTime(o));
+      .map((o) => describeTime(o, f));
   }
   return {
     title: titleOf(master.title),
     organizer,
-    when: describeTime(master),
-    repeats: master.rrule ? describeRule(master.rrule, master.timeZone) : null,
+    when: describeTime(master, f),
+    repeats: master.rrule ? describeRule(master.rrule, master.timeZone, f) : null,
     next,
     location: master.location,
     description: master.description,
   };
 }
 
-function dateIn(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone }).format(date);
-}
-
-function timeIn(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(date);
-}
-
-/** "Monday, January 4, 2027, 10:00 – 11:00 (Europe/Prague)", or dates for an all-day event. */
-export function describeTime(o: Pick<Master, "allDay" | "start" | "end" | "timeZone" | "endTimeZone">): string {
+/** "Monday, January 4, 2027, 10:00 – 11:00 (Europe/Prague)" (in `f`'s locale), or dates for an all-day event. */
+export function describeTime(o: Pick<Master, "allDay" | "start" | "end" | "timeZone" | "endTimeZone">, f: Formats = formats(null)): string {
   if (o.allDay) {
     const last = new Date(o.end.getTime() - DAY_MS);
-    const first = dateIn(o.start, "UTC");
-    return last.getTime() > o.start.getTime() ? `${first} – ${dateIn(last, "UTC")} (all day)` : `${first} (all day)`;
+    const first = f.longDate(o.start, "UTC");
+    return last.getTime() > o.start.getTime() ? t("time.allDayRange", { first, last: f.longDate(last, "UTC") }) : t("time.allDay", { date: first });
   }
-  const startDate = dateIn(o.start, o.timeZone);
-  const endDate = dateIn(o.end, o.endTimeZone);
+  const startDate = f.longDate(o.start, o.timeZone);
+  const endDate = f.longDate(o.end, o.endTimeZone);
+  const start = f.time(o.start, o.timeZone);
+  const end = f.time(o.end, o.endTimeZone);
   if (o.endTimeZone !== o.timeZone) {
-    return `${startDate}, ${timeIn(o.start, o.timeZone)} (${o.timeZone}) – ${endDate}, ${timeIn(o.end, o.endTimeZone)} (${o.endTimeZone})`;
+    return t("time.rangeAcrossZones", { date: startDate, start, zone: o.timeZone, endDate, end, endZone: o.endTimeZone });
   }
-  const end = endDate === startDate ? timeIn(o.end, o.timeZone) : `${endDate}, ${timeIn(o.end, o.timeZone)}`;
-  return `${startDate}, ${timeIn(o.start, o.timeZone)} – ${end} (${o.timeZone})`;
+  if (endDate !== startDate) return t("time.rangeAcrossDays", { date: startDate, start, endDate, end, zone: o.timeZone });
+  return t("time.rangeInZone", { date: startDate, start, end, zone: o.timeZone });
 }
 
-const UNITS = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" } as const;
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const EVERY: Record<"DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY", [MessageKey, MessageKey]> = {
+  DAILY: ["rule.daily", "rule.everyDays"],
+  WEEKLY: ["rule.weekly", "rule.everyWeeks"],
+  MONTHLY: ["rule.monthly", "rule.everyMonths"],
+  YEARLY: ["rule.yearly", "rule.everyYears"],
+};
 
 /** A repeat rule in plain words ("Repeats every 2 weeks on Monday, 5 times"). */
-export function describeRule(rrule: string, timeZone: string): string {
+export function describeRule(rrule: string, timeZone: string, f: Formats = formats(null)): string {
   const rule = parseRule(rrule);
-  if (!rule) return "Repeats";
-  const unit = UNITS[rule.freq];
-  let text = rule.interval === 1 ? `Repeats ${rule.freq === "DAILY" ? "daily" : `${unit}ly`}` : `Repeats every ${rule.interval} ${unit}s`;
+  if (!rule) return t("rule.repeats");
+  const [once, every] = EVERY[rule.freq];
+  let text = rule.interval === 1 ? t(once) : t(every, { count: rule.interval });
   if (rule.byDay && rule.byDay.length > 0 && rule.byDay.every((d) => d.n === 0)) {
-    text += ` on ${rule.byDay.map((d) => WEEKDAYS[d.day]).join(", ")}`;
+    text = t("rule.onDays", { rule: text, days: rule.byDay.map((d) => f.weekday(d.day)).join(", ") });
   }
-  if (rule.count) text += `, ${rule.count} times`;
+  if (rule.count) text = t("rule.times", { rule: text, count: rule.count });
   if (rule.until) {
-    const until = "date" in rule.until ? dateIn(new Date(`${rule.until.date}T00:00:00Z`), "UTC") : dateIn(rule.until.instant, timeZone);
-    text += `, until ${until}`;
+    const until = "date" in rule.until ? f.longDate(new Date(`${rule.until.date}T00:00:00Z`), "UTC") : f.longDate(rule.until.instant, timeZone);
+    text = t("rule.until", { rule: text, date: until });
   }
   return text;
 }
 
 type Kind = "invitation" | "updated" | "cancelled" | "removed";
 
+const SUBJECTS: Record<Kind, MessageKey> = {
+  invitation: "guestMail.invitationSubject",
+  updated: "guestMail.updatedSubject",
+  cancelled: "guestMail.cancelledSubject",
+  removed: "guestMail.removedSubject",
+};
+
+const OPENINGS: Record<Kind, MessageKey> = {
+  invitation: "guestMail.invitation",
+  updated: "guestMail.updated",
+  cancelled: "guestMail.cancelled",
+  removed: "guestMail.removed",
+};
+
 /** One email to an outside guest about `event`; `rsvp` is their link (none once they can't answer). */
 export function message(to: string, kind: Kind, event: EventSummary, rsvp: string | null): OutgoingMail {
   const title = event.title.replace(/[\r\n]+/g, " ");
-  const subjects: Record<Kind, string> = {
-    invitation: `Invitation: ${title}`,
-    updated: `Updated: ${title}`,
-    cancelled: `Cancelled: ${title}`,
-    removed: `Uninvited: ${title}`,
-  };
-  const who = event.organizer ?? "Someone";
-  const openings: Record<Kind, string> = {
-    invitation: `${who} invited you to ${event.title}.`,
-    updated: `${event.title} has changed. Here are its details now.`,
-    cancelled: `${event.title} has been cancelled.`,
-    removed: `${who} removed you from the guests of ${event.title}.`,
-  };
-  const lines = [openings[kind], "", `When: ${event.when}`];
+  const who = event.organizer ?? t("common.someone");
+  const lines = [t(OPENINGS[kind], { who, title: event.title }), "", t("guestMail.when", { when: event.when })];
   if (event.repeats) lines.push(event.repeats);
-  if (event.next.length > 0 && kind !== "cancelled" && kind !== "removed") lines.push("Next:", ...event.next.map((n) => `  - ${n}`));
-  if (event.location) lines.push(`Where: ${event.location}`);
-  if (event.organizer) lines.push(`Organizer: ${event.organizer}`);
+  if (event.next.length > 0 && kind !== "cancelled" && kind !== "removed") lines.push(t("guestMail.next"), ...event.next.map((n) => `  - ${n}`));
+  if (event.location) lines.push(t("guestMail.where", { where: event.location }));
+  if (event.organizer) lines.push(t("guestMail.organizer", { organizer: event.organizer }));
   if (event.description && kind !== "cancelled" && kind !== "removed") lines.push("", event.description);
-  if (rsvp) lines.push("", "Answer yes, no or maybe (no account needed):", rsvp);
-  return { to, subject: subjects[kind], text: `${lines.join("\n")}\n` };
+  if (rsvp) lines.push("", t("guestMail.answer"), rsvp);
+  return { to, subject: t(SUBJECTS[kind], { title }), text: `${lines.join("\n")}\n` };
 }

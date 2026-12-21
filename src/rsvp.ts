@@ -3,6 +3,7 @@ import { html, raw } from "hono/html";
 import type { Clock } from "./clock.ts";
 import type { GuestResponse } from "./guests.ts";
 import type { OutsideGuests, RsvpView } from "./outside-guests.ts";
+import { localeFrom, t, type MessageKey } from "./i18n.ts";
 import { layout, type Html } from "./pages.ts";
 import { clientIp, createRateLimiter } from "./rate-limit.ts";
 
@@ -49,7 +50,7 @@ export function rsvpRoutes(deps: { outside: OutsideGuests; clock: Clock }): Hono
   });
 
   routes.get("/:token", async (c) => {
-    const view = await deps.outside.byToken(c.req.param("token"));
+    const view = await deps.outside.byToken(c.req.param("token"), localeFrom(c.req.header("accept-language")));
     return view ? c.html(rsvpPage(view)) : notFound(c);
   });
 
@@ -57,7 +58,7 @@ export function rsvpRoutes(deps: { outside: OutsideGuests; clock: Clock }): Hono
     const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
     const response = form.response;
     if (!ANSWERS.includes(response as never)) {
-      const view = await deps.outside.byToken(c.req.param("token"));
+      const view = await deps.outside.byToken(c.req.param("token"), localeFrom(c.req.header("accept-language")));
       return view ? c.html(rsvpPage(view), 400) : notFound(c);
     }
     const view = await deps.outside.answer(c.req.param("token"), response as (typeof ANSWERS)[number]);
@@ -71,9 +72,9 @@ export function rsvpRoutes(deps: { outside: OutsideGuests; clock: Clock }): Hono
 function notFound(c: Context) {
   return c.html(
     page(
-      "Link not found",
-      html`<h1>This link doesn't work</h1>
-        <p>The invitation may have been withdrawn, or the event cancelled. Ask the organizer for a new invitation.</p>`,
+      t("common.linkNotFoundTitle"),
+      html`<h1>${t("common.linkNotFoundHeading")}</h1>
+        <p>${t("rsvp.notFoundText")}</p>`,
     ),
     404,
   );
@@ -81,44 +82,44 @@ function notFound(c: Context) {
 
 function tooManyPage(): Html {
   return page(
-    "Too many requests",
-    html`<h1>Too many requests</h1>
-      <p>Please wait a few minutes and try again.</p>`,
+    t("common.tooManyTitle"),
+    html`<h1>${t("common.tooManyTitle")}</h1>
+      <p>${t("common.tooManyText")}</p>`,
   );
 }
 
-const STATUS: Record<GuestResponse, string> = {
-  needsAction: "You haven't answered yet.",
-  accepted: "You're going.",
-  declined: "You're not going.",
-  tentative: "You might go.",
+const STATUS: Record<GuestResponse, MessageKey> = {
+  needsAction: "rsvp.needsAction",
+  accepted: "rsvp.accepted",
+  declined: "rsvp.declined",
+  tentative: "rsvp.tentative",
 };
 
-const BUTTONS: Record<(typeof ANSWERS)[number], string> = { accepted: "Yes", declined: "No", tentative: "Maybe" };
+const BUTTONS: Record<(typeof ANSWERS)[number], MessageKey> = { accepted: "rsvp.yes", declined: "rsvp.no", tentative: "rsvp.maybe" };
 
 function rsvpPage({ email, response, event }: RsvpView): Html {
   return page(
     event.title,
     html`<main>
       <h1>${event.title}</h1>
-      ${event.organizer ? html`<p>Organized by ${event.organizer}</p>` : ""}
+      ${event.organizer ? html`<p>${t("rsvp.organizedBy", { organizer: event.organizer })}</p>` : ""}
       <dl>
-        <dt>When</dt>
+        <dt>${t("rsvp.when")}</dt>
         <dd>${event.when}</dd>
-        ${event.repeats ? html`<dt>Repeats</dt><dd>${event.repeats}</dd>` : ""}
-        ${event.next.length > 0 ? html`<dt>Next</dt><dd><ul>${event.next.map((n) => html`<li>${n}</li>`)}</ul></dd>` : ""}
-        ${event.location ? html`<dt>Where</dt><dd>${event.location}</dd>` : ""}
+        ${event.repeats ? html`<dt>${t("rsvp.repeats")}</dt><dd>${event.repeats}</dd>` : ""}
+        ${event.next.length > 0 ? html`<dt>${t("rsvp.next")}</dt><dd><ul>${event.next.map((n) => html`<li>${n}</li>`)}</ul></dd>` : ""}
+        ${event.location ? html`<dt>${t("rsvp.where")}</dt><dd>${event.location}</dd>` : ""}
       </dl>
       ${event.description ? html`<p class="description">${event.description}</p>` : ""}
       <section aria-labelledby="answer-heading">
-        <h2 id="answer-heading">Will you go?</h2>
-        <p role="status" data-response="${response}">${STATUS[response]}</p>
+        <h2 id="answer-heading">${t("rsvp.willYouGo")}</h2>
+        <p role="status" data-response="${response}">${t(STATUS[response])}</p>
         <form method="post">
           ${ANSWERS.map(
-            (a) => html`<button name="response" value="${a}" aria-pressed="${a === response ? "true" : "false"}">${BUTTONS[a]}</button> `,
+            (a) => html`<button name="response" value="${a}" aria-pressed="${a === response ? "true" : "false"}">${t(BUTTONS[a])}</button> `,
           )}
         </form>
-        <p class="small">Invited as ${email}. No account needed: this link is yours, so please don't share it.</p>
+        <p class="small">${t("rsvp.invitedAs", { email })}</p>
       </section>
     </main>`,
   );
@@ -138,5 +139,5 @@ button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 `;
 
 function page(title: string, body: Html): Html {
-  return layout(`${title} - Calendar`, body, html`<meta name="robots" content="noindex" /><style>${raw(STYLE)}</style>`);
+  return layout(t("common.pageTitle", { title }), body, html`<meta name="robots" content="noindex" /><style>${raw(STYLE)}</style>`);
 }

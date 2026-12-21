@@ -144,7 +144,8 @@ test("a booker books on the public page; the owner approves the request from the
   await public_.getByLabel("Your name").fill("Zoe Booker");
   await public_.getByRole("button", { name: "Book" }).click();
   await expect.poll(() => public_.getByRole("status").textContent()).toBe("Waiting for confirmation. You'll get the answer here.");
-  await public_.getByText("Tuesday, June 16, 2026, 09:00 – 10:00 (Europe/Prague)").waitFor();
+  // In the browser's language (the harness' default en-GB).
+  await public_.getByText("Tuesday, 16 June 2026, 09:00 – 10:00 (Europe/Prague)").waitFor();
   await context.close();
 
   // The request appears by live update.

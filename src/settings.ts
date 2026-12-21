@@ -59,16 +59,6 @@ function localeWeekStart(locale?: string | null): number | null {
   }
 }
 
-/** The browser's preferred language from an `Accept-Language` header (`en-US,en;q=0.9` → `en-US`), or null. */
-export function preferredLocale(acceptLanguage: string | undefined): string | null {
-  const first = acceptLanguage?.split(",")[0]?.split(";")[0]?.trim();
-  if (!first || first === "*") return null;
-  try {
-    return Intl.getCanonicalLocales(first)[0] ?? null;
-  } catch {
-    return null;
-  }
-}
 
 const CUSTOM_DAYS = { min: 2, max: 14 };
 const HH_MM = /^([01]\d|2[0-4]):([0-5]\d)$/;

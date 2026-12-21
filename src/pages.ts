@@ -1,9 +1,10 @@
 import { html } from "hono/html";
 import type { HtmlEscapedString } from "hono/utils/html";
+import { t } from "./i18n.ts";
 
 /**
  * Server-rendered pages: the few that exist outside the browser app. Every
- * value is escaped by `html`.
+ * value is escaped by `html`; every string comes from the catalog (`t`).
  */
 export type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
@@ -25,11 +26,11 @@ export function layout(title: string, body: Html, head: Html | string = ""): Htm
 /** Fallback home page when the browser app (web/dist/) isn't built: who is signed in, and Sign out. */
 export function homePage(username: string): Html {
   return layout(
-    "Calendar",
+    t("common.calendar"),
     html`<header>
-      <h1>Calendar</h1>
-      <p>Signed in as <strong data-username>${username}</strong></p>
-      <form method="post" action="/auth/sign-out"><button>Sign out</button></form>
+      <h1>${t("common.calendar")}</h1>
+      <p>${t("pages.signedInAs")} <strong data-username>${username}</strong></p>
+      <form method="post" action="/auth/sign-out"><button>${t("pages.signOut")}</button></form>
     </header>`,
   );
 }
@@ -38,27 +39,27 @@ export function homePage(username: string): Html {
 /** `hubUnreachable`: sign-out ended Calendar's sessions but couldn't tell the Hub. */
 export function signedOutPage(options: { hubUnreachable?: boolean } = {}): Html {
   return layout(
-    "Signed out of Calendar",
-    html`<h1>You're signed out of Calendar</h1>
-      <p>You're still signed in to your Hub.</p>
-      ${options.hubUnreachable ? html`<p>Calendar couldn't reach your Hub just now, but you're signed out of Calendar in every browser.</p>` : ""}
-      <p><a href="/auth/sign-in?return_to=%2F">Sign in again</a></p>`,
+    t("pages.signedOutTitle"),
+    html`<h1>${t("pages.signedOutHeading")}</h1>
+      <p>${t("pages.stillSignedInToHub")}</p>
+      ${options.hubUnreachable ? html`<p>${t("pages.signedOutHubUnreachable")}</p>` : ""}
+      <p><a href="/auth/sign-in?return_to=%2F">${t("pages.signInAgain")}</a></p>`,
   );
 }
 
 export function signInFailedPage(): Html {
   return layout(
-    "Sign-in didn't work",
-    html`<h1>Sign-in didn't work</h1>
-      <p>Your Hub didn't complete the sign-in. Please try again.</p>
-      <p><a href="/auth/sign-in?return_to=%2F">Sign in again</a></p>`,
+    t("pages.signInFailedTitle"),
+    html`<h1>${t("pages.signInFailedTitle")}</h1>
+      <p>${t("pages.signInFailedText")}</p>
+      <p><a href="/auth/sign-in?return_to=%2F">${t("pages.signInAgain")}</a></p>`,
   );
 }
 
 export function hubUnavailablePage(): Html {
   return layout(
-    "Can't reach your Hub",
-    html`<h1>Can't reach your Hub</h1>
-      <p>Calendar needs your Hub to sign you in. Please try again in a moment.</p>`,
+    t("pages.hubUnavailableTitle"),
+    html`<h1>${t("pages.hubUnavailableTitle")}</h1>
+      <p>${t("pages.hubUnavailableText")}</p>`,
   );
 }

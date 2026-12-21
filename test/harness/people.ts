@@ -21,16 +21,18 @@ export type Who = Person | Browser;
 
 /**
  * Adds `username` to the Hub and signs them in to Calendar in a fresh
- * browser; with `timeZone`, also sets their zone (`PATCH /api/me`).
+ * browser; with `timeZone`, also sets their zone (`PATCH /api/me`); with
+ * `language`, the browser sends it as `Accept-Language` from the start.
  */
 export async function signedIn(
   calendar: RunningCalendar,
   hub: StandInHub,
   username: string,
-  options: { timeZone?: string } = {},
+  options: { timeZone?: string; language?: string } = {},
 ): Promise<Person> {
   const sub = hub.addUser(username);
   const browser = calendar.browser();
+  browser.language = options.language;
   await signIn(calendar, hub, browser, username);
   const person = { sub, username, browser };
   if (options.timeZone) await ok(person, "PATCH", "/me", { timeZone: options.timeZone });
@@ -51,8 +53,13 @@ export async function withDevice(calendar: RunningCalendar, person: Person): Pro
 }
 
 /** `signedIn`, then `withDevice`. */
-export async function signedInWithDevice(calendar: RunningCalendar, hub: StandInHub, username: string): Promise<PersonWithDevice> {
-  return withDevice(calendar, await signedIn(calendar, hub, username));
+export async function signedInWithDevice(
+  calendar: RunningCalendar,
+  hub: StandInHub,
+  username: string,
+  options: { language?: string } = {},
+): Promise<PersonWithDevice> {
+  return withDevice(calendar, await signedIn(calendar, hub, username, options));
 }
 
 /** The payloads `person`'s device has received so far; only those of `type` if given. */

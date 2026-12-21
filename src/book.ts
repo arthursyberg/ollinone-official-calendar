@@ -2,6 +2,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { html, raw } from "hono/html";
 import { parseBookingRequest, type BookerView, type BookingPages, type PublicPage } from "./booking-pages.ts";
 import type { Clock } from "./clock.ts";
+import { formats, localeFrom, t, type Formats, type MessageKey } from "./i18n.ts";
 import { layout, type Html } from "./pages.ts";
 import { clientIp, createRateLimiter, type RateLimiter } from "./rate-limit.ts";
 import { canonicalTimeZone, DAY_MS, parseDate, startOfDateIn, wallTime } from "./time.ts";
@@ -22,6 +23,9 @@ import { canonicalTimeZone, DAY_MS, parseDate, startOfDateIn, wallTime } from ".
  *   when the slot was taken meanwhile.
  * - `GET /booking/<token>` shows the booking; `POST /booking/<token>/cancel`
  *   cancels it (until it begins) and redirects back.
+ *
+ * Text comes from the catalog (`src/i18n.ts`); dates and times are in the
+ * request's `Accept-Language` locale (the booking keeps it for later mail).
  *
  * GETs never change anything. Rate limited per IP (`PER_IP`, both
  * prefixes together), per page link (`PER_PAGE` requests, of which
@@ -76,6 +80,10 @@ export function bookRoutes(deps: { bookingPages: BookingPages; clock: Clock; mai
     return canonicalTimeZone(c.req.query("tz")) ?? page.timeZone;
   }
 
+  function formatsOf(c: Context): Formats {
+    return formats(localeFrom(c.req.header("accept-language")));
+  }
+
   function durationOf(c: Context, page: PublicPage): number {
     const asked = Number(c.req.query("duration"));
     return page.durations.includes(asked) ? asked : page.durations[0]!;
@@ -91,7 +99,7 @@ export function bookRoutes(deps: { bookingPages: BookingPages; clock: Clock; mai
     const from = asked && asked > today ? asked : today;
     const range = { start: startOfDateIn(from, zone), end: startOfDateIn(new Date(from.getTime() + DAYS_SHOWN * DAY_MS), zone) };
     const slots = await bookingPages.slots(page, duration, range);
-    return c.html(slotsPage({ page, zone, duration, from, today, slots, more: range.end < page.latest }));
+    return c.html(slotsPage({ page, zone, duration, from, today, slots, more: range.end < page.latest, f: formatsOf(c) }));
   });
 
   routes.get("/book/:token/slot", async (c) => {
@@ -104,7 +112,7 @@ export function bookRoutes(deps: { bookingPages: BookingPages; clock: Clock; mai
       !Number.isNaN(start.getTime()) &&
       (await bookingPages.slots(page, duration, { start, end: new Date(start.getTime() + 1) })).some((s) => s.getTime() === start.getTime());
     if (!free) return c.html(takenPage(page, zone, duration), 409);
-    return c.html(formPage({ page, zone, duration, start, mail: deps.mail }));
+    return c.html(formPage({ page, zone, duration, start, mail: deps.mail, f: formatsOf(c) }));
   });
 
   routes.post("/book/:token", async (c) => {
@@ -112,13 +120,14 @@ export function bookRoutes(deps: { bookingPages: BookingPages; clock: Clock; mai
     if (!page) return notFound(c);
     const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
     const zone = canonicalTimeZone(form.tz) ?? page.timeZone;
-    const request = parseBookingRequest(form, page.durations, deps.mail);
+    const locale = localeFrom(c.req.header("accept-language"));
+    const request = parseBookingRequest(form, page.durations, deps.mail, locale);
     if (request === null) return c.html(takenPage(page, zone, page.durations[0]!), 400);
     if (typeof request === "string") {
       const start = new Date(String(form.start));
       const duration = Number(form.duration);
-      const problem = request === "invalid-name" ? "Please enter your name." : "Please enter a valid email address, or leave it empty.";
-      return c.html(formPage({ page, zone, duration, start, mail: deps.mail, problem, values: form }), 400);
+      const problem = t(request === "invalid-name" ? "book.problemName" : "book.problemEmail");
+      return c.html(formPage({ page, zone, duration, start, mail: deps.mail, problem, values: form, f: formats(locale) }), 400);
     }
     const booked = await bookingPages.book(page, request);
     if (booked === "taken") return c.html(takenPage(page, zone, request.durationMinutes), 409);
@@ -129,7 +138,7 @@ export function bookRoutes(deps: { bookingPages: BookingPages; clock: Clock; mai
   routes.get("/booking/:token", async (c) => {
     const view = await bookingPages.bookingByToken(c.req.param("token"));
     if (!view) return notFound(c);
-    return c.html(bookingPage(c.req.param("token"), view,canonicalTimeZone(c.req.query("tz")) ?? view.timeZone));
+    return c.html(bookingPage(c.req.param("token"), view, canonicalTimeZone(c.req.query("tz")) ?? view.timeZone, formatsOf(c)));
   });
 
   routes.post("/booking/:token/cancel", async (c) => {
@@ -145,10 +154,10 @@ export function bookRoutes(deps: { bookingPages: BookingPages; clock: Clock; mai
 function notFound(c: Context) {
   return c.html(
     publicLayout(
-      "Link not found",
+      t("common.linkNotFoundTitle"),
       html`<main>
-        <h1>This link doesn't work</h1>
-        <p>The booking page may have been turned off or its link changed. Ask the person who shared it for a new link.</p>
+        <h1>${t("common.linkNotFoundHeading")}</h1>
+        <p>${t("book.notFoundText")}</p>
       </main>`,
     ),
     404,
@@ -157,26 +166,18 @@ function notFound(c: Context) {
 
 function tooManyPage(): Html {
   return publicLayout(
-    "Too many requests",
+    t("common.tooManyTitle"),
     html`<main>
-      <h1>Too many requests</h1>
-      <p>Please wait a few minutes and try again.</p>
+      <h1>${t("common.tooManyTitle")}</h1>
+      <p>${t("common.tooManyText")}</p>
     </main>`,
   );
 }
 
-function dateIn(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric", timeZone }).format(date);
-}
-
-function timeIn(date: Date, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(date);
-}
-
 function minutesText(minutes: number): string {
-  if (minutes % 60 === 0) return minutes === 60 ? "1 hour" : `${minutes / 60} hours`;
-  if (minutes > 60) return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-  return `${minutes} minutes`;
+  if (minutes % 60 === 0) return minutes === 60 ? t("book.oneHour") : t("book.hours", { count: minutes / 60 });
+  if (minutes > 60) return t("book.hoursMinutes", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+  return t("book.minutes", { count: minutes });
 }
 
 function query(params: Record<string, string | number | undefined>): string {
@@ -190,11 +191,11 @@ function zoneForm(page: PublicPage, zone: string, hidden: Record<string, string 
   if (!zones.includes(zone)) zones.unshift(zone);
   return html`<form method="get" class="zone">
     ${Object.entries(hidden).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}" />`)}
-    <label for="tz">Times are shown in</label>
+    <label for="tz">${t("book.zoneLabel")}</label>
     <select id="tz" name="tz">
       ${zones.map((z) => html`<option value="${z}" ${z === zone ? "selected" : ""}>${z.replace(/_/g, " ")}</option>`)}
     </select>
-    <button>Change time zone</button>
+    <button>${t("book.zoneButton")}</button>
   </form>`;
 }
 
@@ -203,8 +204,17 @@ function header(page: PublicPage): Html {
     ${page.description ? html`<p class="description">${page.description}</p>` : ""}`;
 }
 
-function slotsPage(input: { page: PublicPage; zone: string; duration: number; from: Date; today: Date; slots: Date[]; more: boolean }): Html {
-  const { page, zone, duration, from, today, slots } = input;
+function slotsPage(input: {
+  page: PublicPage;
+  zone: string;
+  duration: number;
+  from: Date;
+  today: Date;
+  slots: Date[];
+  more: boolean;
+  f: Formats;
+}): Html {
+  const { page, zone, duration, from, today, slots, f } = input;
   const base = `/book/${page.token}`;
   const tz = zone !== page.timeZone ? zone : undefined;
   const byDay = new Map<number, Date[]>();
@@ -220,8 +230,8 @@ function slotsPage(input: { page: PublicPage; zone: string; duration: number; fr
     html`<main>
       ${header(page)}
       ${page.durations.length > 1
-        ? html`<nav aria-label="Length">
-            <h2>How long?</h2>
+        ? html`<nav aria-label="${t("book.lengthNav")}">
+            <h2>${t("book.howLong")}</h2>
             <ul class="choices">
               ${page.durations.map(
                 (d) =>
@@ -232,26 +242,26 @@ function slotsPage(input: { page: PublicPage; zone: string; duration: number; fr
         : html`<p>${minutesText(duration)}</p>`}
       ${zoneForm(page, zone, { duration, from: iso(from) })}
       <section aria-labelledby="slots-heading">
-        <h2 id="slots-heading">Pick a time</h2>
-        ${byDay.size === 0 ? html`<p>No free times in these days.</p>` : ""}
+        <h2 id="slots-heading">${t("book.pickTime")}</h2>
+        ${byDay.size === 0 ? html`<p>${t("book.noTimes")}</p>` : ""}
         ${[...byDay].map(
-          ([day, starts]) => html`<h3>${dateIn(new Date(day), "UTC")}</h3>
+          ([day, starts]) => html`<h3>${f.longDate(new Date(day), "UTC")}</h3>
             <ul class="slots">
-              ${starts.map((s) => html`<li><a href="${base}/slot?${query({ duration, start: s.toISOString(), tz })}">${timeIn(s, zone)}</a></li>`)}
+              ${starts.map((s) => html`<li><a href="${base}/slot?${query({ duration, start: s.toISOString(), tz })}">${f.time(s, zone)}</a></li>`)}
             </ul>`,
         )}
       </section>
-      <nav aria-label="Dates" class="pager">
-        ${earlier ? html`<a href="${base}?${query({ duration, from: iso(earlier), tz })}">Earlier dates</a>` : ""}
-        ${later ? html`<a href="${base}?${query({ duration, from: iso(later), tz })}">Later dates</a>` : ""}
+      <nav aria-label="${t("book.datesNav")}" class="pager">
+        ${earlier ? html`<a href="${base}?${query({ duration, from: iso(earlier), tz })}">${t("book.earlier")}</a>` : ""}
+        ${later ? html`<a href="${base}?${query({ duration, from: iso(later), tz })}">${t("book.later")}</a>` : ""}
       </nav>
     </main>`,
   );
 }
 
-function when(start: Date, durationMinutes: number, zone: string): string {
+function when(start: Date, durationMinutes: number, zone: string, f: Formats): string {
   const end = new Date(start.getTime() + durationMinutes * 60_000);
-  return `${dateIn(start, zone)}, ${timeIn(start, zone)} – ${timeIn(end, zone)} (${zone})`;
+  return t("time.rangeInZone", { date: f.longDate(start, zone), start: f.time(start, zone), end: f.time(end, zone), zone });
 }
 
 function formPage(input: {
@@ -262,24 +272,25 @@ function formPage(input: {
   mail: boolean;
   problem?: string;
   values?: Record<string, unknown>;
+  f: Formats;
 }): Html {
-  const { page, zone, duration, start, values = {} } = input;
+  const { page, zone, duration, start, values = {}, f } = input;
   const value = (k: string) => (typeof values[k] === "string" ? (values[k] as string) : "");
   const back = `/book/${page.token}?${query({ duration, tz: zone !== page.timeZone ? zone : undefined })}`;
   return publicLayout(
     page.title,
     html`<main>
       ${header(page)}
-      <h2>${when(start, duration, zone)}</h2>
+      <h2>${when(start, duration, zone, f)}</h2>
       ${input.problem ? html`<p role="alert" class="problem">${input.problem}</p>` : ""}
       <form method="post" action="/book/${page.token}">
         <input type="hidden" name="start" value="${start.toISOString()}" />
         <input type="hidden" name="duration" value="${duration}" />
         <input type="hidden" name="tz" value="${zone}" />
-        <p><label for="name">Your name</label><br /><input id="name" name="name" required maxlength="200" autocomplete="name" value="${value("name")}" /></p>
+        <p><label for="name">${t("book.yourName")}</label><br /><input id="name" name="name" required maxlength="200" autocomplete="name" value="${value("name")}" /></p>
         ${input.mail
           ? html`<p>
-              <label for="email">Your email (optional, for a confirmation)</label><br /><input
+              <label for="email">${t("book.yourEmail")}</label><br /><input
                 id="email"
                 name="email"
                 type="email"
@@ -289,7 +300,7 @@ function formPage(input: {
               />
             </p>`
           : ""}
-        <p><button class="primary">Book</button> <a href="${back}">Pick another time</a></p>
+        <p><button class="primary">${t("book.book")}</button> <a href="${back}">${t("book.pickAnother")}</a></p>
       </form>
     </main>`,
   );
@@ -301,38 +312,38 @@ function takenPage(page: PublicPage, zone: string, duration: number): Html {
     page.title,
     html`<main>
       ${header(page)}
-      <p role="alert">That time isn't available any more.</p>
-      <p><a href="${back}">Pick another time</a></p>
+      <p role="alert">${t("book.taken")}</p>
+      <p><a href="${back}">${t("book.pickAnother")}</a></p>
     </main>`,
   );
 }
 
-const STATUS: Record<BookerView["status"], string> = {
-  pending: "Waiting for confirmation. You'll get the answer here.",
-  confirmed: "Booked.",
-  declined: "This request was declined.",
-  cancelled: "This booking is cancelled.",
+const STATUS: Record<BookerView["status"], MessageKey> = {
+  pending: "book.statusPending",
+  confirmed: "book.statusConfirmed",
+  declined: "book.statusDeclined",
+  cancelled: "book.statusCancelled",
 };
 
-function bookingPage(token: string, view: BookerView, zone: string): Html {
+function bookingPage(token: string, view: BookerView, zone: string, f: Formats): Html {
   const minutes = Math.round((view.end.getTime() - view.start.getTime()) / 60_000);
   return publicLayout(
     view.title,
     html`<main>
       <h1>${view.title}</h1>
-      <p role="status" data-status="${view.status}">${STATUS[view.status]}</p>
+      <p role="status" data-status="${view.status}">${t(STATUS[view.status])}</p>
       <dl>
-        <dt>When</dt>
-        <dd>${when(view.start, minutes, zone)}</dd>
-        <dt>Name</dt>
+        <dt>${t("book.when")}</dt>
+        <dd>${when(view.start, minutes, zone, f)}</dd>
+        <dt>${t("book.name")}</dt>
         <dd>${view.name}</dd>
       </dl>
       ${view.cancellable
         ? html`<form method="post" action="/booking/${token}/cancel${zone !== view.timeZone ? `?tz=${encodeURIComponent(zone)}` : ""}">
-            <button>Cancel booking</button>
+            <button>${t("book.cancel")}</button>
           </form>`
         : ""}
-      <p class="small">No account needed: this link is yours, so please don't share it.</p>
+      <p class="small">${t("book.yourLink")}</p>
     </main>`,
   );
 }
@@ -360,5 +371,5 @@ a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visib
 `;
 
 function publicLayout(title: string, body: Html): Html {
-  return layout(`${title} - Calendar`, body, html`<meta name="robots" content="noindex" /><style>${raw(STYLE)}</style>`);
+  return layout(t("common.pageTitle", { title }), body, html`<meta name="robots" content="noindex" /><style>${raw(STYLE)}</style>`);
 }

@@ -634,3 +634,28 @@ test("the booking API needs a session and JSON", async () => {
   const form = await ana.browser.post(`${calendar.config.appUrl}/api/booking-pages/${page.id}/reset-link`, {}, { follow: false });
   expect(form.status).toBe(400);
 });
+
+test("a booker sees and is emailed times in their browser's language; the owner's push uses the owner's", async () => {
+  await start({ mail: true });
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague", language: "de-DE" });
+  const device = calendar.push.subscribe();
+  await ok(ana, "POST", "/devices", { ...device, name: "laptop" });
+  const page = await createPage(ana);
+  const zoe = booker();
+  zoe.language = "de-DE,de;q=0.9";
+
+  expect(text(await zoe.get(page.url))).toContain("Dienstag, 16. Juni 2026");
+  expect(text(await zoe.get(slotLink(page, "2026-06-16T07:00:00Z")))).toContain("Dienstag, 16. Juni 2026, 09:00 – 10:00 (Europe/Prague)");
+  const done = await book(page, "2026-06-16T07:00:00Z", { email: "zoe@example.org" }, zoe);
+  expect(text(done)).toContain("Dienstag, 16. Juni 2026, 09:00 – 10:00 (Europe/Prague)");
+  expect((await mailTo("zoe@example.org")).text).toContain("When: Dienstag, 16. Juni 2026, 09:00 – 10:00 (Europe/Prague)");
+  await expect.poll(() => calendar.push.received.filter((p) => p.endpoint === device.endpoint).map((p) => p.payload.body)).toEqual(["Zoe Booker, 16.06.2026, 09:00"]);
+
+  // Later mail, sent with no request from Zoe, still uses her language.
+  const [booking] = await bookingsOf(ana);
+  await api(ana, "DELETE", `/events/${booking!.eventId}`);
+  expect((await mailTo("zoe@example.org", 2)).text).toContain("When: Dienstag, 16. Juni 2026, 09:00 – 10:00 (Europe/Prague)");
+
+  // Without a language, Calendar's English.
+  expect(text(await booker().get(slotLink(page, "2026-06-17T07:00:00Z")))).toContain("Wednesday, June 17, 2026, 09:00 – 10:00 (Europe/Prague)");
+});

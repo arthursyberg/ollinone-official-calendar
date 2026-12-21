@@ -436,3 +436,15 @@ test("out of office and focus time have no outside guests either; an auto-declin
   await quiet();
   expect(smtp.to("zoe@example.org").map((m) => m.subject)).toEqual(["Invitation: Review"]);
 });
+
+test("the RSVP page gives the time the way the guest's browser language writes it", async () => {
+  await start();
+  const ana = await signedIn(calendar, hub, "ana");
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+  const zoe = outsider();
+  zoe.language = "fr-FR";
+
+  expect(text(await zoe.get(link))).toContain("lundi 4 janvier 2027, 10:00 – 11:00 (Europe/Prague)");
+  expect(text(await outsider().get(link))).toContain("Monday, January 4, 2027, 10:00 – 11:00 (Europe/Prague)");
+});

@@ -277,3 +277,13 @@ test("User Deletion erases the User's notification choices", async () => {
   await signIn(calendar, hub, again, "ana");
   expect(await ok(again, "GET", "/notification-preferences")).toEqual(ALL_ON);
 });
+
+test("an invitation's push gives its time the way the guest's language writes it", async () => {
+  const ana = await signedInWithDevice(calendar, hub, "ana");
+  const bo = await signedInWithDevice(calendar, hub, "bo", { language: "de-DE" });
+
+  await createEvent(ana, { guests: ["bo"] });
+
+  await expect.poll(() => pushesTo(calendar, bo)).toHaveLength(1);
+  expect(pushesTo(calendar, bo)[0]).toMatchObject({ title: "Invitation: Planning", body: "ana invited you · Di., 16. Juni, 10:00 – 11:00" });
+});
