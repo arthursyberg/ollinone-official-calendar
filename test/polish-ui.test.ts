@@ -107,8 +107,10 @@ test("dark mode follows the device, and Settings can override it on this device"
 });
 
 test("on a phone the day view opens, the sidebar is a drawer, and nothing scrolls sideways", async () => {
-  await ok(ana, "POST", "/events", { title: "Standup", start: new Date(Date.now() + 3600_000).toISOString(), end: new Date(Date.now() + 5400_000).toISOString(), timeZone: ZONE });
+  // "Today" is pinned, so the event is on it whatever the real time of day.
+  await ok(ana, "POST", "/events", { title: "Standup", start: "2026-06-16T11:00:00+02:00", end: "2026-06-16T11:30:00+02:00", timeZone: ZONE });
   const p = await newPage({ context: { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true } });
+  await p.clock.setFixedTime(new Date("2026-06-16T10:00:00+02:00"));
   await p.goto(`${calendar.config.appUrl}/`);
   await p.locator("[data-view]").waitFor();
 
