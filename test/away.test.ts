@@ -149,6 +149,38 @@ test("invitations outside the out of office, or overlapping it only at an edge, 
   expect(after.guests).toMatchObject([{ response: "needsAction" }]);
 });
 
+test("unanswered invitations already there when out of office is made or extended are declined; answered ones stay", async () => {
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
+  const planning = await ok(bo, "POST", "/events", meeting({ guests: ["ana"] }));
+  const lunch = await ok(bo, "POST", "/events", meeting({ title: "Lunch", start: "2026-06-24T11:00:00Z", end: "2026-06-24T12:00:00Z", guests: ["ana"] }));
+  const review = await ok(bo, "POST", "/events", meeting({ title: "Review", start: "2026-06-26T16:00:00Z", end: "2026-06-26T17:00:00Z", guests: ["ana"] }));
+  await ok(ana, "PATCH", `/events/${lunch.id}/invitation`, { response: "accepted" });
+
+  // Away 22–24 June.
+  const away = await ok(ana, "POST", "/events", outOfOffice({ end: "2026-06-25" }));
+  expect(await guestOf(bo, planning.id, ana.sub)).toMatchObject({ response: "declined", message: "On vacation until 29 June, ask Bo." });
+  expect(await guestOf(bo, lunch.id, ana.sub)).toMatchObject({ response: "accepted", message: null });
+  expect(await guestOf(bo, review.id, ana.sub)).toMatchObject({ response: "needsAction" });
+
+  // Extended to the 26th (and a new message): Review is declined with it.
+  await ok(ana, "PATCH", `/events/${away.id}`, { end: "2026-06-27", declineMessage: "Back on the 29th." });
+  expect(await guestOf(bo, review.id, ana.sub)).toMatchObject({ response: "declined", message: "Back on the 29th." });
+  expect(await guestOf(bo, lunch.id, ana.sub)).toMatchObject({ response: "accepted" });
+});
+
+test("an unanswered invitation moved into the guest's out of office is declined", async () => {
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
+  await ok(ana, "POST", "/events", outOfOffice());
+  const planning = await ok(bo, "POST", "/events", meeting({ start: "2026-06-30T09:00:00Z", end: "2026-06-30T10:00:00Z", guests: ["ana"] }));
+  expect(planning.guests).toMatchObject([{ response: "needsAction" }]);
+
+  await ok(bo, "PATCH", `/events/${planning.id}`, { start: "2026-06-23T09:00:00Z", end: "2026-06-23T10:00:00Z" });
+
+  expect(await guestOf(bo, planning.id, ana.sub)).toMatchObject({ response: "declined", message: "On vacation until 29 June, ask Bo." });
+});
+
 test("a repeating invitation is declined only when every occurrence falls in out of office", async () => {
   const ana = await signedIn(calendar, hub, "ana");
   const bo = await signedIn(calendar, hub, "bo");
