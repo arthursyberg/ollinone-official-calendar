@@ -119,6 +119,8 @@ test("guests quick add knows are invited, both on Enter and through More options
   await expect.poll(() => preview().textContent()).toContain("Dora (not on Calendar)");
   await field().press("Enter");
   await expect.poll(() => guestsOf("Lunch with Ana")).toEqual(["ana"]);
+  // Adding clears the field once the views have reloaded; typing before then would be wiped.
+  await expect.poll(() => field().inputValue()).toBe("");
 
   await field().fill("Review with Ana Thu 3pm");
   await expect.poll(() => preview().textContent()).toContain("ana");

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type pg from "pg";
 import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
+import { freeBusyRoutes } from "./api/free-busy.ts";
 import { invitationRoutes } from "./api/invitations.ts";
 import { meRoutes } from "./api/me.ts";
 import { peopleRoutes } from "./api/people.ts";
@@ -23,6 +24,7 @@ import { notificationPreferenceRoutes } from "./api/notification-preferences.ts"
 import { reminderRoutes } from "./api/reminders.ts";
 import { startNotificationWorker } from "./notifications.ts";
 import { createReminders } from "./reminders.ts";
+import { createFreeBusy } from "./free-busy.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { createInvitations } from "./invitations.ts";
 import { createInvitationNotifier } from "./invitation-notifications.ts";
@@ -145,6 +147,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, notifier) }));
   app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
+  app.route("/api/free-busy", freeBusyRoutes({ freeBusy: createFreeBusy(db, deps.clock, settings) }));
   app.route("/api/tasks", taskRoutes({ tasks }));
   app.route("/api/devices", deviceRoutes({ devices, publicKey: push.publicKey }));
   app.route("/api/notification-preferences", notificationPreferenceRoutes({ db }));
