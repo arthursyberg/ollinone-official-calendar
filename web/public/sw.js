@@ -9,7 +9,7 @@
 // Restricted or deleted User) shows.
 
 // v2: events carry organizer, guests and guest permissions (#14).
-const VERSION = "v2";
+const VERSION = "v3";
 const SHELL_CACHE = `calendar-shell-${VERSION}`;
 const DATA_CACHE = `calendar-data-${VERSION}`;
 /** How many API answers to keep; the oldest go first. */
