@@ -26,6 +26,13 @@ export interface Config {
    */
   defaultTimeZone: string;
   /**
+   * `OLLINONE_SECRET_APP_KEY` (the manifest's `app-key` secret): 64 hex
+   * digits the Hub keeps with the App's data, so it survives Uninstall and
+   * reinstall. The Web Push (VAPID) key pair is derived from it
+   * (`src/push.ts`).
+   */
+  appKey: string;
+  /**
    * Test builds only: treat the Hub's access tokens as running out after
    * this many seconds, so seam 2 (test/seam2) sees Restriction end a
    * session within a test. Baked into a test image at build time (Dockerfile
@@ -47,6 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     noticeKey: env.OLLINONE_NOTICE_KEY ?? "",
     defaultTimeZone: canonicalTimeZone(env.DEFAULT_TIMEZONE) ?? "UTC",
+    appKey: env.OLLINONE_SECRET_APP_KEY ?? "",
     testAccessTokenSeconds: positiveNumber(env.CALENDAR_TEST_ACCESS_TOKEN_SECONDS),
   };
 }

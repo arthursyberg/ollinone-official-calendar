@@ -345,4 +345,47 @@ export const api = {
   createTask: (input: TaskInput) => call<Task>("POST", "/tasks", input),
   updateTask: (id: string, changes: TaskInput) => call<Task>("PATCH", `/tasks/${encodeURIComponent(id)}`, changes),
   deleteTask: (id: string) => call<void>("DELETE", `/tasks/${encodeURIComponent(id)}`),
+  /** The User's own reminders for an event (minutes before); `useDefault`: the calendar's defaults. */
+  eventReminders: (id: string) => call<EventReminders>("GET", `${eventPath(id)}/reminders`),
+  /** Sets them; `null` goes back to the calendar's defaults. */
+  setEventReminders: (id: string, reminders: number[] | null) => call<EventReminders>("PUT", `${eventPath(id)}/reminders`, { reminders }),
+  calendarReminders: (calendarId: string) =>
+    call<{ reminders: number[] }>("GET", `/calendars/${encodeURIComponent(calendarId)}/reminders`).then((r) => r.reminders),
+  setCalendarReminders: (calendarId: string, reminders: number[]) =>
+    call<{ reminders: number[] }>("PUT", `/calendars/${encodeURIComponent(calendarId)}/reminders`, { reminders }).then((r) => r.reminders),
+  devices: () => call<{ publicKey: string; devices: Device[] }>("GET", "/devices"),
+  /** Registers this browser's push subscription (`PushSubscription.toJSON()`). */
+  addDevice: (subscription: PushSubscriptionJSON, name: string) => call<Device>("POST", "/devices", { ...subscription, name }),
+  removeDevice: (id: string) => call<void>("DELETE", `/devices/${encodeURIComponent(id)}`),
 };
+
+export interface EventReminders {
+  reminders: number[];
+  useDefault: boolean;
+}
+
+/** A browser that gets the User's notifications. */
+export interface Device {
+  id: string;
+  name: string;
+  endpoint: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** A reminder that came due, as the live updates stream and Web Push carry it. */
+export interface ReminderAlert {
+  type: "reminder";
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+  eventId: string;
+  occurrence?: string;
+  /** When the occurrence starts and ends (an all-day one: midnights in the User's zone). */
+  start: string;
+  end: string;
+  allDay: boolean;
+  location: string;
+  minutes: number;
+}

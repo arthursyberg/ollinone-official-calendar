@@ -24,6 +24,7 @@ import {
 } from "./guests.ts";
 import { expandOccurrences, isStartOf, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
 import { formatRule, parseRule } from "./recurrence.ts";
+import { copyReminders } from "./reminders.ts";
 import {
 
   cancelOccurrence,
@@ -429,7 +430,10 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       // surprise (and a guest's copy lands on their own calendar).
       const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, guests: _guests, invitation: _invitation, ...fields } =
         found;
-      return self.create(user, fields);
+      const copy = await self.create(user, fields);
+      // The copy is theirs: it keeps their own reminders, nobody else's.
+      if (typeof copy === "object") await copyReminders(db, found.id, copy.id, user.sub);
+      return copy;
     },
 
     async update(user, id, input, target) {
@@ -493,6 +497,8 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           await store(tx, { master: toMaster(created!), exceptions: next.exceptions });
           // The new series is the same meeting going on: see `copyGuestsToSplit`.
           await copyGuestsToSplit(tx, id, created!.id, target!.occurrence);
+          // Still the same event to everyone: their reminders carry over.
+          await copyReminders(tx, id, created!.id);
           return present(user, toMaster(created!), created!, level, found.guest && (await guestRow(tx, created!.id, user.sub)), tx);
         }
         const next = editSeries(stored, seriesChanges, target?.occurrence);

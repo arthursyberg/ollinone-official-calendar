@@ -12,6 +12,7 @@ import {
   type EventInput,
   type Occurrence,
   type OccurrenceTarget,
+  type ReminderAlert,
   type QuickAddDraft,
   type Scope,
   type Task,
@@ -29,6 +30,7 @@ import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
 import { useLiveUpdates } from "./live.ts";
+import { ReminderAlerts } from "./ReminderAlerts.tsx";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { QuickAdd } from "./QuickAdd.tsx";
@@ -219,11 +221,22 @@ export function App({ boot }: { boot: Boot }) {
   });
 
   // Someone (maybe this User elsewhere) changed something this User sees.
-  const live = useLiveUpdates(() => {
-    reloadCalendars();
-    reload();
-    reloadTasks();
-  });
+  const [alerts, setAlerts] = useState<ReminderAlert[]>([]);
+  const live = useLiveUpdates(
+    () => {
+      reloadCalendars();
+      reload();
+      reloadTasks();
+    },
+    (alert) => setAlerts((shown) => (shown.some((a) => a.tag === alert.tag) ? shown : [...shown, alert])),
+  );
+
+  /** Opens the event a reminder was for, on its day. */
+  async function openReminded(alert: ReminderAlert) {
+    setAlerts((shown) => shown.filter((a) => a.tag !== alert.tag));
+    goTo(new Date(alert.start), "day");
+    await open({ eventId: alert.eventId, originalStart: alert.occurrence } as Occurrence).catch(() => {});
+  }
 
   useEffect(() => {
     const onPop = () => setPlace(placeFromUrl());
@@ -293,12 +306,17 @@ export function App({ boot }: { boot: Boot }) {
     const series = await api.event(id);
     const changed = await api.updateEvent(id, changes, target);
     record(undoable.edited(series, message, changed.id !== id ? changed : undefined));
+    return changed.id;
   }
 
-  async function save(fields: EventInput) {
+  /** Saves the event dialog; the saved event's id (a split series: the new one's). */
+  async function save(fields: EventInput): Promise<string | undefined> {
     if (!dialog) return;
+    let id: string;
     if (dialog.kind === "new") {
-      record(undoable.created(await api.createEvent(fields)));
+      const created = await api.createEvent(fields);
+      record(undoable.created(created));
+      id = created.id;
     } else if (dialog.event.originalStart) {
       // One occurrence of a repeating event: which ones does the change
       // mean? A new rule or calendar can't apply to one occurrence alone.
@@ -306,13 +324,15 @@ export function App({ boot }: { boot: Boot }) {
       const seriesWide = rrule !== dialog.event.rrule || (calendarId !== undefined && calendarId !== dialog.event.calendarId);
       const scope = await askScope("edit", !seriesWide);
       if (!scope) return;
-      await changeOccurrence(dialog.event.id, scope === "this" ? rest : fields, { occurrence: dialog.event.originalStart, scope }, t("status.saved"));
+      id = await changeOccurrence(dialog.event.id, scope === "this" ? rest : fields, { occurrence: dialog.event.originalStart, scope }, t("status.saved"));
     } else {
       await api.updateEvent(dialog.event.id, fields);
       record(undoable.edited(dialog.event));
+      id = dialog.event.id;
     }
     setDialog(null);
     await reload();
+    return id;
   }
 
   async function remove() {
@@ -620,6 +640,7 @@ export function App({ boot }: { boot: Boot }) {
           )}
         </main>
       </div>
+      <ReminderAlerts alerts={alerts} onOpen={openReminded} onDismiss={(alert) => setAlerts((shown) => shown.filter((a) => a.tag !== alert.tag))} />
       <p id="event-keys-help" hidden>
         {t("event.keysHelp")}
       </p>
