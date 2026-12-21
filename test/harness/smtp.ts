@@ -25,6 +25,8 @@ export interface RecordingSmtpServer {
   to(address: string): Mail[];
   /** Makes the next `count` messages fail with a temporary error (451). */
   failNext(count: number): void;
+  /** How many of those failures are still to come. */
+  failing(): number;
   stop(): Promise<void>;
 }
 
@@ -130,6 +132,7 @@ export async function startRecordingSmtpServer(): Promise<RecordingSmtpServer> {
     port,
     messages,
     to: (address) => messages.filter((m) => m.to.includes(address)),
+    failing: () => failures,
     failNext(count) {
       failures = count;
     },
