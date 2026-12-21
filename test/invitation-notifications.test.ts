@@ -1,0 +1,250 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import type { Browser } from "./harness/browser.ts";
+import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
+import { createTestDatabase } from "./harness/postgres.ts";
+import type { BrowserSubscription } from "./harness/push-service.ts";
+import { signIn } from "./harness/sign-in.ts";
+import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+
+// Invitation notifications: pushes when a User is invited, when an event
+// they're invited to changes or is cancelled, and (to the organizer) when
+// a guest answers; and each User's choice of which notifications they get.
+
+let hub: StandInHub;
+let calendar: RunningCalendar;
+
+beforeEach(async () => {
+  hub = await startStandInHub(); // its clock starts at 2026-06-15T09:00:00Z
+  calendar = await startCalendar({ hub, database: await createTestDatabase() });
+  await calendar.ready;
+});
+
+afterEach(async () => {
+  await calendar?.stop();
+  await hub?.stop();
+});
+
+/** Long enough for the worker (every 50 ms in tests) to have delivered anything queued. */
+const QUIET_MS = 500;
+
+interface Person {
+  sub: string;
+  browser: Browser;
+  device: BrowserSubscription;
+}
+
+async function signedIn(username: string): Promise<Person> {
+  const sub = hub.addUser(username);
+  const browser = calendar.browser();
+  await signIn(calendar, hub, browser, username);
+  const device = calendar.push.subscribe();
+  const res = await api(browser, "POST", "/devices", { ...device, name: `${username}'s laptop` });
+  expect(res.status).toBe(201);
+  return { sub, browser, device };
+}
+
+async function api(browser: Browser, method: string, path: string, body?: unknown) {
+  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
+}
+
+async function ok(browser: Browser, method: string, path: string, body?: unknown) {
+  const res = await api(browser, method, path, body);
+  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
+  return res.body ? JSON.parse(res.body) : null;
+}
+
+async function createEvent(person: Person, fields: Record<string, unknown> = {}): Promise<{ id: string; calendarId: string }> {
+  return ok(person.browser, "POST", "/events", {
+    title: "Planning",
+    timeZone: "UTC",
+    start: "2026-06-16T10:00:00Z",
+    end: "2026-06-16T11:00:00Z",
+    ...fields,
+  });
+}
+
+/** Pushes received by a person's device so far. */
+function pushesTo(person: Person) {
+  return calendar.push.received.filter((p) => p.endpoint === person.device.endpoint).map((p) => p.payload);
+}
+
+test("inviting a User pushes them an invitation, and nobody else anything", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const event = await createEvent(ana, { location: "Room 2" });
+
+  await ok(ana.browser, "POST", `/events/${event.id}/guests`, { username: "bo" });
+
+  await expect.poll(() => pushesTo(bo)).toHaveLength(1);
+  expect(pushesTo(bo)[0]).toMatchObject({
+    type: "invited",
+    title: "Invitation: Planning",
+    body: "ana invited you · Tue 16 Jun, 10:00 – 11:00 · Room 2",
+    url: "https://calendar.hub.test/?view=day&date=2026-06-16",
+    eventId: event.id,
+  });
+  await sleep(QUIET_MS);
+  expect(pushesTo(ana)).toEqual([]);
+  // Inviting again changes nothing, and tells nobody again.
+  await ok(ana.browser, "POST", `/events/${event.id}/guests`, { username: "bo" });
+  await sleep(QUIET_MS);
+  expect(pushesTo(bo)).toHaveLength(1);
+});
+
+test("a new event's guests are pushed invitations", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const cy = await signedIn("cy");
+  const event = await createEvent(ana, { guests: ["bo", "cy"] });
+
+  await expect.poll(() => pushesTo(bo)).toHaveLength(1);
+  await expect.poll(() => pushesTo(cy)).toHaveLength(1);
+  expect(pushesTo(cy)[0]).toMatchObject({ type: "invited", title: "Invitation: Planning", eventId: event.id });
+});
+
+test("guests are pushed when the event changes, but not when nothing they'd notice did", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const event = await createEvent(ana, { guests: ["bo"] });
+  await expect.poll(() => pushesTo(bo)).toHaveLength(1);
+
+  // The dialog sends every field back; only showing as free changed.
+  await ok(ana.browser, "PATCH", `/events/${event.id}`, {
+    title: "Planning",
+    start: "2026-06-16T10:00:00Z",
+    end: "2026-06-16T11:00:00Z",
+    timeZone: "UTC",
+    showAs: "free",
+  });
+  await sleep(QUIET_MS);
+  expect(pushesTo(bo)).toHaveLength(1);
+
+  await ok(ana.browser, "PATCH", `/events/${event.id}`, { start: "2026-06-16T14:00:00Z", end: "2026-06-16T15:00:00Z" });
+  await expect.poll(() => pushesTo(bo)).toHaveLength(2);
+  expect(pushesTo(bo)[1]).toMatchObject({
+    type: "changed",
+    title: "Changed: Planning",
+    body: "ana changed it · Tue 16 Jun, 14:00 – 15:00",
+    url: "https://calendar.hub.test/?view=day&date=2026-06-16",
+    eventId: event.id,
+  });
+  await sleep(QUIET_MS);
+  expect(pushesTo(ana)).toEqual([]);
+});
+
+test("times are in each guest's own time zone", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  await ok(bo.browser, "PATCH", "/me", { timeZone: "America/New_York" });
+  await createEvent(ana, { guests: ["bo"], start: "2026-06-16T02:00:00Z", end: "2026-06-16T03:00:00Z" });
+
+  await expect.poll(() => pushesTo(bo)).toHaveLength(1);
+  expect(pushesTo(bo)[0]).toMatchObject({
+    body: "ana invited you · Mon 15 Jun, 22:00 – 23:00",
+    url: "https://calendar.hub.test/?view=day&date=2026-06-15",
+  });
+});
+
+test("a guest allowed to change the event tells the organizer and the other guests, not themself", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const cy = await signedIn("cy");
+  const event = await createEvent(ana, { guests: ["bo", "cy"], guestPermissions: { modify: true } });
+  await expect.poll(() => pushesTo(cy)).toHaveLength(1);
+
+  await ok(bo.browser, "PATCH", `/events/${event.id}`, { location: "Room 9" });
+  await expect.poll(() => pushesTo(cy)).toHaveLength(2);
+  await expect.poll(() => pushesTo(ana)).toHaveLength(1);
+  expect(pushesTo(ana)[0]).toMatchObject({ type: "changed", body: "bo changed it · Tue 16 Jun, 10:00 – 11:00 · Room 9" });
+  await sleep(QUIET_MS);
+  expect(pushesTo(bo)).toHaveLength(1);
+});
+
+test("guests are pushed when the event is cancelled, or they're uninvited", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const cy = await signedIn("cy");
+  const event = await createEvent(ana, { guests: ["bo", "cy"] });
+  await expect.poll(() => pushesTo(bo)).toHaveLength(1);
+  await expect.poll(() => pushesTo(cy)).toHaveLength(1);
+
+  expect((await api(ana.browser, "DELETE", `/events/${event.id}/guests/${cy.sub}`)).status).toBe(204);
+  await expect.poll(() => pushesTo(cy)).toHaveLength(2);
+  expect(pushesTo(cy)[1]).toMatchObject({
+    type: "cancelled",
+    title: "Cancelled: Planning",
+    body: "ana removed you from the guests · Tue 16 Jun, 10:00 – 11:00",
+  });
+
+  expect((await api(ana.browser, "DELETE", `/events/${event.id}`)).status).toBeLessThan(300);
+  await expect.poll(() => pushesTo(bo)).toHaveLength(2);
+  expect(pushesTo(bo)[1]).toMatchObject({
+    type: "cancelled",
+    title: "Cancelled: Planning",
+    body: "ana cancelled it · Tue 16 Jun, 10:00 – 11:00",
+    eventId: event.id,
+  });
+  await sleep(QUIET_MS);
+  expect(pushesTo(cy)).toHaveLength(2);
+  expect(pushesTo(ana)).toEqual([]);
+});
+
+test("cancelling one occurrence of a repeating event tells guests which", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const event = await createEvent(ana, { guests: ["bo"], rrule: "FREQ=DAILY;COUNT=5" });
+  await expect.poll(() => pushesTo(bo)).toHaveLength(1);
+
+  const res = await api(ana.browser, "DELETE", `/events/${event.id}?occurrence=2026-06-18T10:00:00.000Z&scope=this`);
+  expect(res.status, res.body).toBeLessThan(300);
+  await expect.poll(() => pushesTo(bo)).toHaveLength(2);
+  expect(pushesTo(bo)[1]).toMatchObject({
+    type: "cancelled",
+    body: "ana cancelled Thu 18 Jun",
+    url: "https://calendar.hub.test/?view=day&date=2026-06-18",
+  });
+});
+
+test("the organizer is pushed when a guest answers or proposes a new time", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const event = await createEvent(ana, { guests: ["bo"] });
+
+  await ok(bo.browser, "PATCH", `/events/${event.id}/invitation`, { response: "accepted" });
+  await expect.poll(() => pushesTo(ana)).toHaveLength(1);
+  expect(pushesTo(ana)[0]).toMatchObject({ type: "answered", title: "bo accepted: Planning", body: "Tue 16 Jun, 10:00 – 11:00", eventId: event.id });
+
+  // The same answer again tells nobody.
+  await ok(bo.browser, "PATCH", `/events/${event.id}/invitation`, { response: "accepted" });
+  await sleep(QUIET_MS);
+  expect(pushesTo(ana)).toHaveLength(1);
+
+  await ok(bo.browser, "PUT", `/events/${event.id}/proposal`, { start: "2026-06-17T10:00:00Z", end: "2026-06-17T11:00:00Z" });
+  await expect.poll(() => pushesTo(ana)).toHaveLength(2);
+  expect(pushesTo(ana)[1]).toMatchObject({
+    type: "proposed",
+    title: "bo proposed a new time: Planning",
+    body: "Wed 17 Jun, 10:00 – 11:00",
+    url: "https://calendar.hub.test/?view=day&date=2026-06-17",
+  });
+
+  // Accepting it moves the event: the guest hears it changed.
+  await ok(ana.browser, "POST", `/events/${event.id}/guests/${bo.sub}/proposal`, { accept: true });
+  await expect.poll(() => pushesTo(bo).map((p) => p.type)).toEqual(["invited", "changed"]);
+});
+
+test("invitation notifications are pushes only: no in-page reminder alert", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const event = await createEvent(ana);
+  const stream = await bo.browser.events(`${calendar.config.appUrl}/api/updates`);
+  try {
+    expect(await stream.nextOf("ready")).not.toBeNull();
+    await ok(ana.browser, "POST", `/events/${event.id}/guests`, { username: "bo" });
+    await expect.poll(() => pushesTo(bo)).toHaveLength(1);
+    expect((await stream.collect(QUIET_MS)).filter((e) => e.event === "reminder")).toEqual([]);
+  } finally {
+    stream.close();
+  }
+});
