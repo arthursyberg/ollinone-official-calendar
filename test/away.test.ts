@@ -225,8 +225,12 @@ async function withDevice(person: Person): Promise<Pushed> {
   return { ...person, device };
 }
 
+/** Reminder pushes a device received (invitation pushes, #17, aren't what these tests are about). */
 function pushesTo(person: Pushed) {
-  return calendar.push.received.filter((p) => p.endpoint === person.device.endpoint).map((p) => p.payload as { title: string });
+  return calendar.push.received
+    .filter((p) => p.endpoint === person.device.endpoint)
+    .map((p) => p.payload as { type: string; title: string })
+    .filter((p) => p.type === "reminder");
 }
 
 test("focus time that silences notifications holds back pushes while it lasts, but not in-page alerts", async () => {
