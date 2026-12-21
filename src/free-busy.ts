@@ -124,43 +124,58 @@ function minutesOf(hhmm: string): number {
   return h! * 60 + m!;
 }
 
+/**
+ * The events that may take time in `range` among `calendarIds` and, with
+ * `invitedSub`, that User's invitations they haven't declined, ready for
+ * `busyBlocks`. Booking pages (`src/booking-pages.ts`) use it too.
+ */
+export async function eventRecords(
+  db: NodePgDatabase,
+  of: { calendarIds: string[]; invitedSub?: string },
+  range: Interval,
+): Promise<EventRecord[]> {
+  const invited = of.invitedSub
+    ? await db
+        .select({ id: eventGuests.eventId })
+        .from(eventGuests)
+        .where(and(eq(eventGuests.sub, of.invitedSub), ne(eventGuests.response, "declined")))
+    : [];
+  const theirs = [
+    ...(of.calendarIds.length > 0 ? [inArray(events.calendarId, of.calendarIds)] : []),
+    ...(invited.length > 0 ? [inArray(events.id, invited.map((e) => e.id))] : []),
+  ];
+  if (theirs.length === 0) return [];
+  // As in `occurrences` (src/events.ts): a day either side for all-day
+  // events, and every repeating one.
+  const rows = await db
+    .select()
+    .from(events)
+    .where(
+      and(
+        or(...theirs),
+        or(
+          and(isNull(events.rrule), lt(events.startsAt, new Date(range.end.getTime() + DAY_MS)), gt(events.endsAt, new Date(range.start.getTime() - DAY_MS))),
+          isNotNull(events.rrule),
+        ),
+      ),
+    );
+  const repeating = rows.filter((r) => r.rrule).map((r) => r.id);
+  const exceptions = new Map<string, EventException[]>();
+  if (repeating.length > 0) {
+    for (const row of await db.select().from(eventExceptions).where(inArray(eventExceptions.eventId, repeating))) {
+      const list = exceptions.get(row.eventId) ?? [];
+      list.push({ originalStart: row.originalStart, cancelled: row.cancelled, changes: fromJson(row.changes) });
+      exceptions.set(row.eventId, list);
+    }
+  }
+  return rows.map((row) => ({ ...toMaster(row), exceptions: exceptions.get(row.id) ?? [] }));
+}
+
 export function createFreeBusy(db: NodePgDatabase, clock: Clock, settings: Settings): FreeBusy {
   /** The User's events that may take time in `range`: their own calendars' and the invitations they haven't declined. */
   async function recordsOf(sub: string, range: Interval): Promise<EventRecord[]> {
     const owned = await db.select({ id: calendars.id }).from(calendars).where(eq(calendars.ownerSub, sub));
-    const invited = await db
-      .select({ id: eventGuests.eventId })
-      .from(eventGuests)
-      .where(and(eq(eventGuests.sub, sub), ne(eventGuests.response, "declined")));
-    const theirs = [
-      ...(owned.length > 0 ? [inArray(events.calendarId, owned.map((c) => c.id))] : []),
-      ...(invited.length > 0 ? [inArray(events.id, invited.map((e) => e.id))] : []),
-    ];
-    if (theirs.length === 0) return [];
-    // As in `occurrences` (src/events.ts): a day either side for all-day
-    // events, and every repeating one.
-    const rows = await db
-      .select()
-      .from(events)
-      .where(
-        and(
-          or(...theirs),
-          or(
-            and(isNull(events.rrule), lt(events.startsAt, new Date(range.end.getTime() + DAY_MS)), gt(events.endsAt, new Date(range.start.getTime() - DAY_MS))),
-            isNotNull(events.rrule),
-          ),
-        ),
-      );
-    const repeating = rows.filter((r) => r.rrule).map((r) => r.id);
-    const exceptions = new Map<string, EventException[]>();
-    if (repeating.length > 0) {
-      for (const row of await db.select().from(eventExceptions).where(inArray(eventExceptions.eventId, repeating))) {
-        const list = exceptions.get(row.eventId) ?? [];
-        list.push({ originalStart: row.originalStart, cancelled: row.cancelled, changes: fromJson(row.changes) });
-        exceptions.set(row.eventId, list);
-      }
-    }
-    return rows.map((row) => ({ ...toMaster(row), exceptions: exceptions.get(row.id) ?? [] }));
+    return eventRecords(db, { calendarIds: owned.map((c) => c.id), invitedSub: sub }, range);
   }
 
   return {
