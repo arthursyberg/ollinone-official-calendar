@@ -3,6 +3,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Clock } from "./clock.ts";
 import { notificationJobs, pushDevices, reminderSweep, sessions } from "./db/schema.ts";
 import type { HubSignIn } from "./hub-sign-in.ts";
+import { wants } from "./notification-preferences.ts";
 import type { Push } from "./push.ts";
 import { dueReminders, reminderMessage } from "./reminders.ts";
 
@@ -134,6 +135,8 @@ export function startNotificationWorker(deps: NotificationWorkerDeps): void {
     const [session] = await tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.sub, sub)).limit(1);
     if (!session) return;
     const type = (payload as { type?: string }).type ?? "reminder";
+    // Not a kind the User wants (src/notification-preferences.ts): dropped.
+    if (!(await wants(tx, sub, type))) return;
     // In-page alerts are for reminders; an open page learns of invitation
     // changes from its live updates.
     if (type === "reminder") await tx.execute(sql`select pg_notify('calendar_alerts', ${JSON.stringify({ sub, alert: payload })})`);

@@ -46,16 +46,6 @@ export interface InvitationNotifier {
   queue(tx: NodePgDatabase, by: NoticeBy, notice: InvitationNotice): Promise<void>;
 }
 
-/** What kind of notification a job's `payload.type` is, for the User's preferences. */
-export const NOTICE_KINDS = {
-  reminder: "reminders",
-  invited: "invitations",
-  changed: "changes",
-  cancelled: "changes",
-  answered: "answers",
-  proposed: "answers",
-} as const;
-
 export function createInvitationNotifier(appUrl: string, clock: Clock): InvitationNotifier {
   return {
     async queue(tx, by, notice) {
