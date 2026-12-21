@@ -3,7 +3,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { isUuid, type Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { eventGuests, events } from "./db/schema.ts";
-import type { Event, Events } from "./events.ts";
+import { toMaster, type Event, type Events } from "./events.ts";
 import {
   addGuests,
   findUser,
@@ -17,6 +17,7 @@ import {
   type Invitation,
   type Proposal,
 } from "./guests.ts";
+import type { InvitationNotifier } from "./invitation-notifications.ts";
 import type { EmailGuest, OutsideGuests } from "./outside-guests.ts";
 import type { User } from "./sessions.ts";
 
@@ -67,7 +68,14 @@ export interface Invitations {
   decide(user: User, eventId: string, sub: string, accept: boolean): Promise<Event | "not-found" | "forbidden" | "invalid">;
 }
 
-export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: Calendars, events_: Events, outside: OutsideGuests): Invitations {
+export function createInvitations(
+  db: NodePgDatabase,
+  clock: Clock,
+  calendars: Calendars,
+  events_: Events,
+  outside: OutsideGuests,
+  notifier?: InvitationNotifier,
+): Invitations {
   async function access(user: User, eventId: string) {
     if (!isUuid(eventId)) return null;
     const [row] = await db.select().from(events).where(eq(events.id, eventId));
@@ -93,6 +101,18 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       .returning();
   }
 
+  /** Tells the event's organizer what a guest did. */
+  async function tellOrganizer(
+    guest: User,
+    row: typeof events.$inferSelect,
+    what: { type: "answered"; response: GuestResponse } | { type: "proposed"; start: Date; end: Date },
+  ) {
+    if (!notifier) return;
+    const organizer = await organizerOf(db, row.calendarId);
+    if (!organizer) return;
+    await notifier.queue(db, guest, { ...what, event: toMaster(row), to: [organizer.sub] });
+  }
+
   return {
     async invite(user, eventId, username) {
       const found = await access(user, eventId);
@@ -101,7 +121,10 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       const person = await findUser(db, username);
       if (!person) return "unknown-user";
       if (person.sub === (await organizerOf(db, found.row.calendarId))?.sub) return "organizer";
-      await addGuests(db, eventId, [person.sub], clock.now());
+      await db.transaction(async (tx) => {
+        const added = await addGuests(tx, eventId, [person.sub], clock.now());
+        await notifier?.queue(tx, user, { type: "invited", event: toMaster(found.row), to: added });
+      });
       return (await guestAs(user, eventId, person.sub, found.level === "edit" ? "edit" : "guest")) ?? "not-found";
     },
 
@@ -109,11 +132,15 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       const found = await access(user, eventId);
       if (!found) return "not-found";
       if (found.level !== "edit") return "forbidden";
-      const removed = await db
-        .delete(eventGuests)
-        .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub)))
-        .returning();
-      return removed.length > 0 ? "removed" : "not-found";
+      return db.transaction(async (tx) => {
+        const removed = await tx
+          .delete(eventGuests)
+          .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub)))
+          .returning();
+        const told = removed.filter((r) => !r.hidden).map((r) => r.sub);
+        await notifier?.queue(tx, user, { type: "cancelled", event: toMaster(found.row), to: told, uninvited: true });
+        return removed.length > 0 ? "removed" : "not-found";
+      });
     },
 
     async respond(user, eventId, answer) {
@@ -123,6 +150,7 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       const hidden = response === "declined" ? (answer.hidden ?? found.guest.hidden) : false;
       if (answer.hidden && response !== "declined") return "invalid";
       const [row] = await setGuest(eventId, user.sub, { response, hidden });
+      if (row && response !== found.guest.response) await tellOrganizer(user, found.row, { type: "answered", response });
       return row ? { response: row.response as GuestResponse, hidden: row.hidden } : "not-invited";
     },
 
@@ -132,6 +160,7 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       if (proposal.dates !== found.row.allDay || proposal.end <= proposal.start) return "invalid";
       if (found.row.rrule ? !proposal.occurrence || !(await events_.get(user, eventId, proposal.occurrence)) : proposal.occurrence) return "invalid";
       await setGuest(eventId, user.sub, { proposedStart: proposal.start, proposedEnd: proposal.end, proposedFor: proposal.occurrence ?? null });
+      await tellOrganizer(user, found.row, { type: "proposed", start: proposal.start, end: proposal.end });
       return (await guestAs(user, eventId, user.sub, "guest")) ?? "not-invited";
     },
 

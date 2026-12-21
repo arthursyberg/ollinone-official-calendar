@@ -464,3 +464,17 @@ export const bookings = pgTable(
     index("bookings_event_idx").on(t.eventId),
   ],
 );
+
+/**
+ * Which kinds of notification a User gets (#17); no row means all of
+ * them. See `src/notification-preferences.ts`.
+ */
+export const notificationPreferences = pgTable("notification_preferences", {
+  sub: text("sub")
+    .primaryKey()
+    .references(() => users.sub, { onDelete: "cascade" }),
+  reminders: boolean("reminders").notNull().default(true),
+  invitations: boolean("invitations").notNull().default(true),
+  changes: boolean("changes").notNull().default(true),
+  answers: boolean("answers").notNull().default(true),
+});

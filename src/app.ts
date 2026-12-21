@@ -20,12 +20,14 @@ import { createDevices } from "./devices.ts";
 import { createEvents } from "./events.ts";
 import { createPush } from "./push.ts";
 import { deviceRoutes } from "./api/devices.ts";
+import { notificationPreferenceRoutes } from "./api/notification-preferences.ts";
 import { reminderRoutes } from "./api/reminders.ts";
 import { startNotificationWorker } from "./notifications.ts";
 import { createReminders } from "./reminders.ts";
 import { createFreeBusy } from "./free-busy.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { createInvitations } from "./invitations.ts";
+import { createInvitationNotifier } from "./invitation-notifications.ts";
 import { createLive } from "./live.ts";
 import { createMail } from "./mail.ts";
 import { createOutsideGuests } from "./outside-guests.ts";
@@ -64,12 +66,13 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const hub = createHubSignIn(config, deps.clock);
   const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone);
   const calendars = createCalendars(db, deps.clock);
+  const notifier = createInvitationNotifier(config.appUrl, deps.clock);
   // Email to guests outside the Hub: a small outbox of its own beside the
   // notification worker (same interval), started once migrated.
   const mail = createMail(db, deps.clock, config.smtp, { log: deps.log, pollMs: deps.workerIntervalMs ?? 10_000 });
   void deps.ready?.then(() => mail.start(deps.signal));
   const outside = createOutsideGuests(db, deps.clock, mail, config.appUrl);
-  const events = createEvents(db, deps.clock, calendars, outside);
+  const events = createEvents(db, deps.clock, calendars, outside, notifier);
   const settings = createSettings(db);
   const tasks = createTasks(db, deps.clock);
   const push = createPush({ appKey: config.appKey, contact: config.appUrl || "https://calendar.invalid", clock: deps.clock, fetch: deps.pushFetch, log: deps.log });
@@ -161,12 +164,13 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/people", peopleRoutes({ people }));
   app.route("/api/quick-add", quickAddRoutes({ clock: deps.clock, people }));
   app.route("/api", eventRoutes({ events }));
-  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, outside) }));
+  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, outside, notifier) }));
   app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/free-busy", freeBusyRoutes({ freeBusy: createFreeBusy(db, deps.clock, settings) }));
   app.route("/api/tasks", taskRoutes({ tasks }));
   app.route("/api/devices", deviceRoutes({ devices, publicKey: push.publicKey }));
+  app.route("/api/notification-preferences", notificationPreferenceRoutes({ db }));
   app.route("/api", reminderRoutes({ reminders }));
   app.route("/api", bookingPageRoutes({ bookingPages }));
   // Live updates (Server-Sent Events); see src/live.ts.

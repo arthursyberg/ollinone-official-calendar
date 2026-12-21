@@ -117,7 +117,8 @@ test("a page whose session ended goes back through sign-in", async () => {
   await live(p);
 
   // Signed out from another tab of the same browser.
-  const signingIn = p.waitForRequest((r) => new URL(r.url()).pathname === "/auth/sign-in", { timeout: 10_000 });
+  // The service worker makes /auth/ requests itself: watch the whole context.
+  const signingIn = p.context().waitForEvent("request", { predicate: (r) => new URL(r.url()).pathname === "/auth/sign-in", timeout: 10_000 });
   await ana.browser.post(`${calendar.config.appUrl}/auth/sign-out`, {}, { follow: false });
 
   await signingIn;

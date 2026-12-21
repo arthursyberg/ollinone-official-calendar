@@ -96,15 +96,22 @@
     {
       "idx": 13,
       "version": "7",
-      "when": 1797831190054,
-      "tag": "0013_outside_guests",
+      "when": 1797831278784,
+      "tag": "0013_notification_preferences",
       "breakpoints": true
     },
     {
       "idx": 14,
       "version": "7",
-      "when": 1797832451247,
-      "tag": "0014_booking_pages",
+      "when": 1797832697637,
+      "tag": "0014_outside_guests",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1797833317155,
+      "tag": "0015_booking_pages",
       "breakpoints": true
     }
   ]

@@ -9,6 +9,7 @@ import {
   type Booking,
   type BookingPage,
   type BookingPageInput,
+  signOutStarted,
   type CalendarEvent,
   type CalendarInfo,
   type CalendarInput,
@@ -619,7 +620,7 @@ export function App({ boot }: { boot: Boot }) {
             {t("nav.settings")}
           </button>
           <span className="username">{boot.user.username}</span>
-          <form method="post" action="/auth/sign-out">
+          <form method="post" action="/auth/sign-out" onSubmit={signOutStarted}>
             <button type="submit">{t("nav.signOut")}</button>
           </form>
         </div>

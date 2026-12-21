@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, type ViewSettings } from "./api.ts";
 import { weekdayName } from "./dates.ts";
-import { NotificationSettings } from "./Notifications.tsx";
+import { NotificationPreferenceSettings, NotificationSettings } from "./Notifications.tsx";
 import { t } from "./i18n.ts";
 import type { Theme } from "./theme.ts";
 
@@ -142,6 +142,7 @@ export function SettingsDialog({ settings, theme, onTheme, onSave, onClose }: Pr
           {t("settings.themeHint")}
         </p>
         <NotificationSettings />
+        <NotificationPreferenceSettings />
         {error && (
           <p className="error" role="alert">
             {error}
