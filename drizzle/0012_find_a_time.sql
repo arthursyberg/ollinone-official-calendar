@@ -1,0 +1,1 @@
+ALTER TABLE "view_settings" ADD COLUMN "share_free_busy" boolean DEFAULT true NOT NULL;
