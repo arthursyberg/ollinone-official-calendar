@@ -279,6 +279,19 @@ export const offlineState = {
   get: () => offline,
 };
 
+/** Set once sign-out is under way: its navigation must not be cut short. */
+let signingOut = false;
+
+/**
+ * Called as the User submits sign-out. Ending the session ends the live
+ * updates stream, and the refetch that follows is answered 401 before the
+ * browser has left for the Hub's end-session; reloading then would cancel
+ * that trip and leave the User signed in at the Hub.
+ */
+export function signOutStarted(): void {
+  signingOut = true;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -294,8 +307,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   setOffline(res.headers.has("x-calendar-offline"));
   if (res.status === 401) {
-    // The session ended: reloading sends the browser through sign-in.
-    window.location.reload();
+    // The session ended: reloading sends the browser through sign-in
+    // (unless the User is signing out, and already on their way).
+    if (!signingOut) window.location.reload();
     throw new ApiError(401, "sign_in_required");
   }
   if (res.status === 204) return undefined as T;
