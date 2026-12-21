@@ -8,11 +8,15 @@ import type { RunningCalendar } from "./calendar.ts";
  * a test database. It isn't another seam.
  *
  * Uses Playwright's own Chromium if installed (`npx playwright install
- * chromium`, as CI does), otherwise the system's Google Chrome.
+ * chromium`, as CI does), otherwise the system's Google Chrome. Always the
+ * full browser in new headless mode (`channel: "chromium"`), never
+ * Playwright's default `chromium-headless-shell`: the shell sends the hop
+ * after a routed redirect (the public pages' POST → 303) to the network
+ * instead of through `context.route`, where `config.appUrl` doesn't resolve.
  */
 export async function launchChromium(): Promise<Chromium> {
   try {
-    return await chromium.launch();
+    return await chromium.launch({ channel: "chromium" });
   } catch {
     return await chromium.launch({ channel: "chrome" });
   }
