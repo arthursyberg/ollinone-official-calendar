@@ -4,11 +4,10 @@ import { RESPONSES, type GuestResponse } from "../guests.ts";
 import type { Invitations } from "../invitations.ts";
 import { normalizeEmail } from "../outside-guests.ts";
 import { formatDate, parseDate, parseInstant } from "../time.ts";
-import { jsonBody, withTimes } from "./events.ts";
+import { withTimes } from "./events.ts";
+import { isRefusal, jsonBody, refuse } from "./http.ts";
 
-const NOT_FOUND = { error: "not_found" } as const;
 const NOT_INVITED = { error: "not_invited" } as const;
-const FORBIDDEN = { error: "forbidden" } as const;
 const INVALID = { error: "invalid_invitation" } as const;
 
 /**
@@ -79,8 +78,7 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
       const email = normalizeEmail(body.email);
       if (!email) return c.json(INVALID, 400);
       const result = await invitations.inviteEmail(c.get("user"), c.req.param("id"), email);
-      if (result === "not-found") return c.json(NOT_FOUND, 404);
-      if (result === "forbidden") return c.json(FORBIDDEN, 403);
+      if (isRefusal(result)) return refuse(c, result);
       if (result === "mail-off") return c.json({ error: "mail_not_set_up" }, 400);
       if (result === "too-many") return c.json({ error: "too_many_guests" }, 400);
       if (result === "not-a-meeting") return c.json(INVALID, 400);
@@ -89,8 +87,7 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
     const username = typeof body?.username === "string" ? body.username.trim() : "";
     if (username === "") return c.json(INVALID, 400);
     const result = await invitations.invite(c.get("user"), c.req.param("id"), username);
-    if (result === "not-found") return c.json(NOT_FOUND, 404);
-    if (result === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(result)) return refuse(c, result);
     if (result === "unknown-user") return c.json({ error: "unknown_user" }, 404);
     if (result === "organizer" || result === "not-a-meeting") return c.json(INVALID, 400);
     return c.json(result);
@@ -98,15 +95,13 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
 
   routes.delete("/events/:id/guests/:sub", async (c) => {
     const result = await invitations.uninvite(c.get("user"), c.req.param("id"), c.req.param("sub"));
-    if (result === "not-found") return c.json(NOT_FOUND, 404);
-    if (result === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(result)) return refuse(c, result);
     return c.body(null, 204);
   });
 
   routes.delete("/events/:id/email-guests/:guestId", async (c) => {
     const result = await invitations.uninviteEmail(c.get("user"), c.req.param("id"), c.req.param("guestId"));
-    if (result === "not-found") return c.json(NOT_FOUND, 404);
-    if (result === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(result)) return refuse(c, result);
     return c.body(null, 204);
   });
 
@@ -153,8 +148,7 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
     const body = (await jsonBody(c)) as { accept?: unknown } | undefined;
     if (typeof body?.accept !== "boolean") return c.json(INVALID, 400);
     const result = await invitations.decide(c.get("user"), c.req.param("id"), c.req.param("sub"), body.accept);
-    if (result === "not-found") return c.json(NOT_FOUND, 404);
-    if (result === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(result)) return refuse(c, result);
     if (result === "invalid") return c.json({ error: "invalid_event" }, 400);
     return c.json(withTimes(result));
   });

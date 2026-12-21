@@ -4,7 +4,7 @@ import type { Clock } from "../clock.ts";
 import type { People, Person } from "../people.ts";
 import { parseQuickAdd } from "../quick-add.ts";
 import { formatDate } from "../time.ts";
-import { jsonBody } from "./events.ts";
+import { jsonBody } from "./http.ts";
 
 /** The longest text quick add reads. */
 const MAX_TEXT = 500;

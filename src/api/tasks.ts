@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parseDate, parseNewTask, parseTaskChanges, type Tasks } from "../tasks.ts";
-import { jsonBody } from "./events.ts";
+import { NOT_FOUND, jsonBody } from "./http.ts";
 
-const NOT_FOUND = { error: "not_found" } as const;
 const INVALID = { error: "invalid_task" } as const;
 
 /** The longest range one task query may cover, in days (matches occurrences). */

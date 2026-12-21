@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parseNewDevice, type Devices } from "../devices.ts";
-import { jsonBody } from "./events.ts";
+import { NOT_FOUND, jsonBody } from "./http.ts";
 
 /**
  * `/api/devices`: the browsers that get the User's notifications.
@@ -27,7 +27,7 @@ export function deviceRoutes(deps: { devices: Devices; publicKey: string }): Hon
   });
 
   routes.delete("/:id", async (c) => {
-    if (!(await deps.devices.remove(c.get("user"), c.req.param("id")))) return c.json({ error: "not_found" }, 404);
+    if (!(await deps.devices.remove(c.get("user"), c.req.param("id")))) return c.json(NOT_FOUND, 404);
     return c.body(null, 204);
   });
 
