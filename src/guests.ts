@@ -167,9 +167,10 @@ export async function findUser(db: NodePgDatabase, username: string): Promise<{ 
 /**
  * Invites `subs` to the event (unanswered, or declined for those out of
  * office then: `declineWhileAway`); those already invited stay as they are.
+ * Answers those newly invited.
  */
-export async function addGuests(db: NodePgDatabase, eventId: string, subs: string[], now: Date): Promise<void> {
-  if (subs.length === 0) return;
+export async function addGuests(db: NodePgDatabase, eventId: string, subs: string[], now: Date): Promise<string[]> {
+  if (subs.length === 0) return [];
   const added = await db
     .insert(eventGuests)
     .values(subs.map((sub) => ({ eventId, sub, createdAt: now })))
@@ -180,6 +181,7 @@ export async function addGuests(db: NodePgDatabase, eventId: string, subs: strin
     eventId,
     added.map((g) => g.sub),
   );
+  return added.map((a) => a.sub);
 }
 
 /** Whether anyone is invited to the event. */

@@ -4,6 +4,7 @@ import { focusSilences } from "./away.ts";
 import type { Clock } from "./clock.ts";
 import { notificationJobs, pushDevices, reminderSweep, sessions } from "./db/schema.ts";
 import type { HubSignIn } from "./hub-sign-in.ts";
+import { wants } from "./notification-preferences.ts";
 import type { Push } from "./push.ts";
 import { dueReminders, reminderMessage } from "./reminders.ts";
 
@@ -134,7 +135,12 @@ export function startNotificationWorker(deps: NotificationWorkerDeps): void {
     // daily renewal ends it once the Hub refuses them).
     const [session] = await tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.sub, sub)).limit(1);
     if (!session) return;
-    await tx.execute(sql`select pg_notify('calendar_alerts', ${JSON.stringify({ sub, alert: payload })})`);
+    const type = (payload as { type?: string }).type ?? "reminder";
+    // Not a kind the User wants (src/notification-preferences.ts): dropped.
+    if (!(await wants(tx, sub, type))) return;
+    // In-page alerts are for reminders; an open page learns of invitation
+    // changes from its live updates.
+    if (type === "reminder") await tx.execute(sql`select pg_notify('calendar_alerts', ${JSON.stringify({ sub, alert: payload })})`);
     // Focus time (#21) that silences notifications holds back pushes (not in-page alerts).
     if (await focusSilences(tx, sub, clock.now())) return;
     const devices = await tx.select().from(pushDevices).where(eq(pushDevices.sub, sub));

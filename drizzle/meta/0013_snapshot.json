@@ -1,5 +1,5 @@
 {
-  "id": "e843fbf7-7af4-485e-86b3-9a14501b8711",
+  "id": "1101f9cb-87c4-4bbd-8dc9-ca9f15b12fb8",
   "prevId": "df701689-178a-4dc2-a620-cc6caf0b746c",
   "version": "7",
   "dialect": "postgresql",
@@ -389,12 +389,6 @@
           "notNull": true,
           "default": false
         },
-        "message": {
-          "name": "message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "proposed_start": {
           "name": "proposed_start",
           "type": "timestamp with time zone",
@@ -670,27 +664,6 @@
           "notNull": true,
           "default": false
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'event'"
-        },
-        "decline_message": {
-          "name": "decline_message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "silence_notifications": {
-          "name": "silence_notifications",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -846,6 +819,67 @@
         "notification_jobs_sub_users_sub_fk": {
           "name": "notification_jobs_sub_users_sub_fk",
           "tableFrom": "notification_jobs",
+          "tableTo": "users",
+          "columnsFrom": [
+            "sub"
+          ],
+          "columnsTo": [
+            "sub"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notification_preferences": {
+      "name": "notification_preferences",
+      "schema": "",
+      "columns": {
+        "sub": {
+          "name": "sub",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "reminders": {
+          "name": "reminders",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "invitations": {
+          "name": "invitations",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "changes": {
+          "name": "changes",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "answers": {
+          "name": "answers",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_preferences_sub_users_sub_fk": {
+          "name": "notification_preferences_sub_users_sub_fk",
+          "tableFrom": "notification_preferences",
           "tableTo": "users",
           "columnsFrom": [
             "sub"
