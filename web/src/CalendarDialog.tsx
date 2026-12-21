@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CALENDAR_COLORS, type CalendarInfo, type CalendarInput } from "./api.ts";
+import { SavedReminders } from "./Reminders.tsx";
 import { t } from "./i18n.ts";
 import { SharingSection } from "./SharingSection.tsx";
 
@@ -108,6 +109,7 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
             {t("calendarDialog.default")}
           </label>
         )}
+        {initial && <SavedReminders calendarId={initial.id} label={t("reminders.defaults")} />}
         {initial?.isDefault && <p className="hint">{t("calendarDialog.defaultHint")}</p>}
         {error && (
           <p className="error" role="alert">

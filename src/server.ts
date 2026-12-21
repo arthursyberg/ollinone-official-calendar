@@ -6,7 +6,7 @@ import { createApp, type AppDeps } from "./app.ts";
 import type { Config } from "./config.ts";
 import { migrateWhenReachable } from "./db/migrate.ts";
 
-export type ServerDeps = Omit<AppDeps, "db" | "signal">;
+export type ServerDeps = Omit<AppDeps, "db" | "signal" | "ready">;
 
 export interface RunningServer {
   url: string;
@@ -29,7 +29,9 @@ export async function startServer(config: Config, deps: ServerDeps): Promise<Run
   pool.on("error", (error) => deps.log(`database connection lost: ${error.message}`));
 
   const stopping = new AbortController();
-  const app = createApp(config, { ...deps, db: pool, signal: stopping.signal });
+  // The notification worker waits for the migrations, which start once listening.
+  let migrated = () => {};
+  const app = createApp(config, { ...deps, db: pool, signal: stopping.signal, ready: new Promise<void>((resolve) => (migrated = resolve)) });
   const server = createAdaptorServer({ fetch: app.fetch }) as Server;
 
   await new Promise<void>((resolve, reject) => {
@@ -42,6 +44,7 @@ export async function startServer(config: Config, deps: ServerDeps): Promise<Run
   const { port } = server.address() as AddressInfo;
 
   const ready = migrateWhenReachable(pool, { signal: stopping.signal, log: deps.log });
+  void ready.then(() => migrated());
 
   let stopped: Promise<void> | undefined;
   async function stop() {

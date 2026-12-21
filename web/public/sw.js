@@ -162,3 +162,70 @@ async function precacheShell() {
     // Offline or signed out: the shell is kept at the next visit.
   }
 }
+
+// Web Push (src/notifications.ts on the server): a reminder that came due,
+// `{ type: "reminder", title, body, url, tag, ... }`, shown as a system
+// notification even when no Calendar page is open. A click opens (or
+// focuses) Calendar on the event's day.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data ? event.data.json() : {};
+  } catch {
+    // Not JSON: show something generic rather than nothing.
+  }
+  event.waitUntil(
+    self.registration.showNotification(message.title || "Calendar", {
+      body: message.body || "",
+      tag: message.tag,
+      icon: "/icons/icon-192.png",
+      data: { url: message.url || "/" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.url || "/", self.location.origin);
+  // Only ever open Calendar itself.
+  const url = target.origin === self.location.origin ? target.href : `${self.location.origin}/`;
+  event.waitUntil(
+    (async () => {
+      for (const client of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
+        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
+          await client.focus();
+          if ("navigate" in client) await client.navigate(url).catch(() => {});
+          return;
+        }
+      }
+      await self.clients.openWindow(url);
+    })(),
+  );
+});
+
+// The push service replaced this browser's subscription: register the new
+// one in the old one's place (the server knows devices by endpoint).
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      const options = event.oldSubscription?.options;
+      const subscription = event.newSubscription ?? (options ? await self.registration.pushManager.subscribe(options) : null);
+      if (!subscription) return;
+      let name = "Browser";
+      if (event.oldSubscription) {
+        const { devices } = await (await fetch("/api/devices", { credentials: "same-origin" })).json();
+        const old = devices.find((d) => d.endpoint === event.oldSubscription.endpoint);
+        if (old) {
+          name = old.name;
+          await fetch(`/api/devices/${old.id}`, { method: "DELETE", credentials: "same-origin" });
+        }
+      }
+      await fetch("/api/devices", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...subscription.toJSON(), name }),
+      });
+    })().catch(() => {}),
+  );
+});
