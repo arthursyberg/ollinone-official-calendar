@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type EventKind, type GuestPermissions, type ShowAs, type Visibility } from "./api.ts";
+import { FindTimeDialog } from "./FindTimeDialog.tsx";
 import { GuestsSection } from "./GuestsSection.tsx";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
 import { t } from "./i18n.ts";
@@ -79,6 +80,8 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   /** Usernames to invite when a new event is saved. */
   const [pendingGuests, setPendingGuests] = useState<string[]>(draft?.guests ?? []);
   const [permissions, setPermissions] = useState<GuestPermissions>(initial?.guestPermissions ?? { seeGuests: true, invite: true, modify: false });
+  /** Find a time, open over these usernames. */
+  const [finding, setFinding] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Out of office and focus time are only for the User's own calendars, and are meetings with nobody.
@@ -160,6 +163,15 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
       setError(t("eventDialog.duplicateFailed"));
       setBusy(false);
     }
+  }
+
+  /** What Find a time starts from: the start's day in the User's zone, and the event's length (an hour if the times don't make sense). */
+  function findFrom(): { date: string; minutes: number } {
+    const startAt = fromLocalInput(start, startZone);
+    const endAt = fromLocalInput(end, endZone);
+    const date = startAt ? toLocalInput(startAt, timeZone).slice(0, 10) : start.slice(0, 10);
+    const length = startAt && endAt ? Math.round((endAt.getTime() - startAt.getTime()) / 60_000) : 0;
+    return { date, minutes: length >= 5 && length <= 24 * 60 ? length : 60 };
   }
 
   // All-day inputs show the date part of the same state, so switching keeps the dates.
@@ -298,6 +310,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
             canInvite={!guestMode || permissions.invite}
             manage={!guestMode}
             onEventMoved={onEventMoved}
+            onFindTime={allDay ? undefined : setFinding}
           />
         )}
         {!guestMode && meeting && (
@@ -344,6 +357,18 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
           </button>
         </div>
       </form>
+      {finding && (
+        <FindTimeDialog
+          usernames={[...new Set([...(initial?.organizer ? [initial.organizer.username] : []), ...finding])]}
+          {...findFrom()}
+          onPick={(from, to) => {
+            setStart(toLocalInput(from, startZone));
+            setEnd(toLocalInput(to, endZone));
+            setFinding(null);
+          }}
+          onClose={() => setFinding(null)}
+        />
+      )}
     </dialog>
   );
 }

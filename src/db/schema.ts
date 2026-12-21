@@ -258,6 +258,8 @@ export const viewSettings = pgTable("view_settings", {
   secondTimeZone: text("second_time_zone"),
   /** How many days the custom view shows. */
   customDays: integer("custom_days").notNull(),
+  /** Whether other Users see this User's free/busy in Find a time (on unless they opt out). */
+  shareFreeBusy: boolean("share_free_busy").notNull().default(true),
 });
 
 /**

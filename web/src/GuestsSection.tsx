@@ -14,6 +14,8 @@ interface Props {
   manage: boolean;
   /** A proposed time was accepted: the event moved. */
   onEventMoved?(): void;
+  /** Offers Find a time over the guests listed (usernames, saved and pending). */
+  onFindTime?(usernames: string[]): void;
 }
 
 /**
@@ -21,7 +23,7 @@ interface Props {
  * proposed times to accept or decline), and inviting more by
  * autocomplete. Changes to a saved event apply at once.
  */
-export function GuestsSection({ event, pending = [], onPendingChange, canInvite, manage, onEventMoved }: Props) {
+export function GuestsSection({ event, pending = [], onPendingChange, canInvite, manage, onEventMoved, onFindTime }: Props) {
   const headingId = useId();
   const [guests, setGuests] = useState<Guest[]>(event?.guests ?? []);
   const [message, setMessage] = useState<string | null>(null);
@@ -126,6 +128,11 @@ export function GuestsSection({ event, pending = [], onPendingChange, canInvite,
             </li>
           ))}
         </ul>
+      )}
+      {manage && onFindTime && (guests.length > 0 || pending.length > 0) && (
+        <button type="button" className="find-time-open" onClick={() => onFindTime([...guests.map((g) => g.username), ...pending])}>
+          {t("findTime.open")}
+        </button>
       )}
       {canInvite && <PeopleInput label={t("guests.invite")} button={t("guests.invite")} disabled={busy} onAdd={invite} />}
       {message && (

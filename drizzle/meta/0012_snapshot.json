@@ -1,5 +1,5 @@
 {
-  "id": "17ceb15b-316a-49cb-8fcf-8fe3d26ad0f1",
+  "id": "df701689-178a-4dc2-a620-cc6caf0b746c",
   "prevId": "60c7f990-5fae-4561-85e3-305dc232f142",
   "version": "7",
   "dialect": "postgresql",
@@ -389,12 +389,6 @@
           "notNull": true,
           "default": false
         },
-        "message": {
-          "name": "message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "proposed_start": {
           "name": "proposed_start",
           "type": "timestamp with time zone",
@@ -665,27 +659,6 @@
         },
         "guests_modify": {
           "name": "guests_modify",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'event'"
-        },
-        "decline_message": {
-          "name": "decline_message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "''"
-        },
-        "silence_notifications": {
-          "name": "silence_notifications",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,
@@ -1311,6 +1284,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "share_free_busy": {
+          "name": "share_free_busy",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         }
       },
       "indexes": {},
