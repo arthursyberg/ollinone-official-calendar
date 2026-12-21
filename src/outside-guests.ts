@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Clock } from "./clock.ts";
-import { eventEmailGuests, eventExceptions, events } from "./db/schema.ts";
+import { calendars, eventEmailGuests, eventExceptions, events } from "./db/schema.ts";
 import { fromJson, toMaster } from "./events.ts";
 import { organizerOf, type EventLevel, type GuestPermissions, type GuestResponse } from "./guests.ts";
 import type { Mail, OutgoingMail } from "./mail.ts";
@@ -44,6 +44,12 @@ export interface OutsideGuests {
   split(tx: NodePgDatabase, fromId: string, to: Stored): Promise<void>;
   /** The event is about to be deleted: emails its outside guests that it's cancelled. */
   deleting(tx: NodePgDatabase, stored: Stored): Promise<void>;
+  /**
+   * The User `sub` is being erased (after their shared calendars passed
+   * on): the events of the calendars they still own go with them, so their
+   * outside guests are emailed that they're cancelled.
+   */
+  ownerErasing(tx: NodePgDatabase, sub: string): Promise<void>;
   /** What the link `token` shows, or null for no such link. */
   byToken(token: string): Promise<RsvpView | null>;
   /** The guest behind `token` answers; null for no such link. */
@@ -206,6 +212,19 @@ export function createOutsideGuests(db: NodePgDatabase, clock: Clock, mail: Mail
         tx,
         guests.map((g) => message(g.email, "cancelled", about, null)),
       );
+    },
+
+    async ownerErasing(tx, sub) {
+      const doomed = await tx
+        .selectDistinct({ id: events.id })
+        .from(events)
+        .innerJoin(calendars, eq(calendars.id, events.calendarId))
+        .innerJoin(eventEmailGuests, eq(eventEmailGuests.eventId, events.id))
+        .where(eq(calendars.ownerSub, sub));
+      for (const { id } of doomed) {
+        const found = await storedOf(tx, id);
+        if (found) await this.deleting(tx, found.stored);
+      }
     },
 
     async byToken(token) {

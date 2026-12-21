@@ -53,8 +53,19 @@ export interface User {
   timeZone: string;
 }
 
-/** `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`). */
-export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn, defaultTimeZone: string): Sessions {
+/**
+ * `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`).
+ * `erasing` runs inside `eraseUser`'s transaction once shared calendars
+ * have passed on, before the rest goes (e.g. to email the outside guests
+ * of the events about to be deleted).
+ */
+export function createSessions(
+  db: NodePgDatabase,
+  clock: Clock,
+  hub: HubSignIn,
+  defaultTimeZone: string,
+  erasing?: (tx: NodePgDatabase, sub: string) => Promise<void>,
+): Sessions {
   return {
     async create(tokens) {
       const now = clock.now();
@@ -137,6 +148,7 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
     async eraseUser(sub) {
       await db.transaction(async (tx) => {
         await passOnSharedCalendars(tx, sub);
+        await erasing?.(tx, sub);
         // Sessions, settings, preferences, shares with them and their
         // remaining (unshared) calendars with all events go with the User
         // (ON DELETE CASCADE); events they made elsewhere lose `created_by`.

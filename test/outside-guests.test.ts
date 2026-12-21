@@ -4,7 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { startRecordingSmtpServer, type Mail, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
-import { api, eventCreator, quiet, signedIn, type Person } from "./harness/people.ts";
+import { api, eventCreator, ok, quiet, signedIn, type Person } from "./harness/people.ts";
 
 // Guests outside the Hub (#18): invited by email when the Admin has set
 // up SMTP, answering through a token link with no sign-in, and emailed
@@ -244,6 +244,29 @@ test("outside guests are emailed when the event is cancelled, and their link sto
   expect(cancelled.text).toContain("Planning has been cancelled.");
   expect(cancelled.text).not.toContain("/rsvp/");
   expect((await outsider().get(link)).status).toBe(404);
+});
+
+test("when the organizer is erased, outside guests of the events deleted with them are emailed the cancellation", async () => {
+  await start();
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  // A calendar Ana shared with an editor passes on to Bo, events and all: nobody is told anything.
+  const team = await ok(ana, "POST", "/calendars", { name: "Team" });
+  await ok(ana, "POST", `/calendars/${team.id}/shares`, { username: "bo", role: "editor" });
+  await createEvent(ana, { title: "Standup", calendarId: team.id, emailGuests: ["yan@example.org"] });
+  await mailTo("zoe@example.org");
+  await mailTo("yan@example.org");
+
+  hub.deleteUser(ana.sub);
+  expect((await hub.sendNotice(calendar, { type: "user.deleted", subject: ana.sub })).status).toBe(204);
+
+  const cancelled = await mailTo("zoe@example.org", 2);
+  expect(cancelled.subject).toBe("Cancelled: Planning");
+  expect(cancelled.text).toContain("Planning has been cancelled.");
+  await quiet();
+  expect(smtp.to("yan@example.org")).toHaveLength(1);
+  expect((await ok(bo, "GET", "/occurrences?start=2027-01-04T00:00:00Z&end=2027-01-05T00:00:00Z&timeZone=UTC")).occurrences).toMatchObject([{ title: "Standup" }]);
 });
 
 test("an outside guest the organizer removes is emailed, and their link stops working", async () => {

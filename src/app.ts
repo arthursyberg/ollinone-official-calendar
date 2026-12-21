@@ -64,7 +64,6 @@ export interface AppDeps {
 export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const db = drizzle({ client: deps.db });
   const hub = createHubSignIn(config, deps.clock);
-  const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone);
   const calendars = createCalendars(db, deps.clock);
   const notifier = createInvitationNotifier(config.appUrl, deps.clock);
   // Email to guests outside the Hub: a small outbox of its own beside the
@@ -72,7 +71,10 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const mail = createMail(db, deps.clock, config.smtp, { log: deps.log, pollMs: deps.workerIntervalMs ?? 10_000 });
   void deps.ready?.then(() => mail.start(deps.signal));
   const outside = createOutsideGuests(db, deps.clock, mail, config.appUrl);
-  const events = createEvents(db, deps.clock, calendars, outside, notifier);
+  // Erasing a User deletes their unshared calendars' events: their outside guests are told.
+  const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone, (tx, sub) => outside.ownerErasing(tx, sub));
+  const bookingPages = createBookingPages(db, { clock: deps.clock, calendars, mail, appUrl: config.appUrl });
+  const events = createEvents(db, deps.clock, calendars, outside, notifier, bookingPages);
   const settings = createSettings(db);
   const tasks = createTasks(db, deps.clock);
   const push = createPush({ appKey: config.appKey, contact: config.appUrl || "https://calendar.invalid", clock: deps.clock, fetch: deps.pushFetch, log: deps.log });
@@ -142,7 +144,6 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
 
   // Booking pages: anyone with the link books a free slot, with no
   // session (src/book.ts; rate limited per IP and per link).
-  const bookingPages = createBookingPages(db, { clock: deps.clock, calendars, mail, appUrl: config.appUrl });
   app.route("/", bookRoutes({ bookingPages, clock: deps.clock, mail: mail.enabled }));
 
   // Everything below needs a session.
