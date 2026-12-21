@@ -5,6 +5,7 @@ import { describeProposal, GuestsSection } from "./GuestsSection.tsx";
 import { t } from "./i18n.ts";
 import { describeRule } from "./recurrence.ts";
 import { SavedReminders } from "./Reminders.tsx";
+import { useAction } from "./useAction.ts";
 
 const LONG: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
 
@@ -35,26 +36,12 @@ export function EventDetails({ event, calendar, onClose, onChanged, me }: Props)
   const [invitation, setInvitation] = useState(event.invitation);
   const [proposal, setProposal] = useState(event.guests.find((g) => g.sub === me)?.proposal ?? null);
   const [proposing, setProposing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, message: error, run } = useAction({ rethrow: false, onSuccess: () => onChanged?.() });
 
   useEffect(() => {
     const el = dialog.current;
     if (el && !el.open) el.showModal();
   }, []);
-
-  async function run(action: () => Promise<void>, failure: string) {
-    setBusy(true);
-    setError(null);
-    try {
-      await action();
-      onChanged?.();
-    } catch {
-      setError(failure);
-    } finally {
-      setBusy(false);
-    }
-  }
 
   const answer = (response: Exclude<GuestResponse, "needsAction">) =>
     run(async () => setInvitation(await api.respond(event.id, { response })), t("invitation.answerFailed"));
