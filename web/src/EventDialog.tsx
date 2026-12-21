@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type GuestPermissions, type ShowAs, type Visibility } from "./api.ts";
+import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type EventKind, type GuestPermissions, type ShowAs, type Visibility } from "./api.ts";
 import { FindTimeDialog } from "./FindTimeDialog.tsx";
 import { GuestsSection } from "./GuestsSection.tsx";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
@@ -69,6 +69,9 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [description, setDescription] = useState(initial?.description ?? "");
   const [showAs, setShowAs] = useState<ShowAs>(initial?.showAs ?? "busy");
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? "default");
+  const [kind, setKind] = useState<EventKind>(initial?.kind ?? "event");
+  const [declineMessage, setDeclineMessage] = useState(initial?.declineMessage ?? "");
+  const [silenceNotifications, setSilenceNotifications] = useState(initial?.silenceNotifications ?? false);
   const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? draft?.rrule ?? null, start.slice(0, 10)));
   // An untouched rule is sent back as it came, so an edit doesn't rewrite it.
   const [repeatTouched, setRepeatTouched] = useState(false);
@@ -82,6 +85,11 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [finding, setFinding] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Out of office and focus time are only for the User's own calendars, and are meetings with nobody.
+  const ownCalendar = (calendars.find((c) => c.id === calendarId) ?? (calendarId ? undefined : calendars.find((c) => c.isDefault)))?.role === "owner";
+  const canChooseKind = !guestMode && ownCalendar;
+  const effectiveKind: EventKind = canChooseKind ? kind : (initial?.kind ?? "event");
+  const meeting = effectiveKind === "event";
   const zones = useMemo(() => timeZones(timeZone, startZone, endZone), [timeZone, startZone, endZone]);
 
   useEffect(() => {
@@ -119,11 +127,12 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
         ...(calendarId && !guestMode ? { calendarId } : {}),
         location,
         description,
-        showAs,
+        showAs: meeting ? showAs : "busy",
         visibility,
         rrule,
-        ...(guestMode ? {} : { guestPermissions: permissions }),
-        ...(initial ? {} : { guests: pendingGuests, emailGuests: pendingEmails }),
+        ...(canChooseKind ? { kind, declineMessage, silenceNotifications } : {}),
+        ...(guestMode || !meeting ? {} : { guestPermissions: permissions }),
+        ...(initial || !meeting ? {} : { guests: pendingGuests, emailGuests: pendingEmails }),
       });
       if (saved && reminders !== undefined) await api.setEventReminders(saved, reminders).catch(() => {});
     } catch (err) {
@@ -178,6 +187,31 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
           {t("dialog.title")}
           <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder={t("event.noTitle")} />
         </label>
+        {canChooseKind && (
+          <label>
+            {t("eventDialog.kind")}
+            <select value={kind} onChange={(e) => setKind(e.target.value as EventKind)}>
+              <option value="event">{t("kind.event")}</option>
+              <option value="outOfOffice">{t("kind.outOfOffice")}</option>
+              <option value="focusTime">{t("kind.focusTime")}</option>
+            </select>
+          </label>
+        )}
+        {effectiveKind === "outOfOffice" && (
+          <label>
+            {t("eventDialog.declineMessage")}
+            <textarea value={declineMessage} onChange={(e) => setDeclineMessage(e.target.value)} maxLength={2000} rows={2} aria-describedby={`${titleId}-decline`} />
+            <span id={`${titleId}-decline`} className="hint">
+              {t("eventDialog.declineHint")}
+            </span>
+          </label>
+        )}
+        {effectiveKind === "focusTime" && (
+          <label className="check">
+            <input type="checkbox" checked={silenceNotifications} onChange={(e) => setSilenceNotifications(e.target.checked)} />
+            {t("eventDialog.silenceNotifications")}
+          </label>
+        )}
         <label className="check">
           <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
           {t("eventDialog.allDay")}
@@ -251,13 +285,15 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={20000} rows={4} />
         </label>
         <div className="row">
-          <label>
-            {t("eventDialog.showAs")}
-            <select value={showAs} onChange={(e) => setShowAs(e.target.value as ShowAs)}>
-              <option value="busy">{t("eventDialog.busy")}</option>
-              <option value="free">{t("eventDialog.free")}</option>
-            </select>
-          </label>
+          {meeting && (
+            <label>
+              {t("eventDialog.showAs")}
+              <select value={showAs} onChange={(e) => setShowAs(e.target.value as ShowAs)}>
+                <option value="busy">{t("eventDialog.busy")}</option>
+                <option value="free">{t("eventDialog.free")}</option>
+              </select>
+            </label>
+          )}
           <label>
             {t("eventDialog.visibility")}
             <select value={visibility} onChange={(e) => setVisibility(e.target.value as Visibility)}>
@@ -267,18 +303,20 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
             </select>
           </label>
         </div>
-        <GuestsSection
-          event={initial}
-          pending={pendingGuests}
-          onPendingChange={setPendingGuests}
-          pendingEmails={pendingEmails}
-          onPendingEmailsChange={setPendingEmails}
-          canInvite={!guestMode || permissions.invite}
-          manage={!guestMode}
-          onEventMoved={onEventMoved}
-          onFindTime={allDay ? undefined : setFinding}
-        />
-        {!guestMode && (
+        {meeting && (
+          <GuestsSection
+            event={initial}
+            pending={pendingGuests}
+            onPendingChange={setPendingGuests}
+            pendingEmails={pendingEmails}
+            onPendingEmailsChange={setPendingEmails}
+            canInvite={!guestMode || permissions.invite}
+            manage={!guestMode}
+            onEventMoved={onEventMoved}
+            onFindTime={allDay ? undefined : setFinding}
+          />
+        )}
+        {!guestMode && meeting && (
           <fieldset className="guest-permissions">
             <legend>{t("guests.permissions")}</legend>
             {(

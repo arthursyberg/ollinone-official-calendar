@@ -1,5 +1,5 @@
 import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
-import { canEditOccurrence, invitationNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditOccurrence, invitationNote, kindNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { atMinutes, dayOfWeek, formatDate, formatDay, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
 import { t } from "./i18n.ts";
@@ -87,7 +87,8 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                       data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
                       data-response={o.invitation?.response}
-                      aria-label={[title, when, o.location, invitationNote(o)].filter(Boolean).join(", ")}
+                      data-kind={o.kind}
+                      aria-label={[title, when, o.location, kindNote(o), invitationNote(o)].filter(Boolean).join(", ")}
                       onClick={() => onOpen(o)}
                       onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
