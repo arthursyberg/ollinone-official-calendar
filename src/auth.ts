@@ -7,6 +7,7 @@ import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { signIns } from "./db/schema.ts";
 import { CALLBACK_PATH, SignInFailed, type HubSignIn } from "./hub-sign-in.ts";
+import { localeFrom } from "./i18n.ts";
 import { hubUnavailablePage, signedOutPage, signInFailedPage } from "./pages.ts";
 import type { Sessions, User } from "./sessions.ts";
 
@@ -89,7 +90,7 @@ export function authRoutes(deps: AuthDeps): Hono {
       return c.html(hubUnavailablePage(), 503);
     }
 
-    const session = await sessions.create(tokens);
+    const session = await sessions.create(tokens, localeFrom(c.req.header("accept-language")));
     await deps.onSignIn?.({ sub: tokens.sub, username: tokens.username });
     setCookie(c, SESSION_COOKIE, session, { ...cookies, maxAge: SESSION_COOKIE_SECONDS });
     deleteCookie(c, SIGNED_OUT_COOKIE, cookies);

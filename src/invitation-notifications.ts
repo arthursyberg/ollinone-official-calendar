@@ -3,6 +3,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Clock } from "./clock.ts";
 import { eventGuests, notificationJobs, users } from "./db/schema.ts";
 import type { GuestResponse } from "./guests.ts";
+import { formats, t, type Formats, type MessageKey } from "./i18n.ts";
 import type { Master } from "./series.ts";
 import { DAY_MS, formatDate, wallTime } from "./time.ts";
 
@@ -52,12 +53,13 @@ export function createInvitationNotifier(appUrl: string, clock: Clock): Invitati
       const to = [...new Set(notice.to)].filter((sub) => sub !== by?.sub);
       if (to.length === 0) return;
       const event = notice.event;
-      const zones = new Map(
-        (await tx.select({ sub: users.sub, timeZone: users.timeZone }).from(users).where(inArray(users.sub, to))).map((u) => [u.sub, u.timeZone]),
+      const readers = new Map(
+        (await tx.select({ sub: users.sub, timeZone: users.timeZone, locale: users.locale }).from(users).where(inArray(users.sub, to))).map((u) => [u.sub, u]),
       );
       const now = clock.now();
-      for (const sub of zones.keys()) {
-        const zone = zones.get(sub) ?? event.timeZone;
+      for (const [sub, reader] of readers) {
+        const zone = reader.timeZone ?? event.timeZone;
+        const f = formats(reader.locale);
         const key = notice.type === "answered" || notice.type === "proposed" ? `answered:${event.id}:${by?.sub ?? ""}:${sub}` : `${notice.type}:${event.id}:${sub}`;
         if (notice.type === "cancelled") {
           // Withdraw what wasn't delivered yet; an invitation never seen needs no cancelling.
@@ -67,7 +69,7 @@ export function createInvitationNotifier(appUrl: string, clock: Clock): Invitati
             .returning({ key: notificationJobs.key });
           if (withdrawn.some((j) => j.key.startsWith("invited:")) && !notice.occurrence) continue;
         }
-        const payload = { ...message(notice, by, zone), url: dayUrl(appUrl, notice, zone), tag: key, eventId: event.id };
+        const payload = { ...message(notice, by, zone, f), url: dayUrl(appUrl, notice, zone), tag: key, eventId: event.id };
         await tx
           .insert(notificationJobs)
           .values({ sub, key, dueAt: now, payload })
@@ -86,55 +88,51 @@ export async function guestsToTell(tx: NodePgDatabase, eventId: string): Promise
   return rows.map((r) => r.sub);
 }
 
-const ANSWERS: Record<GuestResponse, string> = {
-  accepted: "accepted",
-  declined: "declined",
-  tentative: "might attend",
-  needsAction: "hasn't answered",
+const ANSWERED: Record<GuestResponse, MessageKey> = {
+  accepted: "notify.acceptedTitle",
+  declined: "notify.declinedTitle",
+  tentative: "notify.tentativeTitle",
+  needsAction: "notify.needsActionTitle",
 };
 
-function message(notice: InvitationNotice, by: NoticeBy, zone: string): { type: string; title: string; body: string } {
-  const title = notice.event.title || "(No title)";
-  const who = by?.username ?? "Calendar";
-  const where = notice.event.location ? ` · ${notice.event.location}` : "";
-  const when = whenText(notice.event, zone);
+function message(notice: InvitationNotice, by: NoticeBy, zone: string, f: Formats): { type: string; title: string; body: string } {
+  const title = notice.event.title || t("common.untitled");
+  const who = by?.username ?? t("common.calendar");
+  const place = (when: string) => (notice.event.location ? t("time.withPlace", { when, where: notice.event.location }) : when);
+  const when = whenText(notice.event, zone, f);
   switch (notice.type) {
     case "invited":
-      return { type: "invited", title: `Invitation: ${title}`, body: `${who} invited you · ${when}${where}` };
+      return { type: "invited", title: t("notify.invitedTitle", { title }), body: place(t("notify.invitedBody", { who, when })) };
     case "changed":
-      return { type: "changed", title: `Changed: ${title}`, body: `${who} changed it · ${when}${where}` };
+      return { type: "changed", title: t("notify.changedTitle", { title }), body: place(t("notify.changedBody", { who, when })) };
     case "cancelled": {
+      const date = notice.occurrence ? f.shortDate(notice.occurrence, notice.event.allDay ? "UTC" : zone) : "";
       const what = notice.uninvited
-        ? `${who} removed you from the guests`
+        ? t("notify.uninvited", { who })
         : notice.occurrence
-          ? `${who} cancelled ${notice.following ? "it from " : ""}${dateText(notice.occurrence, notice.event.allDay ? "UTC" : zone)}`
-          : `${who} cancelled it`;
-      return { type: "cancelled", title: `Cancelled: ${title}`, body: notice.occurrence ? what : `${what} · ${when}` };
+          ? t(notice.following ? "notify.cancelledFollowing" : "notify.cancelledOccurrence", { who, date })
+          : t("notify.cancelledEvent", { who });
+      return { type: "cancelled", title: t("notify.cancelledTitle", { title }), body: notice.occurrence ? what : t("notify.cancelledWithTime", { what, when }) };
     }
     case "answered":
-      return { type: "answered", title: `${who} ${ANSWERS[notice.response]}: ${title}`, body: `${when}${where}` };
+      return { type: "answered", title: t(ANSWERED[notice.response], { who, title }), body: place(when) };
     case "proposed":
       return {
         type: "proposed",
-        title: `${who} proposed a new time: ${title}`,
-        body: whenText({ ...notice.event, start: notice.start, end: notice.end }, zone),
+        title: t("notify.proposedTitle", { who, title }),
+        body: whenText({ ...notice.event, start: notice.start, end: notice.end }, zone, f),
       };
   }
 }
 
-/** "Tue 16 Jun, 10:00 – 11:00" in `zone`; all-day events by their dates. */
-function whenText(event: Pick<Master, "allDay" | "start" | "end">, zone: string): string {
+/** "Tue 16 Jun, 10:00 – 11:00" in `zone` (in the reader's locale); all-day events by their dates. */
+function whenText(event: Pick<Master, "allDay" | "start" | "end">, zone: string, f: Formats): string {
   if (event.allDay) {
     const last = new Date(event.end.getTime() - DAY_MS);
-    const first = dateText(event.start, "UTC");
-    return last > event.start ? `${first} – ${dateText(last, "UTC")}, all day` : `${first}, all day`;
+    const first = f.shortDate(event.start, "UTC");
+    return last > event.start ? t("time.allDayShortRange", { first, last: f.shortDate(last, "UTC") }) : t("time.allDayShort", { date: first });
   }
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  return `${dateText(event.start, zone)}, ${time.format(event.start)} – ${time.format(event.end)}`;
-}
-
-function dateText(instant: Date, zone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: zone, weekday: "short", day: "numeric", month: "short" }).format(instant);
+  return t("time.range", { date: f.shortDate(event.start, zone), start: f.time(event.start, zone), end: f.time(event.end, zone) });
 }
 
 /** The day view of the event (the occurrence named, or a proposal's day). */

@@ -381,3 +381,15 @@ test("User Deletion erases the User's devices and reminders", async () => {
   await quiet();
   expect(calendar.push.received).toEqual([]);
 });
+
+test("a reminder's text gives the date and time the way the User's language writes them", async () => {
+  // Accept-Language of the browser they signed in with.
+  const ana = await signedInWithDevice(calendar, hub, "ana", { language: "de-DE,de;q=0.9,en;q=0.5" });
+  const event = await createEvent(ana.browser, { title: "Zahnarzt", location: "Hauptstr. 4", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z" });
+  await ok(ana.browser, "PUT", `/events/${event.id}/reminders`, { reminders: [10] });
+
+  at("2026-06-15T09:50:00Z");
+
+  await expect.poll(() => pushesTo(calendar, ana)).toHaveLength(1);
+  expect(pushesTo(calendar, ana)[0]).toMatchObject({ title: "Zahnarzt", body: "Mo., 15. Juni, 10:00 – 10:30 · Hauptstr. 4" });
+});

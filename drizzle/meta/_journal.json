@@ -127,6 +127,13 @@
       "when": 1797889746609,
       "tag": "0017_drop_booking_note",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797890159151,
+      "tag": "0018_reader_locales",
+      "breakpoints": true
     }
   ]
 }

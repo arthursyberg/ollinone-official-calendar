@@ -134,7 +134,7 @@ test("Sign out while the Hub can't be reached still ends every session, and show
   expect(res.status).toBe(200);
   const page = await res.text();
   expect(page).toContain("signed out of Calendar");
-  expect(page).toContain("couldn't reach your Hub");
+  expect(page).toContain("reach your Hub just now");
   expect(page).toContain('href="/auth/sign-in');
   expect(res.headers.getSetCookie().some((c) => c.startsWith("calendar_session=;"))).toBe(true);
   expect(hub.endSessionRequests).toEqual([]);

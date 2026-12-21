@@ -5,6 +5,7 @@ import { eventAccess, type Role } from "./calendars.ts";
 import { calendarPreferences, eventExceptions, eventReminders } from "./db/schema.ts";
 import type { Events } from "./events.ts";
 import { expandOccurrences, type EventException, type EventRecord, type Occurrence, type OccurrenceFields } from "./occurrences.ts";
+import { formats, t } from "./i18n.ts";
 import type { User } from "./sessions.ts";
 import { DAY_MS, formatDate, startOfDateIn, wallTime } from "./time.ts";
 
@@ -139,6 +140,8 @@ export interface DueReminder {
   startsAt: Date;
   /** The User's zone. */
   timeZone: string;
+  /** The User's locale (null: unknown), for the text's dates. */
+  locale: string | null;
 }
 
 interface CandidateRow extends Record<string, unknown> {
@@ -157,6 +160,7 @@ interface CandidateRow extends Record<string, unknown> {
   sub: string;
   role: string;
   user_zone: string | null;
+  user_locale: string | null;
   minutes: number[] | string;
 }
 
@@ -187,7 +191,7 @@ export async function dueReminders(db: NodePgDatabase, from: Date, to: Date): Pr
         and not exists (select 1 from members m where m.calendar_id = e.calendar_id and m.sub = g.sub)
     )
     select e.id, e.calendar_id, e.title, e.all_day, e.starts_at, e.ends_at, e.time_zone, e.end_time_zone,
-           e.location, e.show_as, e.visibility, e.rrule, m.sub, m.role, u.time_zone as user_zone,
+           e.location, e.show_as, e.visibility, e.rrule, m.sub, m.role, u.time_zone as user_zone, u.locale as user_locale,
            coalesce(r.minutes, p.default_reminders) as minutes
     from events e
     join readers m on m.event_id = e.id
@@ -252,7 +256,7 @@ export async function dueReminders(db: NodePgDatabase, from: Date, to: Date): Pr
         const dueAt = new Date(startsAt.getTime() - minutes * 60_000);
         if (dueAt <= from || dueAt > to) continue;
         const named = (occurrence.originalStart ?? occurrence.start).toISOString();
-        due.push({ key: `reminder:${row.id}:${named}:${row.sub}:${minutes}`, sub: row.sub, dueAt, minutes, occurrence, startsAt, timeZone: zone });
+        due.push({ key: `reminder:${row.id}:${named}:${row.sub}:${minutes}`, sub: row.sub, dueAt, minutes, occurrence, startsAt, timeZone: zone, locale: row.user_locale });
       }
     }
   }
@@ -263,19 +267,21 @@ export async function dueReminders(db: NodePgDatabase, from: Date, to: Date): Pr
 export function reminderMessage(due: DueReminder, appUrl: string) {
   const o = due.occurrence;
   const day = formatDate(new Date(wallTime(due.startsAt, due.timeZone)));
-  const date = new Intl.DateTimeFormat("en-GB", { timeZone: due.timeZone, weekday: "short", day: "numeric", month: "short" });
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: due.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  const when = o.allDay ? `${date.format(due.startsAt)}, all day` : `${date.format(o.start)}, ${time.format(o.start)} – ${time.format(o.end)}`;
+  const f = formats(due.locale);
+  const zone = due.timeZone;
+  const when = o.allDay
+    ? t("time.allDayShort", { date: f.shortDate(due.startsAt, zone) })
+    : t("time.range", { date: f.shortDate(o.start, zone), start: f.time(o.start, zone), end: f.time(o.end, zone) });
   return {
     type: "reminder",
-    title: o.title || "(No title)",
-    body: o.location ? `${when} · ${o.location}` : when,
+    title: o.title || t("common.untitled"),
+    body: o.location ? t("time.withPlace", { when, where: o.location }) : when,
     url: `${appUrl}/?view=day&date=${day}`,
     tag: due.key,
     eventId: o.eventId,
     ...(o.originalStart ? { occurrence: o.originalStart.toISOString() } : {}),
     start: due.startsAt.toISOString(),
-    // For a page to say when in its own words (`body` is English, for the push).
+    // For a page to say when in its own words (`body` is for the push).
     end: (o.allDay ? startOfDateIn(o.end, due.timeZone) : o.end).toISOString(),
     allDay: o.allDay,
     location: o.location,
