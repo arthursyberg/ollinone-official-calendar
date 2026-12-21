@@ -113,6 +113,12 @@ function slotStarts(page: Page): string[] {
   return [...page.body.matchAll(/[?&]amp;start=([^&"]+)|[?&]start=([^&"]+)/g)].map((m) => decodeURIComponent(m[1] ?? m[2]!));
 }
 
+/** Waits for the `n`th message to `address` (1-based). */
+async function mailTo(address: string, n = 1): Promise<Mail> {
+  await expect.poll(() => smtp.to(address).length, { timeout: 10_000 }).toBeGreaterThanOrEqual(n);
+  return smtp.to(address)[n - 1]!;
+}
+
 /** A page's HTML with the entities `html` escapes turned back into text. */
 function text(page: { body: string }): string {
   return page.body.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -419,4 +425,216 @@ test("a booking page reveals nothing of the events behind it, and only calendars
   // Once Ben stops sharing, his calendar no longer counts.
   await api(ben, "DELETE", `/calendars/${bens}/shares/${ana.sub}`);
   expect(slotStarts(await booker().get(page.url)).filter((s) => s.startsWith("2026-06-17"))).toHaveLength(5);
+});
+
+test("slots are shown in the time zone the booker picks", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+
+  const inNewYork = await booker().get(`${page.url}?tz=America/New_York&from=2026-06-17`);
+
+  expect(slotStarts(inNewYork).filter((s) => s.startsWith("2026-06-17"))[0]).toBe("2026-06-17T07:00:00.000Z");
+  // 09:00 in Prague is 03:00 in New York.
+  expect(text(inNewYork)).toMatch(/Wednesday, June 17, 2026<\/h3>\s*<ul class="slots">\s*<li><a [^>]*>03:00</);
+  expect(inNewYork.body).toContain('<option value="America/New_York" selected');
+  const form = await booker().get(`${slotLink(page, "2026-06-17T07:00:00.000Z")}&tz=America/New_York`);
+  expect(text(form)).toContain("Wednesday, June 17, 2026, 03:00 – 04:00 (America/New_York)");
+  const done = await booker().post(page.url, { start: "2026-06-17T07:00:00.000Z", duration: "60", name: "Zoe", tz: "America/New_York" });
+  expect(text(done)).toContain("03:00 – 04:00 (America/New_York)");
+});
+
+test("windows follow the page's wall clock across a daylight-saving change", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  calendar.clock.set("2026-10-22T09:00:00Z");
+  const page = await createPage(ana, { minimumNotice: 0 });
+
+  const starts = slotStarts(await booker().get(page.url));
+
+  // Prague is UTC+2 until Sunday 25 October, then UTC+1: 09:00 there moves by an hour in UTC.
+  expect(starts.filter((s) => s.startsWith("2026-10-23"))[0]).toBe("2026-10-23T07:00:00.000Z");
+  expect(starts.filter((s) => s.startsWith("2026-10-26"))[0]).toBe("2026-10-26T08:00:00.000Z");
+});
+
+test("with mail set up, a booker may give an email and gets a confirmation with a cancel link", async () => {
+  await start({ mail: true });
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  expect((await booker().get(slotLink(page, "2026-06-16T07:00:00Z"))).body).toContain('name="email"');
+
+  const done = await book(page, "2026-06-16T07:00:00Z", { email: "Zoe@Example.org" });
+
+  const mail = await mailTo("zoe@example.org");
+  expect(mail.subject).toBe("Booked: An hour with Ana");
+  expect(mail.text).toContain("Tuesday, June 16, 2026, 09:00 – 10:00 (Europe/Prague)");
+  expect(mail.text).toContain(done.url);
+  expect((await bookingsOf(ana))[0]!.email).toBe("zoe@example.org");
+
+  await booker().post(`${done.url}/cancel`);
+  expect((await mailTo("zoe@example.org", 2)).subject).toBe("Cancelled: An hour with Ana");
+
+  // Without an email, nothing is sent; a malformed one is refused.
+  await book(page, "2026-06-17T07:00:00Z");
+  const bad = await booker().post(page.url, { start: "2026-06-18T07:00:00Z", duration: "60", name: "Yan", email: "yan@" });
+  expect(bad.status).toBe(400);
+  expect(text(bad)).toContain("Please enter a valid email address");
+  expect(smtp.messages).toHaveLength(2);
+});
+
+test("approve-first with mail: the booker is emailed the request and then the answer", async () => {
+  await start({ mail: true });
+  const ana = await signedIn("ana");
+  const page = await createPage(ana, { requiresApproval: true });
+  await book(page, "2026-06-16T07:00:00Z", { email: "zoe@example.org" });
+  await book(page, "2026-06-17T07:00:00Z", { email: "yan@example.org", name: "Yan" });
+  expect((await mailTo("zoe@example.org")).subject).toBe("Requested: An hour with Ana");
+  const [zoe, yan] = await bookingsOf(ana);
+
+  await api(ana, "POST", `/bookings/${zoe!.id}/approve`, {});
+  await api(ana, "POST", `/bookings/${yan!.id}/decline`, {});
+
+  expect((await mailTo("zoe@example.org", 2)).subject).toBe("Confirmed: An hour with Ana");
+  const declined = await mailTo("yan@example.org", 2);
+  expect(declined.subject).toBe("Declined: An hour with Ana");
+  expect(declined.text).not.toContain("/booking/");
+});
+
+test("without mail, an email sent anyway is dropped and nothing is mailed", async () => {
+  await start({ mail: false });
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+
+  await book(page, "2026-06-16T07:00:00Z", { email: "zoe@example.org" });
+
+  expect((await bookingsOf(ana))[0]!.email).toBeNull();
+  expect(smtp.messages).toEqual([]);
+});
+
+test("the owner gets a push for each new booking, request and cancellation", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const device = calendar.push.subscribe();
+  expect((await api(ana, "POST", "/devices", { ...device, name: "laptop" })).status).toBe(201);
+  const pushes = () => calendar.push.received.filter((p) => p.endpoint === device.endpoint && p.payload.type === "booking").map((p) => p.payload.title);
+  const page = await createPage(ana);
+  const approval = await createPage(ana, { title: "Ask first", requiresApproval: true });
+
+  const done = await book(page, "2026-06-16T07:00:00Z");
+  await expect.poll(pushes, { timeout: 10_000 }).toEqual(["New booking: An hour with Ana"]);
+  await book(approval, "2026-06-17T07:00:00Z");
+  await expect.poll(pushes, { timeout: 10_000 }).toHaveLength(2);
+  await booker().post(`${done.url}/cancel`);
+
+  await expect.poll(pushes, { timeout: 10_000 }).toEqual(["New booking: An hour with Ana", "Booking request: Ask first", "Booking cancelled: An hour with Ana"]);
+  const first = calendar.push.received.find((p) => p.payload.title === "New booking: An hour with Ana")!.payload;
+  expect(first.body).toBe("Zoe Booker, Jun 16, 2026, 9:00 AM");
+  expect(first.url).toBe("https://calendar.hub.test/?date=2026-06-16");
+});
+
+test("the owner's browsers hear when a booking comes in", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana, { requiresApproval: true });
+  const stream = await ana.browser.events(`${calendar.config.appUrl}/api/updates`);
+  expect(await stream.nextOf("ready")).not.toBeNull();
+
+  await book(page, "2026-06-16T07:00:00Z");
+
+  expect(await stream.nextOf("change", 10_000)).not.toBeNull();
+  stream.close();
+});
+
+const TEN_MINUTES = 10 * 60 * 1000;
+
+test("a booking page is rate limited per IP: 100 requests in ten minutes, guessing included", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  const from = (ip: string) => ({ headers: { "cf-connecting-ip": ip } });
+
+  for (let i = 0; i < 100; i++) {
+    const res = await booker().get(`${calendar.config.appUrl}/book/guess${i}`, from("192.0.2.1"));
+    expect(res.status, `request ${i + 1}`).toBe(404);
+  }
+  const limited = await booker().get(page.url, from("192.0.2.1"));
+  expect(limited.status).toBe(429);
+  expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+  expect(limited.body).not.toContain("An hour with Ana");
+  expect((await booker().get(`${calendar.config.appUrl}/booking/guess`, from("192.0.2.1"))).status).toBe(429);
+  expect((await booker().get(page.url, from("192.0.2.2"))).status).toBe(200);
+
+  calendar.clock.advance(TEN_MINUTES);
+  expect((await booker().get(page.url, from("192.0.2.1"))).status).toBe(200);
+});
+
+test("a booking page takes at most 20 bookings in ten minutes, from anywhere", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana, { durations: [15], windows: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start: "00:00", end: "24:00" })) });
+  const starts = slotStarts(await booker().get(page.url));
+
+  for (let i = 0; i < 20; i++) {
+    const res = await booker().post(page.url, { start: starts[i]!, duration: "15", name: `Bot ${i}` }, { headers: { "cf-connecting-ip": `198.51.100.${i}` } });
+    expect(res.status, `booking ${i + 1}`).toBe(200);
+  }
+  const limited = await booker().post(page.url, { start: starts[20]!, duration: "15", name: "Bot 21" }, { headers: { "cf-connecting-ip": "203.0.113.9" } });
+  expect(limited.status).toBe(429);
+  // Looking still works.
+  expect((await booker().get(page.url, { headers: { "cf-connecting-ip": "203.0.113.9" } })).status).toBe(200);
+  expect(await bookingsOf(ana)).toHaveLength(20);
+});
+
+test("public booking pages are not cached, indexed, framed or referred", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  const done = await book(page, "2026-06-16T07:00:00Z");
+
+  for (const res of [await booker().get(page.url), await booker().get(slotLink(page, "2026-06-17T07:00:00Z")), await booker().get(done.url)]) {
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("x-robots-tag")).toBe("noindex");
+    expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  }
+});
+
+test("User Deletion erases the User's booking pages and bookings", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana, { requiresApproval: true });
+  const done = await book(page, "2026-06-16T07:00:00Z");
+
+  hub.deleteUser(ana.sub);
+  expect((await hub.sendNotice(calendar, { type: "user.deleted", subject: ana.sub })).status).toBe(204);
+
+  expect((await booker().get(page.url)).status).toBe(404);
+  expect((await booker().get(done.url)).status).toBe(404);
+  // Signing in again as a restored User finds nothing left.
+  hub.restoreUser(ana.sub, "ana");
+  const again = { ...ana, browser: calendar.browser() };
+  await signIn(calendar, hub, again.browser, "ana");
+  expect(JSON.parse((await api(again, "GET", "/booking-pages")).body)).toEqual({ bookingPages: [] });
+  expect(await bookingsOf(again)).toEqual([]);
+});
+
+test("User Deletion of an owner with confirmed bookings succeeds", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  const done = await book(page, "2026-06-16T07:00:00Z");
+
+  hub.deleteUser(ana.sub);
+  expect((await hub.sendNotice(calendar, { type: "user.deleted", subject: ana.sub })).status).toBe(204);
+
+  expect((await booker().get(done.url)).status).toBe(404);
+});
+
+test("the booking API needs a session and JSON", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  expect((await booker().json("GET", `${calendar.config.appUrl}/api/booking-pages`)).status).toBe(401);
+  const form = await ana.browser.post(`${calendar.config.appUrl}/api/booking-pages/${page.id}/reset-link`, {}, { follow: false });
+  expect(form.status).toBe(400);
 });

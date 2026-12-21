@@ -67,9 +67,8 @@ export function bookRoutes(deps: { bookingPages: BookingPages; clock: Clock; mai
   }
 
   const pageLimits = limit(byPage, (c) => (c.req.method === "POST" ? bookingsByPage : null));
-  routes.use("/book/:token", pageLimits);
+  // `/:token/*` also matches `/:token` itself, so each request counts once.
   routes.use("/book/:token/*", pageLimits);
-  routes.use("/booking/:token", limit(byBooking));
   routes.use("/booking/:token/*", limit(byBooking));
 
   /** The zone to show times in: `tz` if it's one, else the page's. */
