@@ -68,6 +68,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [repeatTouched, setRepeatTouched] = useState(false);
   /** Usernames to invite when a new event is saved. */
   const [pendingGuests, setPendingGuests] = useState<string[]>(draft?.guests ?? []);
+  const [pendingEmails, setPendingEmails] = useState<string[]>(draft?.emailGuests ?? []);
   const [permissions, setPermissions] = useState<GuestPermissions>(initial?.guestPermissions ?? { seeGuests: true, invite: true, modify: false });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -112,7 +113,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
         visibility,
         rrule,
         ...(guestMode ? {} : { guestPermissions: permissions }),
-        ...(initial ? {} : { guests: pendingGuests }),
+        ...(initial ? {} : { guests: pendingGuests, emailGuests: pendingEmails }),
       });
     } catch (err) {
       setError(err instanceof ApiError && err.code === "invalid_event" ? t("eventDialog.invalid") : t("dialog.saveFailed"));
@@ -249,6 +250,8 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
           event={initial}
           pending={pendingGuests}
           onPendingChange={setPendingGuests}
+          pendingEmails={pendingEmails}
+          onPendingEmailsChange={setPendingEmails}
           canInvite={!guestMode || permissions.invite}
           manage={!guestMode}
           onEventMoved={onEventMoved}
