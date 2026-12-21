@@ -151,3 +151,272 @@ test("a booking page offers only free slots in its windows, after the notice and
   expect(starts.filter((s) => s.startsWith("2026-06-20") || s.startsWith("2026-06-21"))).toEqual([]);
   expect(starts.filter((s) => s.startsWith("2026-06-22"))).toEqual(["2026-06-22T07:00:00.000Z", "2026-06-22T07:30:00.000Z", "2026-06-22T08:00:00.000Z", "2026-06-22T08:30:00.000Z"]);
 });
+
+function slotLink(page: BookingPageJson, start: string, duration = 60): string {
+  return `${page.url}/slot?duration=${duration}&start=${encodeURIComponent(start)}`;
+}
+
+/** Books `start` as a booker would: opens the slot's form, then sends it. */
+async function book(page: BookingPageJson, start: string, fields: Record<string, string> = {}, who: Browser = booker()): Promise<Page> {
+  const form = await who.get(slotLink(page, start));
+  expect(form.status, form.body).toBe(200);
+  return who.post(page.url, { start, duration: "60", name: "Zoe Booker", ...fields });
+}
+
+async function occurrences(person: Person) {
+  const res = await api(person, "GET", "/occurrences?start=2026-06-15T00:00:00Z&end=2026-06-29T00:00:00Z&timeZone=Europe/Prague");
+  return (JSON.parse(res.body) as { occurrences: { title: string; start: string; end: string; calendarId: string }[] }).occurrences;
+}
+
+async function bookingsOf(person: Person): Promise<BookingJson[]> {
+  return (JSON.parse((await api(person, "GET", "/bookings")).body) as { bookings: BookingJson[] }).bookings;
+}
+
+test("a booker books a slot without signing in: it lands on the owner's calendar and is no longer offered", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+
+  const done = await book(page, "2026-06-16T07:00:00Z", { note: "About the garden" });
+
+  expect(done.status).toBe(200);
+  expect(done.url).toMatch(/^https:\/\/calendar\.hub\.test\/booking\/[A-Za-z0-9_-]{43}$/);
+  expect(text(done)).toContain("Booked.");
+  expect(text(done)).toContain("Tuesday, June 16, 2026, 09:00 – 10:00 (Europe/Prague)");
+  // No email field without mail.
+  expect((await booker().get(slotLink(page, "2026-06-16T09:00:00Z"))).body).not.toContain('name="email"');
+
+  const [event] = (await occurrences(ana)).filter((o) => o.title.includes("Zoe Booker"));
+  expect(event).toMatchObject({ title: "Zoe Booker (An hour with Ana)", start: "2026-06-16T07:00:00.000Z", end: "2026-06-16T08:00:00.000Z", calendarId: await defaultCalendar(ana) });
+  expect(await bookingsOf(ana)).toEqual([
+    expect.objectContaining({ pageTitle: "An hour with Ana", name: "Zoe Booker", note: "About the garden", status: "confirmed", email: null, start: "2026-06-16T07:00:00.000Z" }),
+  ]);
+  const starts = slotStarts(await booker().get(page.url));
+  expect(starts).not.toContain("2026-06-16T07:00:00.000Z");
+  expect(starts).not.toContain("2026-06-16T07:30:00.000Z");
+  expect(starts).toContain("2026-06-16T08:00:00.000Z");
+
+  // The same slot again: taken.
+  const again = await booker().post(page.url, { start: "2026-06-16T07:00:00Z", duration: "60", name: "Yan" });
+  expect(again.status).toBe(409);
+  expect(text(again)).toContain("isn't available any more");
+});
+
+test("two bookers sending the same slot at once: one gets it", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+
+  const results = await Promise.all(
+    ["Zoe", "Yan", "Xia"].map((name) => booker().post(page.url, { start: "2026-06-16T07:00:00Z", duration: "60", name })),
+  );
+
+  expect(results.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  expect(await bookingsOf(ana)).toHaveLength(1);
+});
+
+test("a booker can't book a time that isn't offered, nor without a name", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+
+  for (const start of ["2026-06-16T07:15:00Z", "2026-06-15T10:00:00Z", "2026-06-20T07:00:00Z", "2026-06-30T07:00:00Z", "nonsense"]) {
+    const res = await booker().post(page.url, { start, duration: "60", name: "Zoe" });
+    expect(res.status, start).toBeGreaterThanOrEqual(400);
+  }
+  expect((await booker().post(page.url, { start: "2026-06-16T07:00:00Z", duration: "45", name: "Zoe" })).status).toBe(400);
+  const nameless = await booker().post(page.url, { start: "2026-06-16T07:00:00Z", duration: "60", name: "  " });
+  expect(nameless.status).toBe(400);
+  expect(text(nameless)).toContain("Please enter your name.");
+  expect(await bookingsOf(ana)).toEqual([]);
+});
+
+test("a booker cancels through their link: the event goes and the slot is offered again", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  const done = await book(page, "2026-06-16T07:00:00Z");
+
+  const cancelled = await booker().post(`${done.url}/cancel`);
+
+  expect(cancelled.status).toBe(200);
+  expect(cancelled.url).toBe(done.url);
+  expect(text(cancelled)).toContain("This booking is cancelled.");
+  expect(cancelled.body).not.toContain("Cancel booking");
+  expect((await occurrences(ana)).filter((o) => o.title.includes("Zoe"))).toEqual([]);
+  expect(await bookingsOf(ana)).toEqual([]);
+  expect(slotStarts(await booker().get(page.url))).toContain("2026-06-16T07:00:00.000Z");
+});
+
+test("a booking can't be cancelled by its booker once it has begun", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  const done = await book(page, "2026-06-16T07:00:00Z");
+  expect(done.body).toContain("Cancel booking");
+
+  calendar.clock.set("2026-06-16T07:10:00Z");
+
+  expect(done.body).toContain("Cancel booking");
+  expect((await booker().get(done.url)).body).not.toContain("Cancel booking");
+  expect(text(await booker().post(`${done.url}/cancel`))).toContain("Booked.");
+});
+
+test("the owner deleting a booking's event cancels the booking", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+  const done = await book(page, "2026-06-16T07:00:00Z");
+  const [booking] = await bookingsOf(ana);
+
+  expect((await api(ana, "DELETE", `/events/${booking!.eventId}`)).status).toBe(204);
+
+  expect(text(await booker().get(done.url))).toContain("This booking is cancelled.");
+  expect(await bookingsOf(ana)).toEqual([]);
+});
+
+test("approve-first: a booking waits, holds its slot, and becomes an event only once approved", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana, { requiresApproval: true });
+
+  const first = await book(page, "2026-06-16T07:00:00Z");
+  const second = await book(page, "2026-06-17T07:00:00Z", { name: "Yan" });
+
+  expect(text(first)).toContain("Waiting for confirmation");
+  expect((await occurrences(ana)).filter((o) => o.title.includes("(An hour with Ana)"))).toEqual([]);
+  expect(slotStarts(await booker().get(page.url))).not.toContain("2026-06-16T07:00:00.000Z");
+  const pending = await bookingsOf(ana);
+  expect(pending.map((b) => [b.name, b.status])).toEqual([
+    ["Zoe Booker", "pending"],
+    ["Yan", "pending"],
+  ]);
+
+  const approved = await api(ana, "POST", `/bookings/${pending[0]!.id}/approve`, {});
+  expect(approved.status).toBe(200);
+  expect(JSON.parse(approved.body)).toMatchObject({ status: "confirmed", eventId: expect.any(String) });
+  const declined = await api(ana, "POST", `/bookings/${pending[1]!.id}/decline`, {});
+  expect(JSON.parse(declined.body)).toMatchObject({ status: "declined", eventId: null });
+  expect((await api(ana, "POST", `/bookings/${pending[1]!.id}/approve`, {})).status).toBe(409);
+
+  expect((await occurrences(ana)).filter((o) => o.title.includes("(An hour with Ana)")).map((o) => o.title)).toEqual(["Zoe Booker (An hour with Ana)"]);
+  expect(text(await booker().get(first.url))).toContain("Booked.");
+  expect(text(await booker().get(second.url))).toContain("This request was declined.");
+  expect(slotStarts(await booker().get(page.url))).toContain("2026-06-17T07:00:00.000Z");
+});
+
+test("only the owner sees and decides their bookings", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const page = await createPage(ana, { requiresApproval: true });
+  await book(page, "2026-06-16T07:00:00Z");
+  const [booking] = await bookingsOf(ana);
+
+  expect(await bookingsOf(ben)).toEqual([]);
+  expect((await api(ben, "POST", `/bookings/${booking!.id}/approve`, {})).status).toBe(404);
+  expect((await api(ben, "GET", `/booking-pages/${page.id}`)).status).toBe(404);
+  expect((await api(ben, "PATCH", `/booking-pages/${page.id}`, { enabled: false })).status).toBe(404);
+  expect((await api(ben, "DELETE", `/booking-pages/${page.id}`)).status).toBe(404);
+  expect(JSON.parse((await api(ben, "GET", "/booking-pages")).body)).toEqual({ bookingPages: [] });
+});
+
+test("turning a page off, resetting its link and deleting it each stop bookings", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana);
+
+  const off = await api(ana, "PATCH", `/booking-pages/${page.id}`, { enabled: false });
+  expect(JSON.parse(off.body)).toMatchObject({ enabled: false });
+  expect((await booker().get(page.url)).status).toBe(404);
+  expect((await booker().post(page.url, { start: "2026-06-16T07:00:00Z", duration: "60", name: "Zoe" })).status).toBe(404);
+  await api(ana, "PATCH", `/booking-pages/${page.id}`, { enabled: true });
+  expect((await booker().get(page.url)).status).toBe(200);
+
+  const reset = JSON.parse((await api(ana, "POST", `/booking-pages/${page.id}/reset-link`, {})).body) as BookingPageJson;
+  expect(reset.url).not.toBe(page.url);
+  expect((await booker().get(page.url)).status).toBe(404);
+  expect((await booker().get(reset.url)).status).toBe(200);
+  expect(JSON.parse((await api(ana, "GET", `/booking-pages/${page.id}`)).body).url).toBe(reset.url);
+
+  expect((await api(ana, "DELETE", `/booking-pages/${page.id}`)).status).toBe(204);
+  expect((await booker().get(reset.url)).status).toBe(404);
+  expect(JSON.parse((await api(ana, "GET", "/booking-pages")).body)).toEqual({ bookingPages: [] });
+});
+
+test("buffers keep slots away from busy time on both sides", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  // Tuesday 10:30–11:00 Prague.
+  await createEvent(ana, { start: "2026-06-16T08:30:00Z", end: "2026-06-16T09:00:00Z" });
+  const page = await createPage(ana, { durations: [30], bufferBefore: 30, bufferAfter: 15 });
+
+  const tuesday = slotStarts(await booker().get(`${page.url}?duration=30`)).filter((s) => s.startsWith("2026-06-16"));
+
+  // 09:00 and 09:30 Prague end with 15 minutes to spare before 10:30; from
+  // 10:00 on, a slot or its buffers touch the event, until 11:30 (30
+  // minutes after it ends).
+  expect(tuesday).toEqual(["2026-06-16T07:00:00.000Z", "2026-06-16T07:30:00.000Z", "2026-06-16T09:30:00.000Z"]);
+});
+
+test("a page offers each of its durations; a page can't be made with nonsense", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const page = await createPage(ana, { durations: [30, 90] });
+  const shown = await booker().get(page.url);
+  expect(text(shown)).toContain("30 minutes");
+  expect(text(shown)).toContain("1 h 30 min");
+  const wednesday = (duration: number) =>
+    booker()
+      .get(`${page.url}?duration=${duration}&from=2026-06-17`)
+      .then((p) => slotStarts(p).filter((s) => s.startsWith("2026-06-17")));
+  expect(await wednesday(90)).toEqual(["2026-06-17T07:00:00.000Z", "2026-06-17T07:30:00.000Z", "2026-06-17T08:00:00.000Z", "2026-06-17T08:30:00.000Z"]);
+  expect(await wednesday(30)).toHaveLength(6);
+
+  const base = { title: "x", durations: [30], windows: WEEKDAYS_9_TO_12, horizonDays: 7 };
+  for (const bad of [
+    { ...base, title: "" },
+    { ...base, durations: [] },
+    { ...base, durations: [2] },
+    { ...base, windows: [{ day: 7, start: "09:00", end: "10:00" }] },
+    { ...base, windows: [{ day: 1, start: "10:00", end: "09:00" }] },
+    { ...base, windows: [{ day: 1, start: "9:00", end: "10:00" }] },
+    { ...base, horizonDays: 0 },
+    { ...base, timeZone: "Mars/Olympus" },
+    { ...base, minimumNotice: -5 },
+    { ...base, calendarIds: ["00000000-0000-4000-8000-000000000000"] },
+    { durations: [30], windows: WEEKDAYS_9_TO_12, horizonDays: 7 },
+  ]) {
+    const res = await api(ana, "POST", "/booking-pages", bad);
+    expect(res.status, JSON.stringify(bad)).toBe(400);
+  }
+});
+
+test("a booking page reveals nothing of the events behind it, and only calendars the owner may use count", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const bensRes = await api(ben, "POST", "/calendars", { name: "Ben's", color: "#123456" });
+  const bens = (JSON.parse(bensRes.body) as { id: string }).id;
+  await createEvent(ana, { title: "Secret dentist", visibility: "private", location: "Clinic", start: "2026-06-16T07:00:00Z", end: "2026-06-16T08:00:00Z" });
+  // Wednesday morning is busy in Ben's calendar.
+  await createEvent(ben, { calendarId: bens, start: "2026-06-17T07:00:00Z", end: "2026-06-17T10:00:00Z" });
+
+  // Ben's calendar isn't shared with Ana: she can't use it, to check or to land in.
+  expect((await api(ana, "POST", "/booking-pages", { title: "x", durations: [30], windows: WEEKDAYS_9_TO_12, horizonDays: 7, calendarIds: [bens] })).status).toBe(400);
+  await api(ben, "POST", `/calendars/${bens}/shares`, { username: "ana", role: "freebusy" });
+  expect((await api(ana, "POST", "/booking-pages", { title: "x", durations: [30], windows: WEEKDAYS_9_TO_12, horizonDays: 7, calendarId: bens })).status).toBe(400);
+  const page = await createPage(ana, { calendarIds: [await defaultCalendar(ana), bens] });
+
+  const shown = await booker().get(page.url);
+  expect(text(shown)).not.toContain("Secret");
+  expect(text(shown)).not.toContain("Clinic");
+  expect(text(shown)).not.toContain("Busy thing");
+  const starts = slotStarts(shown);
+  expect(starts).not.toContain("2026-06-16T07:00:00.000Z");
+  expect(starts.filter((s) => s.startsWith("2026-06-17"))).toEqual([]);
+
+  // Once Ben stops sharing, his calendar no longer counts.
+  await api(ben, "DELETE", `/calendars/${bens}/shares/${ana.sub}`);
+  expect(slotStarts(await booker().get(page.url)).filter((s) => s.startsWith("2026-06-17"))).toHaveLength(5);
+});
