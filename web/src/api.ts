@@ -396,7 +396,18 @@ export const api = {
   /** Registers this browser's push subscription (`PushSubscription.toJSON()`). */
   addDevice: (subscription: PushSubscriptionJSON, name: string) => call<Device>("POST", "/devices", { ...subscription, name }),
   removeDevice: (id: string) => call<void>("DELETE", `/devices/${encodeURIComponent(id)}`),
+  notificationPreferences: () => call<NotificationPreferences>("GET", "/notification-preferences"),
+  updateNotificationPreferences: (changes: Partial<NotificationPreferences>) =>
+    call<NotificationPreferences>("PATCH", "/notification-preferences", changes),
 };
+
+/** Which kinds of notification the User gets. */
+export interface NotificationPreferences {
+  reminders: boolean;
+  invitations: boolean;
+  changes: boolean;
+  answers: boolean;
+}
 
 export interface EventReminders {
   reminders: number[];
