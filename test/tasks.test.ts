@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, signedIn } from "./harness/people.ts";
 
 // Tasks through the JSON API: create, list by due date, complete, edit, delete.
 
@@ -21,17 +22,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function signedIn(username: string): Promise<{ sub: string; browser: Browser }> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 type Task = Record<string, unknown> & { id: string };
 
 async function create(browser: Browser, task: Record<string, unknown>): Promise<Task> {
@@ -47,7 +37,7 @@ async function list(browser: Browser, query = ""): Promise<Task[]> {
 }
 
 test("a task can be created with only a title, and is listed as open", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   const task = await create(browser, { title: "Buy milk" });
 
@@ -64,7 +54,7 @@ test("a task can be created with only a title, and is listed as open", async () 
 });
 
 test("tasks due in a range are listed by due date and time, and undated tasks only in the full list", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const call = await create(browser, { title: "Call the bank", dueDate: "2026-06-16", dueTime: "14:30" });
   const report = await create(browser, { title: "Send report", dueDate: "2026-06-16" });
   const later = await create(browser, { title: "Renew passport", dueDate: "2026-07-01" });
@@ -77,7 +67,7 @@ test("tasks due in a range are listed by due date and time, and undated tasks on
 });
 
 test("a task is ticked off and reopened", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const task = await create(browser, { title: "Buy milk", dueDate: "2026-06-16" });
 
   const done = JSON.parse((await api(browser, "PATCH", `/tasks/${task.id}`, { completed: true })).body);
@@ -89,7 +79,7 @@ test("a task is ticked off and reopened", async () => {
 });
 
 test("a task is edited and deleted; clearing its date clears its time", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const task = await create(browser, { title: "Call", dueDate: "2026-06-16", dueTime: "09:00" });
 
   const res = await api(browser, "PATCH", `/tasks/${task.id}`, { title: "Call mum", notes: "Birthday", dueDate: null });
@@ -102,7 +92,7 @@ test("a task is edited and deleted; clearing its date clears its time", async ()
 });
 
 test("bad task input is refused and changes nothing", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const task = await create(browser, { title: "Buy milk", dueDate: "2026-06-16" });
 
   for (const body of [{ dueTime: "09:00" }, { dueDate: "2026-02-30" }, { dueDate: "16/06/2026" }, { title: 5 }]) {
@@ -116,8 +106,8 @@ test("bad task input is refused and changes nothing", async () => {
 });
 
 test("a User can't see, change or delete someone else's tasks", async () => {
-  const { browser: ana } = await signedIn("ana");
-  const { browser: ben } = await signedIn("ben");
+  const { browser: ana } = await signedIn(calendar, hub, "ana");
+  const { browser: ben } = await signedIn(calendar, hub, "ben");
   const task = await create(ana, { title: "Secret plan", dueDate: "2026-06-16" });
 
   expect(await list(ben)).toEqual([]);
@@ -132,7 +122,7 @@ test("tasks need a session", async () => {
 });
 
 test("User Deletion erases the User's tasks", async () => {
-  const { sub, browser } = await signedIn("ana");
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
   await create(browser, { title: "Buy milk", dueDate: "2026-06-16" });
   await create(browser, { title: "Learn Czech" });
 

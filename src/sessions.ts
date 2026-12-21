@@ -19,14 +19,21 @@ import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
  * keeps the session for the next try.
  */
 export interface Sessions {
-  /** Starts a session for a User who just signed in; returns the cookie value. */
-  create(tokens: HubTokens): Promise<string>;
+  /**
+   * Starts a session for a User who just signed in; returns the cookie
+   * value. `locale` (their browser's, null: unknown) becomes the User's for
+   * dates in pushes; an unknown one keeps what was there.
+   */
+  create(tokens: HubTokens, locale?: string | null): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
-  /** The session's latest ID token, for the Hub's end-session. */
-  lastIdToken(cookie: string | undefined): Promise<string | null>;
-  /** Ends a session. */
-  end(cookie: string | undefined): Promise<void>;
+  /**
+   * Sign-out: ends every session of the cookie's User, in every browser
+   * (their next request needs sign-in, and with no session left no more
+   * pushes go to their devices). Answers this session's latest ID token,
+   * for the Hub's end-session; null for no or an unknown session.
+   */
+  endEverywhere(cookie: string | undefined): Promise<string | null>;
   /**
    * Erases the User (User Deletion), in one transaction: their People record,
    * every session, settings, tasks, and their unshared calendars with all
@@ -50,21 +57,36 @@ export interface User {
   timeZone: string;
 }
 
-/** `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`). */
-export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn, defaultTimeZone: string): Sessions {
+/**
+ * `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`).
+ * `erasing` runs inside `eraseUser`'s transaction once shared calendars
+ * have passed on, before the rest goes (e.g. to email the outside guests
+ * of the events about to be deleted).
+ */
+export function createSessions(
+  db: NodePgDatabase,
+  clock: Clock,
+  hub: HubSignIn,
+  defaultTimeZone: string,
+  erasing?: (tx: NodePgDatabase, sub: string) => Promise<void>,
+): Sessions {
   return {
-    async create(tokens) {
+    async create(tokens, locale = null) {
       const now = clock.now();
       const cookie = randomBytes(32).toString("base64url");
       await db.transaction(async (tx) => {
         await tx
           .insert(users)
-          .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, createdAt: now })
+          .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, locale, createdAt: now })
           .onConflictDoUpdate({
             target: users.sub,
             // A User from before time zones gets the default now; anyone
             // else keeps theirs.
-            set: { username: tokens.username, timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})` },
+            set: {
+              username: tokens.username,
+              timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})`,
+              locale: sql`coalesce(${locale}, ${users.locale})`,
+            },
           });
         await tx.insert(sessions).values({
           id: sessionId(cookie),
@@ -123,23 +145,18 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
       });
     },
 
-    async lastIdToken(cookie) {
+    async endEverywhere(cookie) {
       if (!cookie) return null;
-      const [found] = await db
-        .select({ idToken: sessions.idToken })
-        .from(sessions)
-        .where(eq(sessions.id, sessionId(cookie)));
-      return found?.idToken ?? null;
-    },
-
-    async end(cookie) {
-      if (!cookie) return;
-      await db.delete(sessions).where(eq(sessions.id, sessionId(cookie)));
+      const [ended] = await db.delete(sessions).where(eq(sessions.id, sessionId(cookie))).returning({ sub: sessions.sub, idToken: sessions.idToken });
+      if (!ended) return null;
+      await db.delete(sessions).where(eq(sessions.sub, ended.sub));
+      return ended.idToken;
     },
 
     async eraseUser(sub) {
       await db.transaction(async (tx) => {
         await passOnSharedCalendars(tx, sub);
+        await erasing?.(tx, sub);
         // Sessions, settings, preferences, shares with them and their
         // remaining (unshared) calendars with all events go with the User
         // (ON DELETE CASCADE); events they made elsewhere lose `created_by`.

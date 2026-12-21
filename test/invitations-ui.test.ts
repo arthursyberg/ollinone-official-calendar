@@ -1,11 +1,10 @@
 import type { Browser as Chromium, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, eventCreator, signedIn, type Person } from "./harness/people.ts";
 
 // Invitations, in a real browser.
 
@@ -36,40 +35,14 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  sub: string;
-  browser: Browser;
-}
-
 interface EventJson {
   id: string;
   start: string;
   guests: { username: string; response: string; proposal: { start: string; end: string } | null }[];
 }
 
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  await browser.json("PATCH", `${calendar.config.appUrl}/api/me`, { timeZone: ZONE });
-  return { sub, browser };
-}
 
-async function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function createEvent(person: Person, fields: Record<string, unknown> = {}) {
-  const res = await api(person, "POST", "/events", {
-    title: "Planning",
-    start: "2026-06-16T10:00:00+02:00",
-    end: "2026-06-16T11:00:00+02:00",
-    timeZone: ZONE,
-    ...fields,
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as EventJson;
-}
+const createEvent = eventCreator<EventJson>({ title: "Planning", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE });
 
 async function event(person: Person, id: string): Promise<EventJson> {
   return JSON.parse((await api(person, "GET", `/events/${id}`)).body);
@@ -84,8 +57,8 @@ async function openWeek(person: Person): Promise<Page> {
 }
 
 test("the organizer invites a guest from the event dialog; the guest sees it unanswered and answers", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   const planning = await createEvent(ana);
 
   const anas = await openWeek(ana);
@@ -112,8 +85,8 @@ test("the organizer invites a guest from the event dialog; the guest sees it una
 });
 
 test("a guest declines and removes the event from their calendar", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   await createEvent(ana, { guests: ["ben"] });
 
   const bens = await openWeek(ben);
@@ -126,8 +99,8 @@ test("a guest declines and removes the event from their calendar", async () => {
 });
 
 test("a guest proposes a new time and the organizer accepts it", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   const planning = await createEvent(ana, { guests: ["ben"] });
 
   const bens = await openWeek(ben);
@@ -153,8 +126,8 @@ test("a guest proposes a new time and the organizer accepts it", async () => {
 });
 
 test("the organizer sets what guests may do; a guest allowed to change the event edits it", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   const planning = await createEvent(ana, { guests: ["ben"] });
 
   const anas = await openWeek(ana);

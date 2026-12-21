@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { createEvent } from "./harness/people.ts";
 
 // The installable PWA and its offline copy, in a real browser.
 
@@ -83,9 +84,9 @@ test("Calendar is installable", async () => {
 });
 
 test("recently viewed ranges stay readable offline", async () => {
-  await createEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
-  await createEvent("Retro", "2026-06-24T15:00:00+02:00", "2026-06-24T16:00:00+02:00");
-  await createEvent("Unseen", "2026-09-09T10:00:00+02:00", "2026-09-09T11:00:00+02:00");
+  await newEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
+  await newEvent("Retro", "2026-06-24T15:00:00+02:00", "2026-06-24T16:00:00+02:00");
+  await newEvent("Unseen", "2026-09-09T10:00:00+02:00", "2026-09-09T11:00:00+02:00");
   await open("view=week&date=2026-06-15");
   await controlled();
   await open("view=week&date=2026-06-15");
@@ -182,7 +183,7 @@ test("a session the Hub ends wipes the offline copy when Calendar is opened agai
 
 /** Ana has seen a week with an event online, so it's in the offline copy. */
 async function seenOnline() {
-  await createEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
+  await newEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
   await open("view=week&date=2026-06-15");
   await controlled();
   await open("view=week&date=2026-06-15");
@@ -216,9 +217,8 @@ async function savedCopiesFrom(url: string): Promise<string[]> {
   return savedCopies();
 }
 
-async function createEvent(title: string, start: string, end: string) {
-  const res = await ana.json("POST", `${calendar.config.appUrl}/api/events`, { title, start, end, timeZone: ZONE });
-  expect(res.status).toBe(201);
+async function newEvent(title: string, start: string, end: string) {
+  await createEvent(ana, { title, start, end, timeZone: ZONE });
 }
 
 /** Every request to Calendar fails from now on, as without a connection. */

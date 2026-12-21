@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, signedIn, type Who } from "./harness/people.ts";
 
 // Moving an event to another calendar and duplicating it, through the API.
 
@@ -32,35 +31,24 @@ const standUp = {
   visibility: "private",
 };
 
-async function signedIn(username: string): Promise<Browser> {
-  hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return browser;
-}
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function create(browser: Browser, event: Record<string, unknown> = standUp) {
+async function create(browser: Who, event: Record<string, unknown> = standUp) {
   const res = await api(browser, "POST", "/events", event);
   expect(res.status).toBe(201);
   return JSON.parse(res.body) as Record<string, unknown> & { id: string; calendarId: string };
 }
 
-async function newCalendar(browser: Browser, name: string): Promise<string> {
+async function newCalendar(browser: Who, name: string): Promise<string> {
   const res = await api(browser, "POST", "/calendars", { name });
   expect(res.status).toBe(201);
   return JSON.parse(res.body).id;
 }
 
-async function read(browser: Browser, id: string) {
+async function read(browser: Who, id: string) {
   return JSON.parse((await api(browser, "GET", `/events/${id}`)).body);
 }
 
 test("an event moves to another of the User's calendars, keeping everything else", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const event = await create(ana);
   const work = await newCalendar(ana, "Work");
 
@@ -72,8 +60,8 @@ test("an event moves to another of the User's calendars, keeping everything else
 });
 
 test("an event can't be moved to a calendar the User can't edit, and stays where it was", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const event = await create(ana);
   const bens = await newCalendar(ben, "Ben's");
 
@@ -86,8 +74,8 @@ test("an event can't be moved to a calendar the User can't edit, and stays where
 });
 
 test("another User can't move a User's event into their own calendar", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const event = await create(ana);
   const bens = await newCalendar(ben, "Ben's");
 
@@ -95,13 +83,13 @@ test("another User can't move a User's event into their own calendar", async () 
   expect(await read(ana, event.id)).toEqual(event);
 });
 
-async function share(owner: Browser, calendarId: string, username: string, role: string) {
+async function share(owner: Who, calendarId: string, username: string, role: string) {
   expect((await api(owner, "POST", `/calendars/${calendarId}/shares`, { username, role })).status).toBe(200);
 }
 
 test("an editor of a shared calendar can move their event into it and back out", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const team = await newCalendar(ana, "Team");
   await share(ana, team, "ben", "editor");
   const event = await create(ben);
@@ -117,8 +105,8 @@ test("an editor of a shared calendar can move their event into it and back out",
 });
 
 test("a viewer can neither move their event into the calendar nor move its events out", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const team = await newCalendar(ana, "Team");
   await share(ana, team, "ben", "viewer");
   const bens = await create(ben);
@@ -131,8 +119,8 @@ test("a viewer can neither move their event into the calendar nor move its event
 });
 
 test("a viewer can't duplicate an event into a calendar they only view", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const team = await newCalendar(ana, "Team");
   await share(ana, team, "ben", "viewer");
   const event = await create(ana, { ...standUp, visibility: "default", calendarId: team });
@@ -141,7 +129,7 @@ test("a viewer can't duplicate an event into a calendar they only view", async (
 });
 
 test("duplicating an event makes a separate copy in the same calendar", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const work = await newCalendar(ana, "Work");
   const event = await create(ana, { ...standUp, calendarId: work });
 
@@ -159,8 +147,8 @@ test("duplicating an event makes a separate copy in the same calendar", async ()
 });
 
 test("only an event the User can see can be duplicated", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const event = await create(ana);
 
   expect((await api(ben, "POST", `/events/${event.id}/duplicate`, {})).status).toBe(404);
@@ -168,7 +156,7 @@ test("only an event the User can see can be duplicated", async () => {
 });
 
 test("a duplicate request must be JSON, which keeps cross-site forms out", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const event = await create(ana);
 
   expect((await api(ana, "POST", `/events/${event.id}/duplicate`)).status).toBe(400);

@@ -1,11 +1,9 @@
 import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parseCalendarChanges, parseNewCalendar, type Calendars } from "../calendars.ts";
-import { jsonBody } from "./events.ts";
+import { isRefusal, jsonBody, refuse } from "./http.ts";
 
 const INVALID = { error: "invalid_calendar" } as const;
-const NOT_FOUND = { error: "not_found" } as const;
-const FORBIDDEN = { error: "forbidden" } as const;
 
 /**
  * `/api/calendars`: the calendars the signed-in User can see, their own
@@ -50,15 +48,13 @@ export function calendarRoutes(deps: { calendars: Calendars }): Hono<AuthEnv> {
     const parsed = parseCalendarChanges(await jsonBody(c));
     if (!parsed.ok) return c.json(INVALID, 400);
     const updated = await calendars.update(c.get("user"), c.req.param("id"), parsed.value);
-    if (updated === "not-found") return c.json(NOT_FOUND, 404);
-    if (updated === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(updated)) return refuse(c, updated);
     return c.json(updated);
   });
 
   routes.delete("/:id", async (c) => {
     const result = await calendars.remove(c.get("user"), c.req.param("id"));
-    if (result === "not-found") return c.json(NOT_FOUND, 404);
-    if (result === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(result)) return refuse(c, result);
     if (result === "default") return c.json({ error: "default_calendar" }, 409);
     return c.body(null, 204);
   });

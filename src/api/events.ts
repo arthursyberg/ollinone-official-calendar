@@ -4,13 +4,12 @@ import { parseEventChanges, parseNewEvent, SCOPES, type Events, type OccurrenceT
 import type { Guest } from "../guests.ts";
 import { canonicalTimeZone, formatDate, parseDate, parseInstant } from "../time.ts";
 import { guestJson } from "./invitations.ts";
+import { NOT_FOUND, isObject, isRefusal, jsonBody, refuse } from "./http.ts";
 
 /** The longest range one occurrence query may cover (a year view plus padding). */
 const MAX_RANGE_MS = 450 * 24 * 60 * 60 * 1000;
 
-const NOT_FOUND = { error: "not_found" } as const;
 const INVALID = { error: "invalid_event" } as const;
-const FORBIDDEN = { error: "forbidden" } as const;
 const INVALID_SCOPE = { error: "invalid_scope" } as const;
 
 /**
@@ -89,8 +88,7 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
     const parsed = parseNewEvent(await jsonBody(c));
     if (!parsed.ok) return c.json(INVALID, 400);
     const created = await events.create(c.get("user"), parsed.value);
-    if (created === "not-found") return c.json(NOT_FOUND, 404);
-    if (created === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(created)) return refuse(c, created);
     if (created === "unknown-user") return c.json({ error: "unknown_user" }, 404);
     return c.json(withTimes(created), 201);
   });
@@ -110,8 +108,7 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
     const parsed = parseEventChanges(await jsonBody(c));
     if (!parsed.ok) return c.json(INVALID, 400);
     const updated = await events.update(c.get("user"), c.req.param("id"), parsed.value, target);
-    if (updated === "not-found") return c.json(NOT_FOUND, 404);
-    if (updated === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(updated)) return refuse(c, updated);
     if (updated === "invalid") return c.json(INVALID, 400);
     return c.json(withTimes(updated));
   });
@@ -119,8 +116,7 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
   routes.post("/events/:id/duplicate", async (c) => {
     if (!isObject(await jsonBody(c))) return c.json({ error: "invalid_request" }, 400);
     const copy = await events.duplicate(c.get("user"), c.req.param("id"));
-    if (copy === "not-found") return c.json(NOT_FOUND, 404);
-    if (copy === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(copy)) return refuse(c, copy);
     if (copy === "unknown-user") return c.json(NOT_FOUND, 404);
     return c.json(withTimes(copy), 201);
   });
@@ -130,8 +126,7 @@ export function eventRoutes(deps: { events: Events }): Hono<AuthEnv> {
     if (target === "invalid") return c.json(INVALID_SCOPE, 400);
     if (target === "not-found") return c.json(NOT_FOUND, 404);
     const removed = await events.remove(c.get("user"), c.req.param("id"), target);
-    if (removed === "not-found") return c.json(NOT_FOUND, 404);
-    if (removed === "forbidden") return c.json(FORBIDDEN, 403);
+    if (isRefusal(removed)) return refuse(c, removed);
     return c.body(null, 204);
   });
 
@@ -164,19 +159,3 @@ export function withTimes<T extends { allDay: boolean; start: Date; end: Date; g
   };
 }
 
-/**
- * The request's JSON body, or undefined. Only `application/json` is read,
- * which a cross-site form can't send without a CORS preflight.
- */
-export async function jsonBody(c: Context): Promise<unknown> {
-  if (!c.req.header("content-type")?.toLowerCase().startsWith("application/json")) return undefined;
-  try {
-    return await c.req.json();
-  } catch {
-    return undefined;
-  }
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}

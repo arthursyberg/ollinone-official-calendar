@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, eventCreator } from "./harness/people.ts";
 
 // Direct editing in a real browser: drag to move and resize, duplicate,
 // move to another calendar, undo.
@@ -64,25 +65,17 @@ interface EventJson {
   location: string;
 }
 
-async function api(method: string, path: string, body?: unknown) {
-  return ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function createEvent(event: Record<string, unknown>): Promise<EventJson> {
-  const res = await api("POST", "/events", { timeZone: ZONE, ...event });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body);
-}
+const createEvent = eventCreator<EventJson>({ timeZone: ZONE });
 
 async function readEvent(id: string): Promise<EventJson | null> {
-  const res = await api("GET", `/events/${id}`);
+  const res = await api(ana, "GET", `/events/${id}`);
   return res.status === 200 ? JSON.parse(res.body) : null;
 }
 
 /** The week's events, by title. */
 async function week(): Promise<EventJson[]> {
   const range = new URLSearchParams({ start: "2026-06-15T00:00:00+02:00", end: "2026-06-22T00:00:00+02:00", timeZone: ZONE });
-  const res = await api("GET", `/occurrences?${range}`);
+  const res = await api(ana, "GET", `/occurrences?${range}`);
   const occurrences = JSON.parse(res.body).occurrences as (EventJson & { eventId: string })[];
   return occurrences.map(({ eventId, ...o }) => ({ ...o, id: eventId })).sort((a, b) => a.title.localeCompare(b.title));
 }
@@ -131,7 +124,7 @@ async function dragEvent(title: string, grabbedAt: { date: string; time: string 
 }
 
 test("dragging an event in the week view moves it to another day and time, keeping its length", async () => {
-  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
   await openWeek();
   await eventBlock("Review").waitFor();
 
@@ -156,7 +149,7 @@ async function dragBottomEdge(title: string, to: { date: string; time: string })
 }
 
 test("dragging an event's bottom edge in the week view changes when it ends", async () => {
-  const { id } = await createEvent({ title: "Workshop", start: "2026-06-17T09:00:00+02:00", end: "2026-06-17T10:00:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Workshop", start: "2026-06-17T09:00:00+02:00", end: "2026-06-17T10:00:00+02:00" });
   await openWeek();
   await eventBlock("Workshop").waitFor();
 
@@ -167,7 +160,7 @@ test("dragging an event's bottom edge in the week view changes when it ends", as
 });
 
 test("an event can't be resized to end before it starts: it keeps 15 minutes", async () => {
-  const { id } = await createEvent({ title: "Workshop", start: "2026-06-17T09:00:00+02:00", end: "2026-06-17T10:00:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Workshop", start: "2026-06-17T09:00:00+02:00", end: "2026-06-17T10:00:00+02:00" });
   await openWeek();
   await eventBlock("Workshop").waitFor();
 
@@ -178,7 +171,7 @@ test("an event can't be resized to end before it starts: it keeps 15 minutes", a
 });
 
 test("in the day view, dragging moves an event to another time and its edge resizes it", async () => {
-  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
   await page.goto(`${calendar.config.appUrl}/?view=day&date=2026-06-16`);
   await eventBlock("Review").waitFor();
 
@@ -192,7 +185,7 @@ test("in the day view, dragging moves an event to another time and its edge resi
 });
 
 test("in the month view, dragging an event to another day moves it there at the same times", async () => {
-  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
   await page.goto(`${calendar.config.appUrl}/?view=month&date=2026-06-16`);
   const chip = eventBlock("Review");
   await chip.waitFor();
@@ -241,7 +234,7 @@ test("events in a calendar the User only views can't be dragged", async () => {
 });
 
 test("clicking an event still opens it", async () => {
-  await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
+  await createEvent(ana, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
   await openWeek();
 
   await eventBlock("Review").click();
@@ -250,7 +243,7 @@ test("clicking an event still opens it", async () => {
 });
 
 test("Duplicate in the event dialog makes a copy and opens it", async () => {
-  await createEvent({ title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await createEvent(ana, { title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
   await eventBlock("Stand-up").click();
 
@@ -269,7 +262,7 @@ test("Duplicate in the event dialog makes a copy and opens it", async () => {
 });
 
 test("undo removes a duplicate", async () => {
-  await createEvent({ title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await createEvent(ana, { title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
   await eventBlock("Stand-up").click();
   const dialog = page.getByRole("dialog", { name: "Edit event" });
@@ -283,8 +276,8 @@ test("undo removes a duplicate", async () => {
 });
 
 test("the event dialog moves an event to another calendar, and undo moves it back", async () => {
-  const work = JSON.parse((await api("POST", "/calendars", { name: "Work", color: "#0b8043" })).body) as { id: string };
-  const { id, calendarId: personal } = await createEvent({ title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  const work = JSON.parse((await api(ana, "POST", "/calendars", { name: "Work", color: "#0b8043" })).body) as { id: string };
+  const { id, calendarId: personal } = await createEvent(ana, { title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
   await eventBlock("Stand-up").click();
   const dialog = page.getByRole("dialog", { name: "Edit event" });
@@ -303,7 +296,7 @@ test("the event dialog moves an event to another calendar, and undo moves it bac
 });
 
 test("a new event can be put in a chosen calendar", async () => {
-  const work = JSON.parse((await api("POST", "/calendars", { name: "Work" })).body) as { id: string };
+  const work = JSON.parse((await api(ana, "POST", "/calendars", { name: "Work" })).body) as { id: string };
   await openWeek();
   await page.mouse.click(await centerX("2026-06-16"), (await yAt("2026-06-16", "10:00")) + 5);
   const dialog = page.getByRole("dialog", { name: "New event" });
@@ -320,7 +313,7 @@ function undoButton(): Locator {
 }
 
 test("undo puts a dragged event back", async () => {
-  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:30:00+02:00" });
   await openWeek();
   await eventBlock("Review").waitFor();
   await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-18", time: "13:15" });
@@ -348,7 +341,7 @@ test("undo removes an event just created", async () => {
 });
 
 test("undo reverts an edit made in the dialog", async () => {
-  const { id } = await createEvent({ title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
   await eventBlock("Stand-up").click();
   const dialog = page.getByRole("dialog", { name: "Edit event" });
@@ -365,7 +358,7 @@ test("undo reverts an edit made in the dialog", async () => {
 });
 
 test("undo brings back a deleted event", async () => {
-  await createEvent({ title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await createEvent(ana, { title: "Stand-up", location: "Room 1", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
   await eventBlock("Stand-up").click();
   await page.getByRole("dialog", { name: "Edit event" }).getByRole("button", { name: "Delete" }).click();
@@ -381,7 +374,7 @@ test("undo brings back a deleted event", async () => {
 });
 
 test("Ctrl+Z undoes the last change, and only the last one", async () => {
-  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
   await openWeek();
   await eventBlock("Review").waitFor();
   await dragEvent("Review", { date: "2026-06-16", time: "10:00" }, { date: "2026-06-16", time: "12:00" });

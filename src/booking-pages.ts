@@ -7,6 +7,7 @@ import { bookingPages, bookings, events, notificationJobs, users } from "./db/sc
 import { busyBlocks, eventRecords, mergeIntervals, type Interval } from "./free-busy.ts";
 import type { Mail, OutgoingMail } from "./mail.ts";
 import { describeTime, normalizeEmail } from "./outside-guests.ts";
+import { formats, t, type MessageKey } from "./i18n.ts";
 import type { User } from "./sessions.ts";
 import { canonicalTimeZone, DAY_MS, instantAt, wallTime } from "./time.ts";
 
@@ -56,6 +57,13 @@ export interface BookingPages {
   bookingByToken(token: string): Promise<BookerView | null>;
   /** The booker cancels; null for no such link, "too-late" once it has begun or isn't active. */
   cancel(token: string): Promise<BookerView | "too-late" | null>;
+  /**
+   * The event is about to be deleted by its owner (in `tx`): a confirmed
+   * booking it came from is cancelled and its booker emailed, when they
+   * gave an email. (Deletions that don't come through here, a calendar
+   * or the User going, cancel the booking by trigger without email.)
+   */
+  eventDeleting(tx: NodePgDatabase, eventId: string): Promise<void>;
 }
 
 export interface Window {
@@ -102,7 +110,6 @@ export interface Booking {
   end: Date;
   name: string;
   email: string | null;
-  note: string;
   status: BookingStatus;
   eventId: string | null;
 }
@@ -126,7 +133,8 @@ export interface BookingRequest {
   durationMinutes: number;
   name: string;
   email: string | null;
-  note: string;
+  /** The booker's browser locale (null: unknown), for the emails' times. */
+  locale: string | null;
 }
 
 export interface BookerView {
@@ -151,7 +159,6 @@ export const LIMITS = {
   horizonDays: 365,
   calendars: 50,
   name: 200,
-  note: 2000,
 };
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$|^24:00$/;
@@ -341,7 +348,6 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
       end: row.endsAt,
       name: row.name,
       email: row.email,
-      note: row.note,
       status: row.status as BookingStatus,
       eventId: row.eventId,
     };
@@ -435,14 +441,13 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
     const calendarId = await targetOf(owner, row);
     if (!calendarId) return null;
     const now = clock.now();
-    const lines = [`Booked through "${row.title}".`];
-    if (booking.email) lines.push(`Email: ${booking.email}`);
-    if (booking.note) lines.push("", booking.note);
+    const lines = [t("booking.eventBookedThrough", { title: row.title })];
+    if (booking.email) lines.push(t("booking.eventEmail", { email: booking.email }));
     const [event] = await tx
       .insert(events)
       .values({
         calendarId,
-        title: `${booking.name} (${row.title})`,
+        title: t("booking.eventTitle", { name: booking.name, title: row.title }),
         startsAt: booking.startsAt,
         endsAt: booking.endsAt,
         timeZone: row.timeZone,
@@ -456,39 +461,54 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
     return event!.id;
   }
 
-  type MailKind = "confirmed" | "requested" | "approved" | "declined" | "cancelled";
+  type MailKind = "confirmed" | "requested" | "approved" | "declined" | "cancelled" | "ownerCancelled";
 
-  function bookerMail(row: PageRow, booking: BookingRow, kind: MailKind): OutgoingMail[] {
+  const SUBJECTS: Record<MailKind, MessageKey> = {
+    confirmed: "bookingMail.confirmedSubject",
+    requested: "bookingMail.requestedSubject",
+    approved: "bookingMail.approvedSubject",
+    declined: "bookingMail.declinedSubject",
+    cancelled: "bookingMail.cancelledSubject",
+    ownerCancelled: "bookingMail.cancelledSubject",
+  };
+  const OPENINGS: Record<MailKind, MessageKey> = {
+    confirmed: "bookingMail.confirmed",
+    requested: "bookingMail.requested",
+    approved: "bookingMail.approved",
+    declined: "bookingMail.declined",
+    cancelled: "bookingMail.cancelled",
+    ownerCancelled: "bookingMail.ownerCancelled",
+  };
+
+  /**
+   * An email to the booker (none without their email), times in the
+   * booker's locale from when they booked. `owner`: the page owner's
+   * username, for "ownerCancelled".
+   */
+  function bookerMail(row: PageRow, booking: BookingRow, kind: MailKind, owner?: string): OutgoingMail[] {
     if (!booking.email) return [];
-    const title = oneLine(row.title);
-    const subjects: Record<MailKind, string> = {
-      confirmed: `Booked: ${title}`,
-      requested: `Requested: ${title}`,
-      approved: `Confirmed: ${title}`,
-      declined: `Declined: ${title}`,
-      cancelled: `Cancelled: ${title}`,
-    };
-    const openings: Record<MailKind, string> = {
-      confirmed: `Your booking of ${row.title} is confirmed.`,
-      requested: `Your request to book ${row.title} has been sent. You'll get another email once it's confirmed or declined.`,
-      approved: `Your booking of ${row.title} is confirmed.`,
-      declined: `Your request to book ${row.title} was declined.`,
-      cancelled: `Your booking of ${row.title} is cancelled.`,
-    };
-    const when = describeTime({ allDay: false, start: booking.startsAt, end: booking.endsAt, timeZone: row.timeZone, endTimeZone: row.timeZone });
-    const lines = [openings[kind], "", `When: ${when}`, `Name: ${booking.name}`];
-    if (kind === "confirmed" || kind === "requested" || kind === "approved") lines.push("", "To see or cancel your booking (no account needed):", bookingUrl(booking.token));
-    return [{ to: booking.email, subject: subjects[kind], text: `${lines.join("\n")}\n` }];
+    const opening = t(OPENINGS[kind], { title: row.title, owner: owner ?? t("bookingMail.theHost") });
+    const when = describeTime({ allDay: false, start: booking.startsAt, end: booking.endsAt, timeZone: row.timeZone, endTimeZone: row.timeZone }, formats(booking.locale));
+    const lines = [opening, "", t("bookingMail.when", { when }), t("bookingMail.name", { name: booking.name })];
+    if (kind === "confirmed" || kind === "requested" || kind === "approved") lines.push("", t("bookingMail.link"), bookingUrl(booking.token));
+    return [{ to: booking.email, subject: t(SUBJECTS[kind], { title: oneLine(row.title) }), text: `${lines.join("\n")}\n` }];
   }
 
-  /** A push to the page's owner. */
+  /** A push to the page's owner, the time in their zone and locale. */
   async function tellOwner(tx: NodePgDatabase, row: PageRow, booking: BookingRow, kind: "booked" | "requested" | "cancelled") {
     const owner = await ownerOf(row.ownerSub);
     if (!owner) return;
-    const time = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: owner.timeZone }).format(booking.startsAt);
-    const titles = { booked: `New booking: ${row.title}`, requested: `Booking request: ${row.title}`, cancelled: `Booking cancelled: ${row.title}` };
+    const [{ locale } = { locale: null }] = await tx.select({ locale: users.locale }).from(users).where(eq(users.sub, owner.sub));
+    const time = formats(locale).dateTime(booking.startsAt, owner.timeZone);
+    const titles = { booked: "booking.pushBooked", requested: "booking.pushRequested", cancelled: "booking.pushCancelled" } as const;
     const date = new Date(wallTime(booking.startsAt, owner.timeZone)).toISOString().slice(0, 10);
-    const payload = { type: "booking", title: oneLine(titles[kind]), body: `${oneLine(booking.name)}, ${time}`, url: `${appUrl}/?date=${date}`, tag: `booking:${booking.id}` };
+    const payload = {
+      type: "booking",
+      title: oneLine(t(titles[kind], { title: row.title })),
+      body: t("booking.pushBody", { name: oneLine(booking.name), time }),
+      url: `${appUrl}/?date=${date}`,
+      tag: `booking:${booking.id}`,
+    };
     await tx
       .insert(notificationJobs)
       .values({ sub: owner.sub, key: `booking:${booking.id}:${kind}`, dueAt: clock.now(), payload })
@@ -636,7 +656,7 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
             endsAt: new Date(input.start.getTime() + durationMs),
             name: input.name,
             email: mail.enabled ? input.email : null,
-            note: input.note,
+            locale: input.locale,
             status: row.requiresApproval ? "pending" : "confirmed",
             createdAt: clock.now(),
           })
@@ -674,6 +694,20 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
       };
     },
 
+    async eventDeleting(tx, eventId) {
+      const [found] = await tx
+        .select({ booking: bookings, page: bookingPages })
+        .from(bookings)
+        .innerJoin(bookingPages, eq(bookings.pageId, bookingPages.id))
+        .where(and(eq(bookings.eventId, eventId), eq(bookings.status, "confirmed")))
+        .for("update", { of: bookings });
+      if (!found) return;
+      // The BEFORE DELETE trigger would cancel it too; here the booker is told.
+      const [updated] = await tx.update(bookings).set({ status: "cancelled" }).where(eq(bookings.id, found.booking.id)).returning();
+      const owner = await ownerOf(found.page.ownerSub);
+      await mail.enqueue(tx, bookerMail(found.page, updated!, "ownerCancelled", owner?.username));
+    },
+
     async cancel(token) {
       if (!TOKEN.test(token)) return null;
       const result = await db.transaction(async (tx) => {
@@ -700,7 +734,12 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
 }
 
 /** Reads the fields a booker sends; null if they're not usable. */
-export function parseBookingRequest(form: Record<string, unknown>, durations: readonly number[], mailOn: boolean): BookingRequest | "invalid-name" | "invalid-email" | null {
+export function parseBookingRequest(
+  form: Record<string, unknown>,
+  durations: readonly number[],
+  mailOn: boolean,
+  locale: string | null = null,
+): BookingRequest | "invalid-name" | "invalid-email" | null {
   const start = typeof form.start === "string" ? new Date(form.start) : null;
   const duration = Number(form.duration);
   if (!start || Number.isNaN(start.getTime()) || !durations.includes(duration)) return null;
@@ -711,6 +750,5 @@ export function parseBookingRequest(form: Record<string, unknown>, durations: re
     email = normalizeEmail(form.email);
     if (!email) return "invalid-email";
   }
-  const note = typeof form.note === "string" ? form.note.slice(0, LIMITS.note) : "";
-  return { start, durationMinutes: duration, name, email, note };
+  return { start, durationMinutes: duration, name, email, locale };
 }
