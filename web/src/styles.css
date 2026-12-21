@@ -1295,6 +1295,27 @@ button.link {
   gap: 8px;
 }
 
+/* Out of office and focus time (#21): a solid edge on the left, so they read differently from meetings. */
+[data-kind="outOfOffice"].event,
+[data-kind="outOfOffice"].all-day-event,
+[data-kind="focusTime"].event,
+[data-kind="focusTime"].all-day-event {
+  box-shadow: inset 4px 0 0 rgb(0 0 0 / 0.35);
+}
+
+[data-kind="outOfOffice"].chip,
+[data-kind="outOfOffice"].agenda-event,
+[data-kind="focusTime"].chip,
+[data-kind="focusTime"].agenda-event {
+  font-weight: 600;
+}
+
+.guest-message {
+  flex-basis: 100%;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
 /* Booking pages (BookingList in the sidebar, BookingPageDialog). */
 .booking-list li {
   justify-content: space-between;
@@ -1370,23 +1391,4 @@ button.link {
 
 .booking-dialog .booking-link {
   align-items: flex-end;
-/* Out of office and focus time (#21): a solid edge on the left, so they read differently from meetings. */
-[data-kind="outOfOffice"].event,
-[data-kind="outOfOffice"].all-day-event,
-[data-kind="focusTime"].event,
-[data-kind="focusTime"].all-day-event {
-  box-shadow: inset 4px 0 0 rgb(0 0 0 / 0.35);
-}
-
-[data-kind="outOfOffice"].chip,
-[data-kind="outOfOffice"].agenda-event,
-[data-kind="focusTime"].chip,
-[data-kind="focusTime"].agenda-event {
-  font-weight: 600;
-}
-
-.guest-message {
-  flex-basis: 100%;
-  font-size: 12px;
-  opacity: 0.8;
 }
