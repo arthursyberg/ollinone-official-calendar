@@ -108,7 +108,7 @@ export function FindTimeDialog({ usernames, date: firstDate, minutes, onPick, on
                 </span>
               ))}
             </div>
-            <div className="find-time-body" ref={scroller}>
+            <div className="find-time-body" ref={scroller} tabIndex={0}>
               <div className="find-time-gutter" style={{ height }} aria-hidden>
                 {hours.map((h, i) => (
                   <span key={i} style={{ top: i * HOUR_PX }}>
