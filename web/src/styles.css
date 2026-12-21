@@ -1227,7 +1227,9 @@ button.link {
   border: none;
   background: none;
   padding: 0;
-  color: var(--accent);
+  /* The accent is too dark to read on the dark theme's background. */
+  color: inherit;
+  text-decoration: underline;
   cursor: pointer;
 }
 
