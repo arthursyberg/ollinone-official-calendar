@@ -25,7 +25,7 @@ const INVALID = { error: "invalid_booking_page" } as const;
  *   new `url`; the old link stops working. Bad input, or a calendar the
  *   User may not use: 400 `invalid_booking_page`.
  * - `GET /api/bookings` → `{ bookings: [{ id, pageId, pageTitle, start, end,
- *   name, email, note, status, eventId }] }`: pending and confirmed ones
+ *   name, email, status, eventId }] }`: pending and confirmed ones
  *   not yet ended, soonest first. `POST /api/bookings/:id/approve|decline`
  *   (body `{}`) a pending one (409 `not_pending` otherwise).
  */

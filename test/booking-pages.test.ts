@@ -5,7 +5,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startRecordingSmtpServer, type Mail, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
-import { api, defaultCalendar, eventCreator, signedIn, type Person } from "./harness/people.ts";
+import { api, defaultCalendar, eventCreator, ok, signedIn, type Person } from "./harness/people.ts";
 
 // Booking pages (#19): a User publishes a page with durations, weekly
 // availability windows, buffers, minimum notice and a horizon; anyone with
@@ -52,7 +52,6 @@ interface BookingJson {
   end: string;
   name: string;
   email: string | null;
-  note: string;
   status: string;
   eventId: string | null;
 }
@@ -145,7 +144,7 @@ async function book(page: BookingPageJson, start: string, fields: Record<string,
 
 async function occurrences(person: Person) {
   const res = await api(person, "GET", "/occurrences?start=2026-06-15T00:00:00Z&end=2026-06-29T00:00:00Z&timeZone=Europe/Prague");
-  return (JSON.parse(res.body) as { occurrences: { title: string; start: string; end: string; calendarId: string }[] }).occurrences;
+  return (JSON.parse(res.body) as { occurrences: { eventId: string; title: string; start: string; end: string; calendarId: string }[] }).occurrences;
 }
 
 async function bookingsOf(person: Person): Promise<BookingJson[]> {
@@ -157,6 +156,7 @@ test("a booker books a slot without signing in: it lands on the owner's calendar
   const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
   const page = await createPage(ana);
 
+  // A free-text note is extra personal data the spec doesn't ask for: ignored if sent.
   const done = await book(page, "2026-06-16T07:00:00Z", { note: "About the garden" });
 
   expect(done.status).toBe(200);
@@ -168,9 +168,11 @@ test("a booker books a slot without signing in: it lands on the owner's calendar
 
   const [event] = (await occurrences(ana)).filter((o) => o.title.includes("Zoe Booker"));
   expect(event).toMatchObject({ title: "Zoe Booker (An hour with Ana)", start: "2026-06-16T07:00:00.000Z", end: "2026-06-16T08:00:00.000Z", calendarId: await defaultCalendar(ana) });
-  expect(await bookingsOf(ana)).toEqual([
-    expect.objectContaining({ pageTitle: "An hour with Ana", name: "Zoe Booker", note: "About the garden", status: "confirmed", email: null, start: "2026-06-16T07:00:00.000Z" }),
-  ]);
+  const [booking] = await bookingsOf(ana);
+  expect(booking).toMatchObject({ pageTitle: "An hour with Ana", name: "Zoe Booker", status: "confirmed", email: null, start: "2026-06-16T07:00:00.000Z" });
+  expect(booking).not.toHaveProperty("note");
+  expect(JSON.stringify(await ok(ana, "GET", `/events/${event!.eventId}`))).not.toContain("garden");
+  expect((await booker().get(slotLink(page, "2026-06-16T09:30:00Z"))).body).not.toContain('name="note"');
   const starts = slotStarts(await booker().get(page.url));
   expect(starts).not.toContain("2026-06-16T07:00:00.000Z");
   expect(starts).not.toContain("2026-06-16T07:30:00.000Z");

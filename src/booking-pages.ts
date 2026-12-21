@@ -102,7 +102,6 @@ export interface Booking {
   end: Date;
   name: string;
   email: string | null;
-  note: string;
   status: BookingStatus;
   eventId: string | null;
 }
@@ -126,7 +125,6 @@ export interface BookingRequest {
   durationMinutes: number;
   name: string;
   email: string | null;
-  note: string;
 }
 
 export interface BookerView {
@@ -151,7 +149,6 @@ export const LIMITS = {
   horizonDays: 365,
   calendars: 50,
   name: 200,
-  note: 2000,
 };
 
 const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$|^24:00$/;
@@ -341,7 +338,6 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
       end: row.endsAt,
       name: row.name,
       email: row.email,
-      note: row.note,
       status: row.status as BookingStatus,
       eventId: row.eventId,
     };
@@ -437,7 +433,6 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
     const now = clock.now();
     const lines = [`Booked through "${row.title}".`];
     if (booking.email) lines.push(`Email: ${booking.email}`);
-    if (booking.note) lines.push("", booking.note);
     const [event] = await tx
       .insert(events)
       .values({
@@ -636,7 +631,6 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
             endsAt: new Date(input.start.getTime() + durationMs),
             name: input.name,
             email: mail.enabled ? input.email : null,
-            note: input.note,
             status: row.requiresApproval ? "pending" : "confirmed",
             createdAt: clock.now(),
           })
@@ -711,6 +705,5 @@ export function parseBookingRequest(form: Record<string, unknown>, durations: re
     email = normalizeEmail(form.email);
     if (!email) return "invalid-email";
   }
-  const note = typeof form.note === "string" ? form.note.slice(0, LIMITS.note) : "";
-  return { start, durationMinutes: duration, name, email, note };
+  return { start, durationMinutes: duration, name, email };
 }

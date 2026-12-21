@@ -464,7 +464,6 @@ export const bookings = pgTable(
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
     name: text("name").notNull(),
     email: text("email"),
-    note: text("note").notNull().default(""),
     status: text("status").notNull(),
     eventId: uuid("event_id").references(() => events.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),

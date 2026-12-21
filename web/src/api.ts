@@ -486,7 +486,6 @@ export interface Booking {
   end: string;
   name: string;
   email: string | null;
-  note: string;
   status: "pending" | "confirmed";
   eventId: string | null;
 }

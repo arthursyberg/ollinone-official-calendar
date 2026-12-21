@@ -16,7 +16,7 @@ import { canonicalTimeZone, DAY_MS, parseDate, startOfDateIn, wallTime } from ".
  *   page's title and description shows. Unknown and turned-off pages are
  *   the same 404.
  * - `GET /book/<token>/slot?duration=&start=&tz=`: the form for one slot
- *   (name; email only when mail is set up; a note).
+ *   (name; email only when mail is set up: nothing else is asked).
  * - `POST /book/<token>`: books it (an HTML form: no cookie is involved),
  *   303 to the booker's link `/booking/<token>`; 409 with the page again
  *   when the slot was taken meanwhile.
@@ -289,7 +289,6 @@ function formPage(input: {
               />
             </p>`
           : ""}
-        <p><label for="note">Anything to add? (optional)</label><br /><textarea id="note" name="note" maxlength="2000" rows="3">${value("note")}</textarea></p>
         <p><button class="primary">Book</button> <a href="${back}">Pick another time</a></p>
       </form>
     </main>`,
