@@ -154,6 +154,12 @@ export const en = {
   "guests.canModify": "Change the event",
   "guests.canInvite": "Invite others",
   "guests.canSeeGuests": "See the guest list",
+  "guests.inviteEmailLabel": "Invite by email",
+  "guests.inviteEmail": "Invite by email",
+  "guests.email": "name@example.org",
+  "guests.emailHint": "For people who aren't on this Hub: they get an email with a link to answer, no account needed.",
+  "guests.invalidEmail": "That doesn't look like an email address.",
+  "guests.tooManyEmail": "An event can have at most 100 guests invited by email.",
 
   // Settings dialog
   // Find a time

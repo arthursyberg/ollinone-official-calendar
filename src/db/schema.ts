@@ -229,6 +229,49 @@ export const eventGuests = pgTable(
 );
 
 /**
+ * Guests outside the Hub, invited by email (#18; only when the Admin set
+ * up SMTP). They answer through `/rsvp/<token>`: the token (256 random
+ * bits, base64url) is their only credential and reveals only this event.
+ * Kept in plain text so every change email can carry the link again.
+ * Emails are stored lower-cased; one row per address per event.
+ */
+export const eventEmailGuests = pgTable(
+  "event_email_guests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    token: text("token").notNull(),
+    response: text("response").notNull().default("needsAction"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("event_email_guests_token_idx").on(t.token), uniqueIndex("event_email_guests_event_email_idx").on(t.eventId, t.email)],
+);
+
+/**
+ * Email waiting to go out (the mail worker in `src/mail.ts` claims rows
+ * with `FOR UPDATE SKIP LOCKED`, sends, and deletes them; a failure waits
+ * until `next_attempt_at` and counts `attempts`). Written in the same
+ * transaction as the change it tells of, so a rolled-back change sends
+ * nothing.
+ */
+export const mailOutbox = pgTable(
+  "mail_outbox",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    to: text("to").notNull(),
+    subject: text("subject").notNull(),
+    text: text("text").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("mail_outbox_next_attempt_idx").on(t.nextAttemptAt)],
+);
+
+/**
  * How a User likes their views laid out. No row means the defaults (see
  * `src/settings.ts`). `weekStart` and `workingDays` count days as
  * JavaScript does: 0 is Sunday. Working hours are minutes since midnight,

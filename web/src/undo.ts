@@ -19,11 +19,12 @@ export interface Change {
 /**
  * The fields that put an event back as it was, calendar, rule, exceptions
  * and guest permissions included. Guests count only when a deleted event is
- * recreated: they are invited again, unanswered.
+ * recreated: they are invited again, unanswered (outside guests are
+ * emailed a new invitation).
  */
 function stored(event: CalendarEvent): EventInput {
-  const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, invitation: _invitation, guests, ...fields } = event;
-  return { ...fields, guests: guests.map((g) => g.username) };
+  const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, invitation: _invitation, guests, emailGuests, ...fields } = event;
+  return { ...fields, guests: guests.map((g) => g.username), emailGuests: (emailGuests ?? []).map((g) => g.email) };
 }
 
 export const undoable = {
