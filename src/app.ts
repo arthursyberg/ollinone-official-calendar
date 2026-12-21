@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type pg from "pg";
 import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
+import { freeBusyRoutes } from "./api/free-busy.ts";
 import { invitationRoutes } from "./api/invitations.ts";
 import { meRoutes } from "./api/me.ts";
 import { peopleRoutes } from "./api/people.ts";
@@ -16,6 +17,7 @@ import { createCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { createEvents } from "./events.ts";
+import { createFreeBusy } from "./free-busy.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { createInvitations } from "./invitations.ts";
 import { createLive } from "./live.ts";
@@ -114,6 +116,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events) }));
   app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
+  app.route("/api/free-busy", freeBusyRoutes({ freeBusy: createFreeBusy(db, deps.clock, settings) }));
   app.route("/api/tasks", taskRoutes({ tasks }));
   // Live updates (Server-Sent Events); see src/live.ts.
   app.get("/api/updates", (c) => live.stream(c, c.get("user"), c.get("session")));
