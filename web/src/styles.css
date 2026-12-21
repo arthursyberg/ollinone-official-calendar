@@ -1144,6 +1144,7 @@ button:disabled {
 .rsvp [aria-pressed="true"] {
   font-weight: 600;
   outline: 2px solid currentColor;
+}
 
 /* Quick add (QuickAdd.tsx): a field in the header with its preview below. */
 .quick-add {
