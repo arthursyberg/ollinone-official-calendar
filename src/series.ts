@@ -9,7 +9,13 @@ import { DAY_MS, formatDate, instantAt, wallTime } from "./time.ts";
  */
 
 /** An event as stored, without who created it. */
-export type Master = Omit<EventRecord, "exceptions"> & { description: string };
+export type Master = Omit<EventRecord, "exceptions"> & {
+  description: string;
+  /** Out of office (see `src/away.ts`): what invitations during it are declined with. */
+  declineMessage: string;
+  /** Focus time: whether it holds back the owner's pushes. */
+  silenceNotifications: boolean;
+};
 
 /** An event and the exceptions to its series. */
 export interface Stored {

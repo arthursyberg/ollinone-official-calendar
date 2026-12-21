@@ -160,7 +160,7 @@ test("a viewer reads events but can't create, change or delete them", async () =
   expect((await occurrences(ana.browser)).map((o) => o.title)).toEqual(["Review"]);
 });
 
-const BUSY_BLOCK = { eventId: "", title: "", location: "", busyOnly: true, showAs: "busy" };
+const BUSY_BLOCK = { eventId: "", title: "", location: "", busyOnly: true, showAs: "busy", kind: "event" };
 
 test("free/busy only shows busy blocks, without details and without events marked free", async () => {
   const ana = await signedIn("ana");

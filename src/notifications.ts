@@ -1,5 +1,6 @@
 import { asc, desc, eq, lte, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { focusSilences } from "./away.ts";
 import type { Clock } from "./clock.ts";
 import { notificationJobs, pushDevices, reminderSweep, sessions } from "./db/schema.ts";
 import type { HubSignIn } from "./hub-sign-in.ts";
@@ -134,6 +135,8 @@ export function startNotificationWorker(deps: NotificationWorkerDeps): void {
     const [session] = await tx.select({ id: sessions.id }).from(sessions).where(eq(sessions.sub, sub)).limit(1);
     if (!session) return;
     await tx.execute(sql`select pg_notify('calendar_alerts', ${JSON.stringify({ sub, alert: payload })})`);
+    // Focus time (#21) that silences notifications holds back pushes (not in-page alerts).
+    if (await focusSilences(tx, sub, clock.now())) return;
     const devices = await tx.select().from(pushDevices).where(eq(pushDevices.sub, sub));
     for (const device of devices) {
       const result = await deps.push.send(device, payload, PUSH_TTL_SECONDS);

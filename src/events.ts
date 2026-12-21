@@ -1,11 +1,13 @@
 import { and, eq, gt, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { EVENT_KINDS, type EventKind } from "./away.ts";
 import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { eventExceptions, events, users } from "./db/schema.ts";
 import {
   addGuests,
   copyGuestsToSplit,
+  hasGuests,
   DEFAULT_GUEST_PERMISSIONS,
   findUser,
   guestRow,
@@ -118,7 +120,7 @@ export interface NewEvent
 /** Changes to an event (see `Changes` in `src/series.ts`), and to what its guests may do. */
 export type EventChanges = Changes & { guestPermissions?: Partial<GuestPermissions> };
 
-const MAX = { title: 1000, location: 1000, description: 20_000 };
+const MAX = { title: 1000, location: 1000, description: 20_000, declineMessage: 2000 };
 
 type Parsed<T> = { ok: true; value: T } | { ok: false };
 
@@ -160,6 +162,18 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
   if (b.visibility !== undefined) {
     if (!VISIBILITIES.includes(b.visibility as never)) return { ok: false };
     changes.visibility = b.visibility as Event["visibility"];
+  }
+  if (b.kind !== undefined) {
+    if (!EVENT_KINDS.includes(b.kind as never)) return { ok: false };
+    changes.kind = b.kind as EventKind;
+  }
+  if (b.declineMessage !== undefined) {
+    if (typeof b.declineMessage !== "string" || b.declineMessage.length > MAX.declineMessage) return { ok: false };
+    changes.declineMessage = b.declineMessage;
+  }
+  if (b.silenceNotifications !== undefined) {
+    if (typeof b.silenceNotifications !== "boolean") return { ok: false };
+    changes.silenceNotifications = b.silenceNotifications;
   }
   if (b.rrule !== undefined) {
     const rule = b.rrule === null ? null : parseRule(b.rrule);
@@ -214,6 +228,9 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
   if (dates?.start !== allDay || dates?.end !== allDay || end <= start) return { ok: false };
   const guests = parseGuestNames((body as Record<string, unknown>).guests);
   if (!guests) return { ok: false };
+  // Out of office and focus time are the User's own: no guests, always busy.
+  const away = rest.kind !== undefined && rest.kind !== "event";
+  if (away && guests.length > 0) return { ok: false };
   return {
     ok: true,
     value: {
@@ -223,7 +240,11 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
       showAs: "busy",
       visibility: "default",
       rrule: null,
+      kind: "event",
+      declineMessage: "",
+      silenceNotifications: false,
       ...rest,
+      ...(away ? { showAs: "busy" as const } : {}),
       allDay,
       start,
       end,
@@ -267,6 +288,9 @@ function columns(event: Omit<Master, "id" | "calendarId">) {
     showAs: event.showAs,
     visibility: event.visibility,
     rrule: event.rrule,
+    kind: event.kind,
+    declineMessage: event.declineMessage,
+    silenceNotifications: event.silenceNotifications,
   };
 }
 
@@ -382,6 +406,8 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       const role = calendarId && (await calendars.access(user, calendarId));
       if (!calendarId || !role) return "not-found";
       if (eventAccess(role, input.visibility) !== "edit") return "forbidden";
+      // Out of office and focus time are their calendar owner's (see `src/away.ts`).
+      if (input.kind !== "event" && role !== "owner") return "forbidden";
       const guests = await invitees(input.guests ?? [], calendarId);
       if (guests === "unknown-user") return guests;
       const now = clock.now();
@@ -455,6 +481,17 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         const role = await calendars.access(user, changes.calendarId);
         if (!role) return "not-found";
         if (eventAccess(role, changes.visibility ?? (found.row.visibility as Event["visibility"])) !== "edit") return "forbidden";
+      }
+      const kind = changes.kind ?? (found.row.kind as EventKind);
+      if (kind !== "event") {
+        // Out of office and focus time: their calendar owner's, always busy, no guests.
+        const role = changes.calendarId === undefined ? found.role : await calendars.access(user, changes.calendarId);
+        if (role !== "owner") return "forbidden";
+        if (changes.showAs === "free") return "invalid";
+        if (found.row.kind === "event") {
+          if (await hasGuests(db, id)) return "invalid";
+          changes = { ...changes, showAs: "busy" };
+        }
       }
       const { guestPermissions, ...seriesChanges } = changes;
       return db.transaction(async (tx) => {
@@ -579,7 +616,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
  * would tie occurrences together), marked `busyOnly`.
  */
 function busyBlock({ originalStart: _originalStart, ...o }: Occurrence): Occurrence {
-  return { ...o, eventId: "", title: "", location: "", showAs: "busy", visibility: "private", busyOnly: true };
+  return { ...o, eventId: "", title: "", location: "", showAs: "busy", visibility: "private", kind: "event", busyOnly: true };
 }
 
 export function toMaster(row: typeof events.$inferSelect): Master {
@@ -597,6 +634,9 @@ export function toMaster(row: typeof events.$inferSelect): Master {
     showAs: row.showAs as Event["showAs"],
     visibility: row.visibility as Event["visibility"],
     rrule: row.rrule,
+    kind: row.kind as EventKind,
+    declineMessage: row.declineMessage,
+    silenceNotifications: row.silenceNotifications,
   };
 }
 
