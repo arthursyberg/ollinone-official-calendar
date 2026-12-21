@@ -153,14 +153,14 @@ test("an API answer fetched while sign-out is on its way is not kept", async () 
 
 test("a session the Hub ends wipes the offline copy at the next API call", async () => {
   await seenOnline();
+  // The next API call is answered "sign in required"; the app then reloads
+  // into sign-in. Within a heartbeat the live stream ends and the page asks
+  // why, so that call comes by itself: a click of ours could land in the
+  // middle of the reload.
+  const refused = page.waitForResponse((res) => new URL(res.url()).pathname.startsWith("/api/") && res.status() === 401);
   hub.restrict(anaSub);
   calendar.clock.advance(PAST_ACCESS_TOKEN);
-
-  // Answered "sign in required"; the app then reloads into sign-in.
-  await Promise.all([
-    page.waitForResponse((res) => res.url().includes("/api/occurrences") && res.status() === 401),
-    page.getByRole("button", { name: "Next week" }).click(),
-  ]);
+  await refused;
 
   await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
   await goOffline();
