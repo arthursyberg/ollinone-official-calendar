@@ -63,3 +63,11 @@ export function hubUnavailablePage(): Html {
       <p>${t("pages.hubUnavailableText")}</p>`,
   );
 }
+
+export function startingPage(): Html {
+  return layout(
+    t("pages.startingTitle"),
+    html`<h1>${t("pages.startingTitle")}</h1>
+      <p>${t("pages.startingText")}</p>`,
+  );
+}

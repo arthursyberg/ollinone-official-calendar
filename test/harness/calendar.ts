@@ -17,6 +17,8 @@ export interface StartCalendarOptions {
   config?: Partial<Config>;
   /** The browsers' push services; a fresh stand-in unless given. */
   push?: PushService;
+  /** How long requests wait for the migrations before answering 503; Calendar's default unless set. */
+  startingWaitMs?: number;
 }
 
 export interface RunningCalendar extends RunningServer {
@@ -67,6 +69,7 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
     liveHeartbeatMs: 200,
     workerIntervalMs: 50,
     pushFetch: push.fetch,
+    startingWaitMs: options.startingWaitMs,
   });
   return { ...server, clock, config, push, browser: () => new Browser({ [config.appUrl]: server.url }, config.appUrl) };
 }

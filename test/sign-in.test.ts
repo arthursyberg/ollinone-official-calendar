@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
+import { startDatabaseProxy } from "./harness/database-proxy.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
@@ -106,4 +107,63 @@ test("without a session the API answers 401 and pages start sign-in", async () =
   expect(api.status).toBe(401);
   expect(JSON.parse(api.body)).toEqual({ error: "sign_in_required" });
   expect(page.url.startsWith(`${hub.publicOrigin}/app-sign-in`)).toBe(true);
+});
+
+test("a sign-in while the Hub is still starting says so, and the next try goes through", async () => {
+  hub.addUser("ana");
+  hub.discoveryDown = true;
+  const browser = calendar.browser();
+
+  const first = await browser.get(`${calendar.config.appUrl}/`);
+  expect(first.status).toBe(503);
+  hub.discoveryDown = false;
+  const page = await signIn(calendar, hub, browser, "ana");
+
+  expect(page.status).toBe(200);
+  expect(page.body).toContain("ana");
+});
+
+// Just after install the Hub reports Calendar healthy (it listens at once)
+// while the migrations are still running; a browser can arrive then.
+test("opening Calendar before its database is migrated waits for it, then starts sign-in", async () => {
+  const proxy = await startDatabaseProxy(await createTestDatabase());
+  await calendar.stop();
+  calendar = await startCalendar({ hub, database: proxy.url });
+  try {
+    const opening = calendar.browser().get(`${calendar.config.appUrl}/`);
+    setTimeout(() => proxy.forward(), 300);
+
+    const page = await opening;
+
+    expect(page.url.startsWith(`${hub.publicOrigin}/app-sign-in`)).toBe(true);
+  } finally {
+    await calendar.stop();
+    await proxy.stop();
+  }
+});
+
+test("while the database can't be migrated, pages and the API answer 503, never 500, and recover", async () => {
+  const proxy = await startDatabaseProxy(await createTestDatabase());
+  await calendar.stop();
+  calendar = await startCalendar({ hub, database: proxy.url, startingWaitMs: 200 });
+  try {
+    const browser = calendar.browser();
+
+    const page = await browser.get(`${calendar.config.appUrl}/`);
+    const api = await browser.get(`${calendar.config.appUrl}/api/me`);
+
+    expect(page.status).toBe(503);
+    expect(page.headers.get("retry-after")).toBe("5");
+    expect(api.status).toBe(503);
+    expect(JSON.parse(api.body)).toEqual({ error: "starting" });
+    expect((await fetch(`${calendar.url}/healthz`)).status).toBe(200);
+
+    proxy.forward();
+    await calendar.ready;
+    hub.addUser("ana");
+    expect((await signIn(calendar, hub, browser, "ana")).body).toContain("ana");
+  } finally {
+    await calendar.stop();
+    await proxy.stop();
+  }
 });
