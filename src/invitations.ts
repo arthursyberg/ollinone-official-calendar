@@ -32,9 +32,14 @@ export interface Invitations {
   /**
    * Invites the User named `username` (the organizer side, or a guest when
    * the organizer lets guests invite others). Inviting someone already
-   * invited changes nothing. "organizer" for the calendar's owner.
+   * invited changes nothing. "organizer" for the calendar's owner,
+   * "not-a-meeting" for out of office and focus time (`src/away.ts`).
    */
-  invite(user: User, eventId: string, username: string): Promise<Guest | "not-found" | "forbidden" | "unknown-user" | "organizer">;
+  invite(
+    user: User,
+    eventId: string,
+    username: string,
+  ): Promise<Guest | "not-found" | "forbidden" | "unknown-user" | "organizer" | "not-a-meeting">;
   /** Removes a guest (the organizer side only). */
   uninvite(user: User, eventId: string, sub: string): Promise<"removed" | "not-found" | "forbidden">;
   /**
@@ -54,10 +59,10 @@ export interface Invitations {
   /**
    * Invites a guest outside the Hub by email (who may: as `invite`), who is
    * emailed the invitation. "mail-off" when the Admin hasn't set up SMTP,
-   * "too-many" past `MAX_EMAIL_GUESTS`. Inviting an address again changes
-   * nothing.
+   * "too-many" past `MAX_EMAIL_GUESTS`, "not-a-meeting" as `invite`.
+   * Inviting an address again changes nothing.
    */
-  inviteEmail(user: User, eventId: string, email: string): Promise<EmailGuest | "not-found" | "forbidden" | "mail-off" | "too-many">;
+  inviteEmail(user: User, eventId: string, email: string): Promise<EmailGuest | "not-found" | "forbidden" | "mail-off" | "too-many" | "not-a-meeting">;
   /** Removes an outside guest (the organizer side only), who is emailed that. */
   uninviteEmail(user: User, eventId: string, guestId: string): Promise<"removed" | "not-found" | "forbidden">;
   /**
@@ -118,6 +123,7 @@ export function createInvitations(
       const found = await access(user, eventId);
       if (!found) return "not-found";
       if (found.level !== "edit" && !(found.level === "guest" && found.row.guestsInvite)) return "forbidden";
+      if (found.row.kind !== "event") return "not-a-meeting";
       const person = await findUser(db, username);
       if (!person) return "unknown-user";
       if (person.sub === (await organizerOf(db, found.row.calendarId))?.sub) return "organizer";
@@ -149,7 +155,8 @@ export function createInvitations(
       const response = answer.response ?? (found.guest.response as GuestResponse);
       const hidden = response === "declined" ? (answer.hidden ?? found.guest.hidden) : false;
       if (answer.hidden && response !== "declined") return "invalid";
-      const [row] = await setGuest(eventId, user.sub, { response, hidden });
+      // Their own answer replaces an out-of-office decline's message.
+      const [row] = await setGuest(eventId, user.sub, { response, hidden, message: null });
       if (row && response !== found.guest.response) await tellOrganizer(user, found.row, { type: "answered", response });
       return row ? { response: row.response as GuestResponse, hidden: row.hidden } : "not-invited";
     },
@@ -175,6 +182,7 @@ export function createInvitations(
       const found = await access(user, eventId);
       if (!found) return "not-found";
       if (found.level !== "edit" && !(found.level === "guest" && found.row.guestsInvite)) return "forbidden";
+      if (found.row.kind !== "event") return "not-a-meeting";
       if (!outside.enabled) return "mail-off";
       const result = await db.transaction((tx) => outside.invite(tx, eventId, [email]));
       if (result === "too-many") return result;
@@ -201,7 +209,7 @@ export function createInvitations(
         const target = guest.proposedFor ? { occurrence: guest.proposedFor, scope: "this" as const } : undefined;
         const updated = await events_.update(user, eventId, changes, target);
         if (typeof updated === "string") return updated;
-        await setGuest(eventId, sub, { ...cleared, response: "accepted" });
+        await setGuest(eventId, sub, { ...cleared, response: "accepted", message: null });
       } else {
         await setGuest(eventId, sub, cleared);
       }

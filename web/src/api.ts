@@ -53,6 +53,8 @@ export const CALENDAR_COLORS = ["#4f6bed", "#0b8043", "#d50000", "#f4511e", "#8e
 
 export type ShowAs = "busy" | "free";
 export type Visibility = "default" | "public" | "private";
+/** An ordinary event, or the calendar owner's out of office or focus time (src/away.ts on the server). */
+export type EventKind = "event" | "outOfOffice" | "focusTime";
 
 export interface CalendarEvent {
   id: string;
@@ -70,6 +72,11 @@ export interface CalendarEvent {
   visibility: Visibility;
   /** The iCalendar RRULE of a repeating event (`FREQ=WEEKLY;BYDAY=MO`), null for a one-off. */
   rrule: string | null;
+  kind: EventKind;
+  /** Out of office: what invitations during it are declined with. */
+  declineMessage: string;
+  /** Focus time: hold back pushes while it lasts. */
+  silenceNotifications: boolean;
   /** Who created it; null once they were erased ("deleted user"). */
   createdBy: Person | null;
   /** Set when this is one occurrence of a repeating event: the start its rule gave it, which names it. */
@@ -115,6 +122,8 @@ export interface Proposal {
 
 export interface Guest extends Person {
   response: GuestResponse;
+  /** What the answer came with: the guest's out-of-office message when it declined the invitation. */
+  message: string | null;
   /** Shown to the organizer's side and the guest who proposed it. */
   proposal: Proposal | null;
 }
@@ -135,6 +144,11 @@ export function invitationNote(o: Occurrence): string | undefined {
     default:
       return undefined;
   }
+}
+
+/** What a view says about out of office and focus time besides the title. */
+export function kindNote(o: Occurrence): string | undefined {
+  return o.kind === "event" ? undefined : t(`kind.${o.kind}`);
 }
 
 /** Whether the User may drag or resize this occurrence: an editable calendar's, and not an invitation. */
@@ -172,6 +186,7 @@ export interface Occurrence {
   location: string;
   showAs: ShowAs;
   visibility: Visibility;
+  kind: EventKind;
   /** For an occurrence of a repeating event: the start its rule gave it (pass it to `api.event` and edits). */
   originalStart?: string;
   /** The User may see only that this time is busy: no title, location or eventId. */

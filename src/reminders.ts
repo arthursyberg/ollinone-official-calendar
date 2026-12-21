@@ -228,6 +228,7 @@ export async function dueReminders(db: NodePgDatabase, from: Date, to: Date): Pr
       showAs: row.show_as as EventRecord["showAs"],
       visibility: row.visibility as EventRecord["visibility"],
       rrule: row.rrule,
+      kind: "event", // reminders don't depend on it
       exceptions: exceptions.get(row.id) ?? [],
     });
   }

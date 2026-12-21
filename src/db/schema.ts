@@ -170,6 +170,15 @@ export const events = pgTable(
     guestsSeeGuests: boolean("guests_see_guests").notNull().default(true),
     guestsInvite: boolean("guests_invite").notNull().default(true),
     guestsModify: boolean("guests_modify").notNull().default(false),
+    /**
+     * `event`, `outOfOffice` or `focusTime` (#21, see `src/away.ts`): the
+     * last two are the calendar owner's own, always busy, without guests.
+     */
+    kind: text("kind").notNull().default("event"),
+    /** Out of office: the message invitations during it are declined with. */
+    declineMessage: text("decline_message").notNull().default(""),
+    /** Focus time: hold back the owner's pushes while it lasts. */
+    silenceNotifications: boolean("silence_notifications").notNull().default(false),
     /** Who created it; null once that User is erased ("deleted user"). */
     createdBy: text("created_by").references(() => users.sub, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
@@ -220,6 +229,8 @@ export const eventGuests = pgTable(
       .references(() => users.sub, { onDelete: "cascade" }),
     response: text("response").notNull().default("needsAction"),
     hidden: boolean("hidden").notNull().default(false),
+    /** The message an answer came with: an out-of-office decline's (#21); null for none. */
+    message: text("message"),
     proposedStart: timestamp("proposed_start", { withTimezone: true }),
     proposedEnd: timestamp("proposed_end", { withTimezone: true }),
     proposedFor: timestamp("proposed_for", { withTimezone: true }),

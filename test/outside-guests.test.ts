@@ -419,3 +419,26 @@ test("the organizer's browsers hear when an outside guest answers", async () => 
   expect(await stream.nextOf("change", 10_000)).not.toBeNull();
   stream.close();
 });
+
+test("out of office and focus time have no outside guests either; an auto-declined Hub guest emails nobody outside", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const away = { title: "Vacation", kind: "outOfOffice", declineMessage: "Away.", allDay: true, start: "2027-01-04", end: "2027-01-06", timeZone: "UTC" };
+
+  expect((await api(ana, "POST", "/events", { ...away, emailGuests: ["zoe@example.org"] })).status).toBe(400);
+  const vacation = await createEvent(ana, away);
+  expect((await api(ana, "POST", `/events/${vacation.id}/guests`, { email: "zoe@example.org" })).status).toBe(400);
+  // A meeting with only an outside guest can't become out of office.
+  const planning = await createEvent(ana);
+  await inviteEmail(ana, planning.id, "yan@example.org");
+  expect((await api(ana, "PATCH", `/events/${planning.id}`, { kind: "focusTime" })).status).toBe(400);
+
+  // Bo invites Ana (away: declined at once) and Zoe, who hears only of her invitation.
+  const review = await createEvent(bo, { title: "Review", guests: ["ana"], emailGuests: ["zoe@example.org"] });
+  const guests = (await event(bo, review.id)) as EventJson & { guests: { sub: string; response: string }[] };
+  expect(guests.guests.find((g) => g.sub === ana.sub)?.response).toBe("declined");
+  await mailTo("zoe@example.org");
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  expect(smtp.to("zoe@example.org").map((m) => m.subject)).toEqual(["Invitation: Review"]);
+});
