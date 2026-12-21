@@ -33,12 +33,29 @@ export interface Config {
    */
   appKey: string;
   /**
+   * The Admin's mail server (the optional `SMTP_*` settings), to email
+   * guests outside the Hub. Mail is on only when `SMTP_HOST` and
+   * `SMTP_FROM` are both set; otherwise this is absent and every mail
+   * feature is hidden.
+   */
+  smtp?: SmtpConfig;
+  /**
    * Test builds only: treat the Hub's access tokens as running out after
    * this many seconds, so seam 2 (test/seam2) sees Restriction end a
    * session within a test. Baked into a test image at build time (Dockerfile
    * build arg `CALENDAR_TEST_ACCESS_TOKEN_SECONDS`); never a manifest setting.
    */
   testAccessTokenSeconds?: number;
+}
+
+export interface SmtpConfig {
+  host: string;
+  /** 587 unless set; 465 means TLS from the start (otherwise STARTTLS when offered). */
+  port?: number;
+  username?: string;
+  password?: string;
+  /** The From address, e.g. `Calendar <calendar@example.org>`. */
+  from: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -54,6 +71,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     noticeKey: env.OLLINONE_NOTICE_KEY ?? "",
     defaultTimeZone: canonicalTimeZone(env.DEFAULT_TIMEZONE) ?? "UTC",
+    smtp: smtpConfig(env),
     appKey: env.OLLINONE_SECRET_APP_KEY ?? "",
     testAccessTokenSeconds: positiveNumber(env.CALENDAR_TEST_ACCESS_TOKEN_SECONDS),
   };
@@ -62,4 +80,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 function positiveNumber(value: string | undefined): number | undefined {
   const n = Number(value);
   return value && Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function smtpConfig(env: NodeJS.ProcessEnv): SmtpConfig | undefined {
+  const host = env.SMTP_HOST?.trim();
+  const from = env.SMTP_FROM?.trim();
+  if (!host || !from) return undefined;
+  return {
+    host,
+    from,
+    port: positiveNumber(env.SMTP_PORT),
+    ...(env.SMTP_USERNAME ? { username: env.SMTP_USERNAME } : {}),
+    ...(env.SMTP_PASSWORD ? { password: env.SMTP_PASSWORD } : {}),
+  };
 }

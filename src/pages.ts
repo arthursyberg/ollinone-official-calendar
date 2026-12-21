@@ -5,15 +5,16 @@ import type { HtmlEscapedString } from "hono/utils/html";
  * Server-rendered pages: the few that exist outside the browser app. Every
  * value is escaped by `html`.
  */
-type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
+export type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
-function layout(title: string, body: Html): Html {
+export function layout(title: string, body: Html, head: Html | string = ""): Html {
   return html`<!doctype html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>${title}</title>
+        ${head}
       </head>
       <body>
         ${body}

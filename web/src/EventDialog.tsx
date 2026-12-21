@@ -76,6 +76,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [reminders, setReminders] = useState<number[] | null | undefined>(undefined);
   /** Usernames to invite when a new event is saved. */
   const [pendingGuests, setPendingGuests] = useState<string[]>(draft?.guests ?? []);
+  const [pendingEmails, setPendingEmails] = useState<string[]>(draft?.emailGuests ?? []);
   const [permissions, setPermissions] = useState<GuestPermissions>(initial?.guestPermissions ?? { seeGuests: true, invite: true, modify: false });
   /** Find a time, open over these usernames. */
   const [finding, setFinding] = useState<string[] | null>(null);
@@ -122,7 +123,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
         visibility,
         rrule,
         ...(guestMode ? {} : { guestPermissions: permissions }),
-        ...(initial ? {} : { guests: pendingGuests }),
+        ...(initial ? {} : { guests: pendingGuests, emailGuests: pendingEmails }),
       });
       if (saved && reminders !== undefined) await api.setEventReminders(saved, reminders).catch(() => {});
     } catch (err) {
@@ -270,6 +271,8 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
           event={initial}
           pending={pendingGuests}
           onPendingChange={setPendingGuests}
+          pendingEmails={pendingEmails}
+          onPendingEmailsChange={setPendingEmails}
           canInvite={!guestMode || permissions.invite}
           manage={!guestMode}
           onEventMoved={onEventMoved}

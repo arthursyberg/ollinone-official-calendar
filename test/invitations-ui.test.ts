@@ -149,7 +149,7 @@ test("a guest proposes a new time and the organizer accepts it", async () => {
   await dialog.getByRole("button", { name: "Accept ben's proposed time" }).click();
 
   await expect.poll(async () => (await event(ana, planning.id)).start).toBe("2026-06-17T12:00:00.000Z");
-  expect((await event(ana, planning.id)).guests[0]?.response).toBe("accepted");
+  await expect.poll(async () => (await event(ana, planning.id)).guests[0]?.response).toBe("accepted");
 });
 
 test("the organizer sets what guests may do; a guest allowed to change the event edits it", async () => {

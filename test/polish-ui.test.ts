@@ -6,6 +6,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
+import { startRecordingSmtpServer, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
 
 // Polish, in a real browser: dark mode, the phone layout, locale formats,
@@ -24,6 +25,7 @@ let hub: StandInHub;
 let calendar: RunningCalendar;
 let ana: Browser;
 let page: Page | undefined;
+let smtp: RecordingSmtpServer;
 
 beforeAll(async () => {
   chromium = await launchChromium();
@@ -35,7 +37,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
   hub = await startStandInHub();
-  calendar = await startCalendar({ hub, database: await createTestDatabase() });
+  // Mail is set up, so the event dialog offers inviting by email (#18).
+  smtp = await startRecordingSmtpServer();
+  calendar = await startCalendar({ hub, database: await createTestDatabase(), config: { smtp: { host: smtp.host, port: smtp.port, from: "calendar@hub.test" } } });
   await calendar.ready;
   hub.addUser("ana");
   ana = calendar.browser();
@@ -48,6 +52,7 @@ afterEach(async () => {
   page = undefined;
   await calendar?.stop();
   await hub?.stop();
+  await smtp?.stop();
 });
 
 async function api(who: Browser, method: string, path: string, body?: unknown) {
@@ -149,16 +154,17 @@ test("dates, times and the first day of the week follow the browser's locale", a
 });
 
 /** Data the tests create: shown as it was written, not from the catalog. */
-const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning"];
+const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning", "zoe@example.org"];
 
 /**
  * Two Users' data: ana's events, tasks and second calendar, and a
  * calendar ben shares with ana as a viewer, so every dialog can open;
  * ben is a guest of ana's Review (proposing a new time) and ana of ben's
- * Planning (unanswered).
+ * Planning (unanswered); zoe@example.org, outside the Hub, is invited to
+ * Review by email.
  */
 async function seed() {
-  const review = await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1" });
+  const review = await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1", emailGuests: ["zoe@example.org"] });
   await api(ana, "PUT", `/events/${review.id}/reminders`, { reminders: [30] });
   await api(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
   await api(ana, "POST", "/tasks", { title: "Pay rent", dueDate: "2026-06-16" });
@@ -304,6 +310,19 @@ for (const colorScheme of ["light", "dark"] as const) {
     await everywhere(p, async (where) => {
       for (const v of await axeViolations(p)) found.push(`${where}: ${v}`);
     });
+    // The page an outside guest's RSVP link opens (server-rendered, no session), before and after answering.
+    await eventually(() => smtp.to("zoe@example.org").length).toBeGreaterThanOrEqual(1);
+    const link = /https:\/\/calendar\.hub\.test\/rsvp\/[A-Za-z0-9_-]+/.exec(smtp.to("zoe@example.org")[0]!.text)![0];
+    const rsvp = (await openPage(chromium, calendar, { signedIn: "nobody", context: { colorScheme, bypassCSP: true } })).page;
+    try {
+      await rsvp.goto(link);
+      for (const v of await axeViolations(rsvp)) found.push(`RSVP page: ${v}`);
+      await rsvp.getByRole("button", { name: "Maybe" }).click();
+      await rsvp.getByRole("status").getByText("You might go.").waitFor();
+      for (const v of await axeViolations(rsvp)) found.push(`RSVP page, answered: ${v}`);
+    } finally {
+      await rsvp.context().close();
+    }
     expect(found).toEqual([]);
   }, WALK_TIMEOUT_MS);
 }

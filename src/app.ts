@@ -29,6 +29,9 @@ import { createHubSignIn } from "./hub-sign-in.ts";
 import { createInvitations } from "./invitations.ts";
 import { createInvitationNotifier } from "./invitation-notifications.ts";
 import { createLive } from "./live.ts";
+import { createMail } from "./mail.ts";
+import { createOutsideGuests } from "./outside-guests.ts";
+import { rsvpRoutes } from "./rsvp.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
 import { homePage } from "./pages.ts";
@@ -61,7 +64,12 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone);
   const calendars = createCalendars(db, deps.clock);
   const notifier = createInvitationNotifier(config.appUrl, deps.clock);
-  const events = createEvents(db, deps.clock, calendars, notifier);
+  // Email to guests outside the Hub: a small outbox of its own beside the
+  // notification worker (same interval), started once migrated.
+  const mail = createMail(db, deps.clock, config.smtp, { log: deps.log, pollMs: deps.workerIntervalMs ?? 10_000 });
+  void deps.ready?.then(() => mail.start(deps.signal));
+  const outside = createOutsideGuests(db, deps.clock, mail, config.appUrl);
+  const events = createEvents(db, deps.clock, calendars, outside, notifier);
   const settings = createSettings(db);
   const tasks = createTasks(db, deps.clock);
   const push = createPush({ appKey: config.appKey, contact: config.appUrl || "https://calendar.invalid", clock: deps.clock, fetch: deps.pushFetch, log: deps.log });
@@ -125,6 +133,10 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   // the manifest without cookies).
   for (const path of ["/sw.js", "/manifest.webmanifest", "/icons/*"]) app.get(path, (c) => web.pwaFile(c));
 
+  // Guests outside the Hub answer through their token link, with no
+  // session (src/rsvp.ts; rate limited per IP and per token).
+  app.route("/rsvp", rsvpRoutes({ outside, clock: deps.clock }));
+
   // Everything below needs a session.
   app.use("*", requireSession(auth));
 
@@ -132,7 +144,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   // query string, so `/` is its only page.
   app.get("/", async (c) => {
     const { sub, username, timeZone } = c.get("user");
-    const shell = await web.shell({ user: { sub, username, timeZone } });
+    const shell = await web.shell({ user: { sub, username, timeZone }, mail: mail.enabled });
     c.header("cache-control", "no-store");
     if (shell === null) deps.log("web/dist is missing (run npm run build); serving the plain home page");
     return c.html(shell ?? homePage(username));
@@ -144,7 +156,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/people", peopleRoutes({ people }));
   app.route("/api/quick-add", quickAddRoutes({ clock: deps.clock, people }));
   app.route("/api", eventRoutes({ events }));
-  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, notifier) }));
+  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, outside, notifier) }));
   app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/free-busy", freeBusyRoutes({ freeBusy: createFreeBusy(db, deps.clock, settings) }));

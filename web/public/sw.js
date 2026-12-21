@@ -10,7 +10,8 @@
 
 // v2: events carry organizer, guests and guest permissions (#14).
 // v3: view settings carry shareFreeBusy (#15).
-const VERSION = "v3";
+// v4: events carry emailGuests (#18).
+const VERSION = "v4";
 const SHELL_CACHE = `calendar-shell-${VERSION}`;
 const DATA_CACHE = `calendar-data-${VERSION}`;
 /** How many API answers to keep; the oldest go first. */
