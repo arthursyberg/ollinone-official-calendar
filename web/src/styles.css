@@ -1134,6 +1134,23 @@ button:disabled {
   gap: 8px;
 }
 
+/* Inviting someone outside the Hub by email: field, button, then the hint on its own line. */
+.guest-add-email {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.guest-add-email input {
+  flex: 1 1 12rem;
+}
+
+.guest-add-email .hint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .rsvp {
   display: flex;
   flex-wrap: wrap;

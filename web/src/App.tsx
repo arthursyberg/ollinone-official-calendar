@@ -47,6 +47,8 @@ import { YearView } from "./YearView.tsx";
 
 export interface Boot {
   user: { sub: string; username: string; timeZone: string };
+  /** Whether the Admin set up mail: only then can guests outside the Hub be invited by email. */
+  mail: boolean;
 }
 
 interface ScopeQuestion {

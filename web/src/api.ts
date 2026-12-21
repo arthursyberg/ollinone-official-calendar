@@ -86,6 +86,15 @@ export interface CalendarEvent {
   guests: Guest[];
   /** Set when the User is a guest. */
   invitation?: { response: GuestResponse; hidden: boolean };
+  /** Guests outside the Hub, invited by email (only when mail is set up; `features.mail`). */
+  emailGuests: EmailGuest[];
+}
+
+/** A guest outside the Hub: an email address and their answer (given through their emailed link). */
+export interface EmailGuest {
+  id: string;
+  email: string;
+  response: GuestResponse;
 }
 
 /** A guest's answer; `needsAction` is unanswered, `tentative` maybe. */
@@ -171,10 +180,12 @@ export interface Occurrence {
   invitation?: { response: GuestResponse };
 }
 
-export type EventInput = Partial<Omit<CalendarEvent, "id" | "organizer" | "guests" | "invitation" | "guestPermissions">> & {
+export type EventInput = Partial<Omit<CalendarEvent, "id" | "organizer" | "guests" | "invitation" | "guestPermissions" | "emailGuests">> & {
   guestPermissions?: Partial<GuestPermissions>;
   /** For a new event: usernames to invite. */
   guests?: string[];
+  /** For a new event: email addresses of guests outside the Hub to invite. */
+  emailGuests?: string[];
 };
 
 /** A guest quick add read: as typed, and the User Calendar knows by that username (null: nobody). */
@@ -315,6 +326,9 @@ export const api = {
   /** Invites `username`; rejects with `unknown_user` if they never opened Calendar. */
   invite: (eventId: string, username: string) => call<Guest>("POST", `${eventPath(eventId)}/guests`, { username }),
   uninvite: (eventId: string, sub: string) => call<void>("DELETE", `${eventPath(eventId)}/guests/${encodeURIComponent(sub)}`),
+  /** Invites a guest outside the Hub by email (they get a link to answer). */
+  inviteEmail: (eventId: string, email: string) => call<EmailGuest>("POST", `${eventPath(eventId)}/guests`, { email }),
+  uninviteEmail: (eventId: string, guestId: string) => call<void>("DELETE", `${eventPath(eventId)}/email-guests/${encodeURIComponent(guestId)}`),
   /** The User's answer to an invitation; `hidden` (declined only) removes it from their views. */
   respond: (eventId: string, answer: { response?: Exclude<GuestResponse, "needsAction">; hidden?: boolean }) =>
     call<{ response: GuestResponse; hidden: boolean }>("PATCH", `${eventPath(eventId)}/invitation`, answer),

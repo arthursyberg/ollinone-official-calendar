@@ -19,8 +19,8 @@ export async function launchChromium(): Promise<Chromium> {
 }
 
 export interface RealBrowserOptions {
-  /** A harness browser already signed in to Calendar; its session cookie is carried over. */
-  signedIn: Browser;
+  /** A harness browser already signed in to Calendar, whose session cookie is carried over; "nobody" for no session (a guest outside the Hub). */
+  signedIn: Browser | "nobody";
   /** The browser's time zone (an IANA name). */
   timezoneId?: string;
   locale?: string;
@@ -49,11 +49,13 @@ export async function openPage(
     viewport: { width: 1280, height: 900 },
     ...options.context,
   });
-  const session = options.signedIn.cookie(appUrl.origin, "calendar_session");
-  if (!session) throw new Error("the harness browser isn't signed in to Calendar");
-  await context.addCookies([
-    { name: "calendar_session", value: session, domain: appUrl.hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" },
-  ]);
+  if (options.signedIn !== "nobody") {
+    const session = options.signedIn.cookie(appUrl.origin, "calendar_session");
+    if (!session) throw new Error("the harness browser isn't signed in to Calendar");
+    await context.addCookies([
+      { name: "calendar_session", value: session, domain: appUrl.hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" },
+    ]);
+  }
 
   await context.route(`${appUrl.origin}/**`, async (route) => {
     const request = route.request();
