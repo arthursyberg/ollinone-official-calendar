@@ -1,5 +1,5 @@
 {
-  "id": "94f1eca7-20cf-41ca-9cf6-a7d1a106e83f",
+  "id": "994bf96a-b8f5-4715-a2e5-8aff7f7b4779",
   "prevId": "a3b7d465-d0a1-4b82-81f6-0bc136c7a3b3",
   "version": "7",
   "dialect": "postgresql",
@@ -38,13 +38,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
-        },
-        "default_reminders": {
-          "name": "default_reminders",
-          "type": "integer[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::integer[]"
         }
       },
       "indexes": {
@@ -359,8 +352,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.event_reminders": {
-      "name": "event_reminders",
+    "public.event_guests": {
+      "name": "event_guests",
       "schema": "",
       "columns": {
         "event_id": {
@@ -375,16 +368,48 @@
           "primaryKey": false,
           "notNull": true
         },
-        "minutes": {
-          "name": "minutes",
-          "type": "integer[]",
+        "response": {
+          "name": "response",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'needsAction'"
+        },
+        "hidden": {
+          "name": "hidden",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "proposed_start": {
+          "name": "proposed_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proposed_end": {
+          "name": "proposed_end",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proposed_for": {
+          "name": "proposed_for",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
       },
       "indexes": {
-        "event_reminders_sub_idx": {
-          "name": "event_reminders_sub_idx",
+        "event_guests_sub_idx": {
+          "name": "event_guests_sub_idx",
           "columns": [
             {
               "expression": "sub",
@@ -400,9 +425,9 @@
         }
       },
       "foreignKeys": {
-        "event_reminders_event_id_events_id_fk": {
-          "name": "event_reminders_event_id_events_id_fk",
-          "tableFrom": "event_reminders",
+        "event_guests_event_id_events_id_fk": {
+          "name": "event_guests_event_id_events_id_fk",
+          "tableFrom": "event_guests",
           "tableTo": "events",
           "columnsFrom": [
             "event_id"
@@ -413,9 +438,9 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "event_reminders_sub_users_sub_fk": {
-          "name": "event_reminders_sub_users_sub_fk",
-          "tableFrom": "event_reminders",
+        "event_guests_sub_users_sub_fk": {
+          "name": "event_guests_sub_users_sub_fk",
+          "tableFrom": "event_guests",
           "tableTo": "users",
           "columnsFrom": [
             "sub"
@@ -428,8 +453,8 @@
         }
       },
       "compositePrimaryKeys": {
-        "event_reminders_event_id_sub_pk": {
-          "name": "event_reminders_event_id_sub_pk",
+        "event_guests_event_id_sub_pk": {
+          "name": "event_guests_event_id_sub_pk",
           "columns": [
             "event_id",
             "sub"
@@ -529,6 +554,27 @@
           "primaryKey": false,
           "notNull": false
         },
+        "guests_see_guests": {
+          "name": "guests_see_guests",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "guests_invite": {
+          "name": "guests_invite",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "guests_modify": {
+          "name": "guests_modify",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -605,234 +651,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.notification_jobs": {
-      "name": "notification_jobs",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "sub": {
-          "name": "sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "due_at": {
-          "name": "due_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "payload": {
-          "name": "payload",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {
-        "notification_jobs_key_idx": {
-          "name": "notification_jobs_key_idx",
-          "columns": [
-            {
-              "expression": "key",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "notification_jobs_due_idx": {
-          "name": "notification_jobs_due_idx",
-          "columns": [
-            {
-              "expression": "due_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "notification_jobs_sub_users_sub_fk": {
-          "name": "notification_jobs_sub_users_sub_fk",
-          "tableFrom": "notification_jobs",
-          "tableTo": "users",
-          "columnsFrom": [
-            "sub"
-          ],
-          "columnsTo": [
-            "sub"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.push_devices": {
-      "name": "push_devices",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "sub": {
-          "name": "sub",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "endpoint": {
-          "name": "endpoint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "p256dh": {
-          "name": "p256dh",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "auth": {
-          "name": "auth",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_used_at": {
-          "name": "last_used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "push_devices_endpoint_idx": {
-          "name": "push_devices_endpoint_idx",
-          "columns": [
-            {
-              "expression": "endpoint",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "push_devices_sub_idx": {
-          "name": "push_devices_sub_idx",
-          "columns": [
-            {
-              "expression": "sub",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "push_devices_sub_users_sub_fk": {
-          "name": "push_devices_sub_users_sub_fk",
-          "tableFrom": "push_devices",
-          "tableTo": "users",
-          "columnsFrom": [
-            "sub"
-          ],
-          "columnsTo": [
-            "sub"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.reminder_sweep": {
-      "name": "reminder_sweep",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "swept_until": {
-          "name": "swept_until",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.sessions": {
       "name": "sessions",
       "schema": "",
@@ -872,13 +690,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
-        },
-        "hub_checked_at": {
-          "name": "hub_checked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         }
       },
       "indexes": {

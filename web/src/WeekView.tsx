@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { canEditEvents, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
+import { canEditOccurrence, invitationNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { allDayBars, isBanner } from "./all-day.ts";
 import {
   addDays,
@@ -137,7 +137,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 start: `${formatDate(new Date(o.start), { month: "short", day: "numeric" })} ${formatTime(new Date(o.start))}`,
                 end: `${formatDate(new Date(o.end), { month: "short", day: "numeric" })} ${formatTime(new Date(o.end))}`,
               });
-          const editable = canEditEvents(calendars.get(o.calendarId));
+          const editable = canEditOccurrence(o, calendars);
           // Each bar is a cell of the row, holding the event.
           const place = { gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`, gridRow: line + 1 };
           const color = { background: calendars.get(o.calendarId)?.color ?? "#4f6bed" };
@@ -154,7 +154,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                   aria-describedby={editable ? "event-keys-help" : undefined}
                   className="all-day-event"
-                  aria-label={[title, when, o.location].filter(Boolean).join(", ")}
+                  data-response={o.invitation?.response}
+                  aria-label={[title, when, o.location, invitationNote(o)].filter(Boolean).join(", ")}
                   style={color}
                   onClick={() => onOpen(o)}
                   onPointerDown={(e) => onEventPointerDown(e, o)}
@@ -209,7 +210,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   const o = item.occurrence;
                   const title = o.title || t("event.noTitle");
                   const time = t("event.range", { start: formatTime(item.start), end: formatTime(item.end) });
-                  const editable = canEditEvents(calendars.get(o.calendarId));
+                  const editable = canEditOccurrence(o, calendars);
                   const place = {
                     top: pct(item.top),
                     height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),
@@ -234,7 +235,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                       data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
                       className="event"
-                      aria-label={[title, time, o.location].filter(Boolean).join(", ")}
+                      data-response={o.invitation?.response}
+                      aria-label={[title, time, o.location, invitationNote(o)].filter(Boolean).join(", ")}
                       style={{
                         top: pct(item.top),
                         height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),

@@ -16,7 +16,9 @@ import { DAY_MS, formatDate, startOfDateIn, wallTime } from "./time.ts";
  * viewer only sees as busy) may have their own. Each User has default
  * reminders per calendar (`calendar_preferences.default_reminders`),
  * which apply to every event in it they haven't set reminders on, their
- * own and others' alike; setting an event's reminders (an override, in
+ * own and others' alike. A guest (#14) who hasn't declined is reminded
+ * too, by their own reminders or the defaults of their own default
+ * calendar, where the invitation shows. Setting an event's reminders (an override, in
  * `event_reminders`, possibly empty: "none") replaces the defaults for that
  * event, and `null` goes back to them. A repeating event's reminders apply
  * to each occurrence (moved ones at their new time, cancelled ones never).
@@ -170,15 +172,28 @@ export async function dueReminders(db: NodePgDatabase, from: Date, to: Date): Pr
       select id as calendar_id, owner_sub as sub, 'owner' as role from calendars where owner_sub is not null
       union all
       select calendar_id, sub, role from calendar_shares where role <> 'freebusy'
+    ),
+    -- Who may be reminded of each event, and whose defaults apply: the
+    -- calendar's members, and guests who haven't declined (unless they're
+    -- members too), with the defaults of their own default calendar, where
+    -- the invitation shows.
+    readers as (
+      select e.id as event_id, m.sub, m.role, e.calendar_id as defaults_from
+      from events e join members m on m.calendar_id = e.calendar_id
+      union all
+      select g.event_id, g.sub, 'guest', (select c.id from calendars c where c.owner_sub = g.sub and c.is_default)
+      from event_guests g join events e on e.id = g.event_id
+      where g.response <> 'declined' and not g.hidden
+        and not exists (select 1 from members m where m.calendar_id = e.calendar_id and m.sub = g.sub)
     )
     select e.id, e.calendar_id, e.title, e.all_day, e.starts_at, e.ends_at, e.time_zone, e.end_time_zone,
            e.location, e.show_as, e.visibility, e.rrule, m.sub, m.role, u.time_zone as user_zone,
            coalesce(r.minutes, p.default_reminders) as minutes
     from events e
-    join members m on m.calendar_id = e.calendar_id
+    join readers m on m.event_id = e.id
     join users u on u.sub = m.sub
     left join event_reminders r on r.event_id = e.id and r.sub = m.sub
-    left join calendar_preferences p on p.calendar_id = e.calendar_id and p.sub = m.sub
+    left join calendar_preferences p on p.calendar_id = m.defaults_from and p.sub = m.sub
     where cardinality(coalesce(r.minutes, p.default_reminders, '{}'::integer[])) > 0
       and (e.rrule is not null
         or (e.starts_at > ${new Date(from.getTime() - DAY_MS)} and e.starts_at <= ${new Date(to.getTime() + lead + DAY_MS)}))`);
@@ -229,8 +244,8 @@ export async function dueReminders(db: NodePgDatabase, from: Date, to: Date): Pr
   for (const row of rows) {
     const zone = row.user_zone ?? "UTC";
     for (const occurrence of occurrences.get(zone)?.get(row.id) ?? []) {
-      // A private occurrence a viewer sees only as busy gets no reminder.
-      if (eventAccess(row.role as Role, occurrence.visibility) === "busy") continue;
+      // A private occurrence a viewer sees only as busy gets no reminder; a guest sees the event in full.
+      if (row.role !== "guest" && eventAccess(row.role as Role, occurrence.visibility) === "busy") continue;
       const startsAt = occurrence.allDay ? startOfDateIn(occurrence.start, zone) : occurrence.start;
       for (const minutes of intArray(row.minutes)) {
         const dueAt = new Date(startsAt.getTime() - minutes * 60_000);
@@ -259,6 +274,10 @@ export function reminderMessage(due: DueReminder, appUrl: string) {
     eventId: o.eventId,
     ...(o.originalStart ? { occurrence: o.originalStart.toISOString() } : {}),
     start: due.startsAt.toISOString(),
+    // For a page to say when in its own words (`body` is English, for the push).
+    end: (o.allDay ? startOfDateIn(o.end, due.timeZone) : o.end).toISOString(),
+    allDay: o.allDay,
+    location: o.location,
     minutes: due.minutes,
   };
 }

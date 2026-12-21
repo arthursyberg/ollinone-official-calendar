@@ -149,14 +149,17 @@ test("dates, times and the first day of the week follow the browser's locale", a
 });
 
 /** Data the tests create: shown as it was written, not from the catalog. */
-const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup"];
+const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning"];
 
 /**
  * Two Users' data: ana's events, tasks and second calendar, and a
- * calendar ben shares with ana as a viewer, so every dialog can open.
+ * calendar ben shares with ana as a viewer, so every dialog can open;
+ * ben is a guest of ana's Review (proposing a new time) and ana of ben's
+ * Planning (unanswered).
  */
 async function seed() {
-  await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1" });
+  const review = await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1" });
+  await api(ana, "PUT", `/events/${review.id}/reminders`, { reminders: [30] });
   await api(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
   await api(ana, "POST", "/tasks", { title: "Pay rent", dueDate: "2026-06-16" });
   await api(ana, "POST", "/tasks", { title: "Call bank" });
@@ -169,6 +172,9 @@ async function seed() {
   const shared = await api(ben, "POST", "/calendars", { name: "Ben's" });
   await api(ben, "POST", "/events", { calendarId: shared.id, title: "Lunch", start: "2026-06-16T12:00:00+02:00", end: "2026-06-16T13:00:00+02:00", timeZone: ZONE });
   await api(ben, "POST", `/calendars/${shared.id}/shares`, { username: "ana", role: "viewer" });
+  await api(ana, "POST", `/events/${review.id}/guests`, { username: "ben" });
+  await api(ben, "PUT", `/events/${review.id}/proposal`, { start: "2026-06-16T16:00:00+02:00", end: "2026-06-16T17:00:00+02:00" });
+  await api(ben, "POST", "/events", { title: "Planning", start: "2026-06-16T14:00:00+02:00", end: "2026-06-16T15:00:00+02:00", timeZone: ZONE, guests: ["ana"] });
 }
 
 /**
@@ -231,6 +237,12 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
     await scope.waitFor({ state: "detached" });
   });
   await dialog("Lunch", () => event("Lunch").click());
+  // An invitation: answering, the guest list, and proposing a new time.
+  await dialog("Planning", () => event("Planning").click(), async (d) => {
+    await d.getByRole("button", { name: named("Propose a new time") }).click();
+    await d.getByRole("form", { name: named("Propose a new time") }).waitFor();
+    await check("propose a new time form");
+  });
   await dialog("Settings", () => p.getByRole("button", { name: named("Settings") }).click());
   await dialog("Keyboard shortcuts", () => p.getByRole("button", { name: named("Keyboard shortcuts") }).click());
   await dialog("New calendar", () => p.getByRole("button", { name: named("New calendar") }).click());
@@ -258,6 +270,14 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await p.keyboard.press("ArrowDown");
   await p.getByRole("status").getByRole("button", { name: named("Undo") }).waitFor();
   await check("status bar");
+
+  // A reminder's in-page alert: Review (moved 15 minutes later above) reminds 30 minutes before.
+  calendar.clock.set("2026-06-16T07:45:00Z");
+  const alerts = p.getByRole("region", { name: named("Reminders") });
+  await alerts.getByRole("alert").waitFor();
+  await check("reminder alert");
+  await alerts.getByRole("button", { name: named("Dismiss") }).click();
+  await alerts.waitFor({ state: "detached" });
 }
 
 async function axeViolations(p: Page): Promise<string[]> {

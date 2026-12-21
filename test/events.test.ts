@@ -76,6 +76,9 @@ test("an event created without a calendar lands in the default calendar with sen
     visibility: "default",
     rrule: null,
     createdBy: { sub, username: "ana" },
+    organizer: { sub, username: "ana" },
+    guestPermissions: { seeGuests: true, invite: true, modify: false },
+    guests: [],
   });
 });
 
