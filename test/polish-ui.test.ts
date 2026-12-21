@@ -154,14 +154,14 @@ test("dates, times and the first day of the week follow the browser's locale", a
 });
 
 /** Data the tests create: shown as it was written, not from the catalog. */
-const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning", "zoe@example.org"];
+const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning", "zoe@example.org", "Office hours", "Zoe Booker", "Ask me anything."];
 
 /**
  * Two Users' data: ana's events, tasks and second calendar, and a
  * calendar ben shares with ana as a viewer, so every dialog can open;
  * ben is a guest of ana's Review (proposing a new time) and ana of ben's
  * Planning (unanswered); zoe@example.org, outside the Hub, is invited to
- * Review by email.
+ * Review by email; ana has a booking page with a request from Zoe Booker.
  */
 async function seed() {
   const review = await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1", emailGuests: ["zoe@example.org"] });
@@ -181,7 +181,22 @@ async function seed() {
   await api(ana, "POST", `/events/${review.id}/guests`, { username: "ben" });
   await api(ben, "PUT", `/events/${review.id}/proposal`, { start: "2026-06-16T16:00:00+02:00", end: "2026-06-16T17:00:00+02:00" });
   await api(ben, "POST", "/events", { title: "Planning", start: "2026-06-16T14:00:00+02:00", end: "2026-06-16T15:00:00+02:00", timeZone: ZONE, guests: ["ana"] });
+  // A booking page (#19) with a request waiting for ana's approval.
+  const office = await api(ana, "POST", "/booking-pages", {
+    title: "Office hours",
+    description: "Ask me anything.",
+    durations: [30, 60],
+    windows: [1, 2, 3, 4, 5].map((day) => ({ day, start: "09:00", end: "12:00" })),
+    horizonDays: 30,
+    requiresApproval: true,
+  });
+  const booked = await calendar.browser().post(office.url, { start: "2026-06-19T08:00:00.000Z", duration: "30", name: "Zoe Booker", email: "zoe.booker@example.org" });
+  expect(booked.status).toBe(200);
+  booking = { page: office.url, slot: `${office.url}/slot?duration=30&start=2026-06-19T09:00:00.000Z`, link: booked.url };
 }
+
+/** The seeded booking page's public link, one slot's form, and the booker's link. */
+let booking: { page: string; slot: string; link: string };
 
 /**
  * Opens every view and dialog in turn and runs `check` at each, naming
@@ -278,6 +293,23 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   });
   await dialog("New task", () => p.getByRole("button", { name: named("New task") }).click());
   await dialog("Edit task", () => p.getByRole("complementary").getByRole("button", { name: /^Call bank/ }).click());
+  // Booking pages (#19): the sidebar with a request, a new page, and the seeded one with its confirmations.
+  await p.getByRole("button", { name: named("Approve Zoe Booker's booking") }).waitFor();
+  await check("booking requests");
+  await dialog("New booking page", () => p.getByRole("button", { name: named("New booking page") }).click());
+  await dialog("Booking page", () => p.getByRole("button", { name: named("Edit Office hours") }).click(), async (d) => {
+    for (const [button, name] of [
+      ["Reset link", "reset link confirmation"],
+      ["Delete", "delete booking page confirmation"],
+    ]) {
+      await d.getByRole("button", { name: named(button!) }).click();
+      const confirm = p.getByRole("alertdialog");
+      await confirm.waitFor();
+      await check(name!);
+      await p.keyboard.press("Escape");
+      await confirm.waitFor({ state: "detached" });
+    }
+  });
 
   // The status bar, after moving an event with the keyboard.
   await event("Review").focus();
@@ -320,6 +352,17 @@ for (const colorScheme of ["light", "dark"] as const) {
       await rsvp.getByRole("button", { name: "Maybe" }).click();
       await rsvp.getByRole("status").getByText("You might go.").waitFor();
       for (const v of await axeViolations(rsvp)) found.push(`RSVP page, answered: ${v}`);
+      // The public booking pages (#19): slots, one slot's form, a form sent without a name, the booker's link.
+      await rsvp.goto(booking.page);
+      for (const v of await axeViolations(rsvp)) found.push(`booking page: ${v}`);
+      await rsvp.goto(booking.slot);
+      for (const v of await axeViolations(rsvp)) found.push(`booking form: ${v}`);
+      await rsvp.getByLabel("Your name").fill(" ");
+      await rsvp.getByRole("button", { name: "Book" }).click();
+      await rsvp.getByRole("alert").waitFor();
+      for (const v of await axeViolations(rsvp)) found.push(`booking form, no name: ${v}`);
+      await rsvp.goto(booking.link);
+      for (const v of await axeViolations(rsvp)) found.push(`booking link: ${v}`);
     } finally {
       await rsvp.context().close();
     }
