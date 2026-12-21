@@ -212,6 +212,24 @@ export interface ViewSettings {
   workingHours: { start: string; end: string; days: number[] };
   secondTimeZone: string | null;
   customDays: number;
+  /** Whether other Users see the User's busy times and working hours in Find a time. */
+  shareFreeBusy: boolean;
+}
+
+/** One person in Find a time (src/api/free-busy.ts on the server); `hidden`: they keep their free/busy to themselves. */
+export interface PersonFreeBusy {
+  sub: string;
+  username: string;
+  hidden: boolean;
+  timeZone: string | null;
+  workingHours: ViewSettings["workingHours"] | null;
+  busy: { start: string; end: string }[] | null;
+}
+
+export interface FreeBusyAnswer {
+  /** The signed-in User first. */
+  people: PersonFreeBusy[];
+  suggestions: { start: string; end: string }[];
 }
 
 /** A to-do (src/tasks.ts on the server). Due date and time float with the User: no time zone. */
@@ -337,6 +355,12 @@ export const api = {
   people: (q: string) => call<{ people: Person[] }>("GET", `/people?${new URLSearchParams({ q })}`).then((r) => r.people),
   /** Events matching `q` across every calendar the User can see, one occurrence each (a repeating event's next), upcoming first. */
   search: (q: string) => call<{ results: Occurrence[] }>("GET", `/search?${new URLSearchParams({ q })}`).then((r) => r.results),
+  /** Find a time: the User's and `usernames`' busy times in `start`-`end`, and slots of `minutes` that suit everyone. */
+  freeBusy: (usernames: string[], start: Date, end: Date, minutes: number) =>
+    call<FreeBusyAnswer>(
+      "GET",
+      `/free-busy?${new URLSearchParams({ users: usernames.join(","), start: start.toISOString(), end: end.toISOString(), duration: String(minutes) })}`,
+    ),
   settings: () => call<ViewSettings>("GET", "/settings"),
   updateSettings: (changes: Partial<ViewSettings>) => call<ViewSettings>("PATCH", "/settings", changes),
   /** Every task, or with `from`/`to` (`YYYY-MM-DD`, half-open) only those due then. */

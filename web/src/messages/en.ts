@@ -156,6 +156,23 @@ export const en = {
   "guests.canSeeGuests": "See the guest list",
 
   // Settings dialog
+  // Find a time
+  "findTime.open": "Find a time",
+  "findTime.title": "Find a time",
+  "findTime.previousDay": "Previous day",
+  "findTime.nextDay": "Next day",
+  "findTime.people": "Busy times side by side",
+  "findTime.busyList": "{username}'s busy times",
+  "findTime.busy": "Busy {start} – {end}",
+  "findTime.free": "Free all day",
+  "findTime.hidden": "{username} keeps their free/busy hidden.",
+  "findTime.suggestions": "Suggested times",
+  "findTime.slot": "{start} – {end}",
+  "findTime.none": "No time this day suits everyone.",
+  "findTime.hint": "Suggestions fit everyone's working hours, in their own time zones.",
+  "findTime.loading": "Loading…",
+  "findTime.failed": "Couldn't load free/busy.",
+
   "settings.title": "Settings",
   "settings.weekStart": "Week starts on",
   "settings.showWeekends": "Show weekends",
@@ -165,6 +182,8 @@ export const en = {
   "settings.secondZone": "Second time zone",
   "settings.none": "None",
   "settings.customDays": "Days in custom view",
+  "settings.shareFreeBusy": "Let others see when I'm busy",
+  "settings.shareFreeBusyHint": "Others see only busy times and your working hours, never what your events are, when they look for a time to meet.",
   "settings.theme": "Appearance",
   "settings.themeSystem": "Same as this device",
   "settings.themeLight": "Light",
