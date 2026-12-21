@@ -17,6 +17,7 @@ import {
   type Invitation,
   type Proposal,
 } from "./guests.ts";
+import type { EmailGuest, OutsideGuests } from "./outside-guests.ts";
 import type { User } from "./sessions.ts";
 
 /**
@@ -50,6 +51,15 @@ export interface Invitations {
   propose(user: User, eventId: string, proposal: Proposal & { dates: boolean }): Promise<Guest | "not-invited" | "invalid">;
   withdraw(user: User, eventId: string): Promise<"withdrawn" | "not-invited">;
   /**
+   * Invites a guest outside the Hub by email (who may: as `invite`), who is
+   * emailed the invitation. "mail-off" when the Admin hasn't set up SMTP,
+   * "too-many" past `MAX_EMAIL_GUESTS`. Inviting an address again changes
+   * nothing.
+   */
+  inviteEmail(user: User, eventId: string, email: string): Promise<EmailGuest | "not-found" | "forbidden" | "mail-off" | "too-many">;
+  /** Removes an outside guest (the organizer side only), who is emailed that. */
+  uninviteEmail(user: User, eventId: string, guestId: string): Promise<"removed" | "not-found" | "forbidden">;
+  /**
    * The organizer side accepts (the event, or that occurrence alone, moves
    * to the proposed time and the guest's answer becomes "accepted") or
    * declines (the proposal goes) a guest's proposal.
@@ -57,7 +67,7 @@ export interface Invitations {
   decide(user: User, eventId: string, sub: string, accept: boolean): Promise<Event | "not-found" | "forbidden" | "invalid">;
 }
 
-export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: Calendars, events_: Events): Invitations {
+export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: Calendars, events_: Events, outside: OutsideGuests): Invitations {
   async function access(user: User, eventId: string) {
     if (!isUuid(eventId)) return null;
     const [row] = await db.select().from(events).where(eq(events.id, eventId));
@@ -130,6 +140,23 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       if (!found?.guest) return "not-invited";
       await setGuest(eventId, user.sub, { proposedStart: null, proposedEnd: null, proposedFor: null });
       return "withdrawn";
+    },
+
+    async inviteEmail(user, eventId, email) {
+      const found = await access(user, eventId);
+      if (!found) return "not-found";
+      if (found.level !== "edit" && !(found.level === "guest" && found.row.guestsInvite)) return "forbidden";
+      if (!outside.enabled) return "mail-off";
+      const result = await db.transaction((tx) => outside.invite(tx, eventId, [email]));
+      if (result === "too-many") return result;
+      return result[0] ?? "not-found";
+    },
+
+    async uninviteEmail(user, eventId, guestId) {
+      const found = await access(user, eventId);
+      if (!found) return "not-found";
+      if (found.level !== "edit") return "forbidden";
+      return (await db.transaction((tx) => outside.uninvite(tx, eventId, guestId))) ? "removed" : "not-found";
     },
 
     async decide(user, eventId, sub, accept) {
