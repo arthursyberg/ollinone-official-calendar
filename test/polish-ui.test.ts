@@ -227,7 +227,15 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await quick.blur();
 
   await dialog("New event", () => p.keyboard.press("c"));
-  await dialog("Edit event", () => event("Review").click());
+  // Find a time over Review's guest (ben).
+  await dialog("Edit event", () => event("Review").click(), async (d) => {
+    await d.getByRole("button", { name: named("Find a time") }).click();
+    const finder = p.getByRole("dialog", { name: named("Find a time") });
+    await finder.getByRole("list", { name: named("Suggested times") }).waitFor();
+    await check("find a time dialog");
+    await p.keyboard.press("Escape");
+    await finder.waitFor({ state: "detached" });
+  });
   await dialog("Edit event", () => event("Standup").click(), async (d) => {
     await d.getByRole("button", { name: named("Delete") }).click();
     const scope = p.getByRole("dialog", { name: named("Delete repeating event") });
