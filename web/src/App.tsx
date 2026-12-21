@@ -6,6 +6,9 @@ import {
   canEditOccurrence,
   occurrenceKey,
   offlineState,
+  type Booking,
+  type BookingPage,
+  type BookingPageInput,
   signOutStarted,
   type CalendarEvent,
   type CalendarInfo,
@@ -20,6 +23,8 @@ import {
   type TaskInput,
   type ViewSettings,
 } from "./api.ts";
+import { BookingList } from "./BookingList.tsx";
+import { BookingPageDialog, type BookingDialogTarget } from "./BookingPageDialog.tsx";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { addDaysToIso, atMinutes, isoDate, minutesInto, parseIsoDate, setTimeZone, startOfDay, timeZones, yearOf } from "./dates.ts";
@@ -201,6 +206,49 @@ export function App({ boot }: { boot: Boot }) {
     reloadTasks();
   }, [reloadTasks]);
 
+  // Booking pages and the bookings waiting for approval (sidebar).
+  const [bookingPages, setBookingPages] = useState<BookingPage[]>([]);
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [bookingDialog, setBookingDialog] = useState<BookingDialogTarget | null>(null);
+  const latestBookings = useRef(0);
+  const reloadBookings = useCallback(async () => {
+    const request = ++latestBookings.current;
+    const [pages, list] = await Promise.all([api.bookingPages(), api.bookings()]);
+    if (request !== latestBookings.current) return;
+    setBookingPages(pages);
+    setBookings(list);
+  }, []);
+
+  useEffect(() => {
+    reloadBookings().catch(() => {});
+  }, [reloadBookings]);
+
+  async function saveBookingPage(input: BookingPageInput) {
+    if (bookingDialog?.kind === "edit") await api.updateBookingPage(bookingDialog.page.id, input);
+    else await api.createBookingPage(input);
+    setBookingDialog(null);
+    await reloadBookings();
+  }
+
+  async function deleteBookingPage() {
+    if (bookingDialog?.kind !== "edit") return;
+    await api.deleteBookingPage(bookingDialog.page.id);
+    setBookingDialog(null);
+    await reloadBookings();
+  }
+
+  async function resetBookingLink(): Promise<BookingPage> {
+    if (bookingDialog?.kind !== "edit") throw new Error("no page");
+    const page = await api.resetBookingLink(bookingDialog.page.id);
+    await reloadBookings();
+    return page;
+  }
+
+  async function decideBooking(booking: Booking, approve: boolean) {
+    await api.decideBooking(booking.id, approve);
+    await Promise.all([reloadBookings(), reload()]);
+  }
+
   const drag = useEventDrag({
     async onCommit(occurrence, start, end) {
       try {
@@ -230,6 +278,7 @@ export function App({ boot }: { boot: Boot }) {
       reloadCalendars();
       reload();
       reloadTasks();
+      reloadBookings().catch(() => {});
     },
     (alert) => setAlerts((shown) => (shown.some((a) => a.tag === alert.tag) ? shown : [...shown, alert])),
   );
@@ -412,7 +461,7 @@ export function App({ boot }: { boot: Boot }) {
   // typing or a dialog is open. Ctrl+Z (Cmd+Z) undoes.
   const shortcut = useRef<((e: KeyboardEvent) => boolean) | undefined>(undefined);
   shortcut.current = (e) => {
-    if (dialog || calendarDialog || taskDialog || details || settingsOpen || shortcutsOpen || scopeQuestion) return false;
+    if (dialog || calendarDialog || taskDialog || bookingDialog || details || settingsOpen || shortcutsOpen || scopeQuestion) return false;
     if (e.ctrlKey || e.metaKey) {
       if (e.key.toLowerCase() !== "z" || e.shiftKey || e.altKey || !lastChange) return false;
       undo();
@@ -602,6 +651,13 @@ export function App({ boot }: { boot: Boot }) {
             onNew={() => setCalendarDialog({ kind: "new" })}
           />
           <TaskList tasks={allTasks} onToggle={toggleTask} onOpen={openTask} onNew={() => setTaskDialog({ kind: "new", dueDate: null })} />
+          <BookingList
+            pages={bookingPages}
+            bookings={bookings}
+            onOpen={(page) => setBookingDialog({ kind: "edit", page })}
+            onNew={() => setBookingDialog({ kind: "new" })}
+            onDecide={decideBooking}
+          />
         </aside>
         <main>
           {settings && range && (view === "day" || view === "week" || view === "custom") && (
@@ -687,6 +743,19 @@ export function App({ boot }: { boot: Boot }) {
           onSave={saveCalendar}
           onDelete={calendarDialog.kind === "edit" ? deleteCalendar : undefined}
           onClose={() => setCalendarDialog(null)}
+        />
+      )}
+      {bookingDialog && (
+        <BookingPageDialog
+          key={bookingDialog.kind === "edit" ? bookingDialog.page.id : "new"}
+          target={bookingDialog}
+          calendars={calendarList}
+          zones={zones}
+          timeZone={timeZone}
+          onSave={saveBookingPage}
+          onDelete={bookingDialog.kind === "edit" ? deleteBookingPage : undefined}
+          onResetLink={bookingDialog.kind === "edit" ? resetBookingLink : undefined}
+          onClose={() => setBookingDialog(null)}
         />
       )}
       {taskDialog && (

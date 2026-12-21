@@ -409,6 +409,74 @@ export const reminderSweep = pgTable("reminder_sweep", {
 });
 
 /**
+ * Booking pages (#19): a User's public page where anyone with the link
+ * books a free slot. `token` (256 random bits, base64url) is the link;
+ * resetting it shuts out a leaked one. `windows` are weekly availability
+ * windows `[{day, start, end}]` (day as `Date#getDay`, times `HH:MM` on
+ * `time_zone`'s wall clock). Busy time comes from `calendar_ids` (checked
+ * against the owner's access at every lookup) and the calendar bookings
+ * land in, `calendar_id` (null once deleted: the default calendar then).
+ * Durations, buffers and notice are minutes. Erased with the User.
+ */
+export const bookingPages = pgTable(
+  "booking_pages",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerSub: text("owner_sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    token: text("token").notNull(),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""),
+    durations: integer("durations").array().notNull(),
+    windows: jsonb("windows").notNull(),
+    timeZone: text("time_zone").notNull(),
+    bufferBefore: integer("buffer_before").notNull().default(0),
+    bufferAfter: integer("buffer_after").notNull().default(0),
+    minimumNotice: integer("minimum_notice").notNull().default(0),
+    horizonDays: integer("horizon_days").notNull(),
+    calendarIds: uuid("calendar_ids").array().notNull(),
+    calendarId: uuid("calendar_id").references(() => calendars.id, { onDelete: "set null" }),
+    requiresApproval: boolean("requires_approval").notNull().default(false),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("booking_pages_token_idx").on(t.token), index("booking_pages_owner_idx").on(t.ownerSub)],
+);
+
+/**
+ * Bookings made through a booking page. `status`: `pending` (waiting for
+ * the owner's approval), `confirmed` (it has an event, `event_id`),
+ * `declined` (by the owner) or `cancelled` (by the booker, or by the owner
+ * deleting its event: `event_id` goes null). `token` (256 random bits) is
+ * the booker's link to see and cancel it. `email` only when mail is set up.
+ * Erased with the page.
+ */
+export const bookings = pgTable(
+  "bookings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pageId: uuid("page_id")
+      .notNull()
+      .references(() => bookingPages.id, { onDelete: "cascade" }),
+    token: text("token").notNull(),
+    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    name: text("name").notNull(),
+    email: text("email"),
+    note: text("note").notNull().default(""),
+    status: text("status").notNull(),
+    eventId: uuid("event_id").references(() => events.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("bookings_token_idx").on(t.token),
+    index("bookings_page_starts_idx").on(t.pageId, t.startsAt),
+    index("bookings_event_idx").on(t.eventId),
+  ],
+);
+
+/**
  * Which kinds of notification a User gets (#17); no row means all of
  * them. See `src/notification-preferences.ts`.
  */

@@ -424,6 +424,15 @@ export const api = {
   /** Registers this browser's push subscription (`PushSubscription.toJSON()`). */
   addDevice: (subscription: PushSubscriptionJSON, name: string) => call<Device>("POST", "/devices", { ...subscription, name }),
   removeDevice: (id: string) => call<void>("DELETE", `/devices/${encodeURIComponent(id)}`),
+  bookingPages: () => call<{ bookingPages: BookingPage[] }>("GET", "/booking-pages").then((r) => r.bookingPages),
+  createBookingPage: (input: BookingPageInput) => call<BookingPage>("POST", "/booking-pages", input),
+  updateBookingPage: (id: string, changes: Partial<BookingPageInput>) => call<BookingPage>("PATCH", `/booking-pages/${encodeURIComponent(id)}`, changes),
+  deleteBookingPage: (id: string) => call<void>("DELETE", `/booking-pages/${encodeURIComponent(id)}`),
+  /** A new public link; the old one stops working. */
+  resetBookingLink: (id: string) => call<BookingPage>("POST", `/booking-pages/${encodeURIComponent(id)}/reset-link`, {}),
+  /** Pending and confirmed bookings that haven't ended, soonest first. */
+  bookings: () => call<{ bookings: Booking[] }>("GET", "/bookings").then((r) => r.bookings),
+  decideBooking: (id: string, approve: boolean) => call<Booking>("POST", `/bookings/${encodeURIComponent(id)}/${approve ? "approve" : "decline"}`, {}),
   notificationPreferences: () => call<NotificationPreferences>("GET", "/notification-preferences"),
   updateNotificationPreferences: (changes: Partial<NotificationPreferences>) =>
     call<NotificationPreferences>("PATCH", "/notification-preferences", changes),
@@ -435,6 +444,51 @@ export interface NotificationPreferences {
   invitations: boolean;
   changes: boolean;
   answers: boolean;
+}
+
+/** A weekly availability window of a booking page: `day` as `Date#getDay`, times `HH:MM` on the page's zone. */
+export interface BookingWindow {
+  day: number;
+  start: string;
+  end: string;
+}
+
+/** A booking page (src/api/booking-pages.ts on the server). Durations, buffers and notice are minutes. */
+export interface BookingPageInput {
+  title: string;
+  description: string;
+  durations: number[];
+  windows: BookingWindow[];
+  timeZone: string;
+  bufferBefore: number;
+  bufferAfter: number;
+  minimumNotice: number;
+  horizonDays: number;
+  /** Calendars whose busy time keeps slots off. */
+  calendarIds: string[];
+  /** Where bookings land; null: the default calendar. */
+  calendarId: string | null;
+  requiresApproval: boolean;
+  enabled: boolean;
+}
+
+export interface BookingPage extends BookingPageInput {
+  id: string;
+  /** The public link. */
+  url: string;
+}
+
+export interface Booking {
+  id: string;
+  pageId: string;
+  pageTitle: string;
+  start: string;
+  end: string;
+  name: string;
+  email: string | null;
+  note: string;
+  status: "pending" | "confirmed";
+  eventId: string | null;
 }
 
 export interface EventReminders {

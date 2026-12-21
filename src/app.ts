@@ -32,6 +32,9 @@ import { createLive } from "./live.ts";
 import { createMail } from "./mail.ts";
 import { createOutsideGuests } from "./outside-guests.ts";
 import { rsvpRoutes } from "./rsvp.ts";
+import { bookRoutes } from "./book.ts";
+import { bookingPageRoutes } from "./api/booking-pages.ts";
+import { createBookingPages } from "./booking-pages.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
 import { homePage } from "./pages.ts";
@@ -137,6 +140,11 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   // session (src/rsvp.ts; rate limited per IP and per token).
   app.route("/rsvp", rsvpRoutes({ outside, clock: deps.clock }));
 
+  // Booking pages: anyone with the link books a free slot, with no
+  // session (src/book.ts; rate limited per IP and per link).
+  const bookingPages = createBookingPages(db, { clock: deps.clock, calendars, mail, appUrl: config.appUrl });
+  app.route("/", bookRoutes({ bookingPages, clock: deps.clock, mail: mail.enabled }));
+
   // Everything below needs a session.
   app.use("*", requireSession(auth));
 
@@ -164,6 +172,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/devices", deviceRoutes({ devices, publicKey: push.publicKey }));
   app.route("/api/notification-preferences", notificationPreferenceRoutes({ db }));
   app.route("/api", reminderRoutes({ reminders }));
+  app.route("/api", bookingPageRoutes({ bookingPages }));
   // Live updates (Server-Sent Events); see src/live.ts.
   app.get("/api/updates", (c) => live.stream(c, c.get("user"), c.get("session")));
 
