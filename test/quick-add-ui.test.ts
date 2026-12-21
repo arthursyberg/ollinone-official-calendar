@@ -108,6 +108,27 @@ test("More options opens the draft in the event dialog to change before saving",
   await expect.poll(events).toMatchObject([{ title: "Beach holiday", allDay: true, start: "2026-06-24", end: "2026-06-27" }]);
 });
 
+test("guests quick add knows are invited, both on Enter and through More options", async () => {
+  const guestsOf = async (title: string) => {
+    const found = (await events()).find((o) => (o.title as string).startsWith(title));
+    if (!found) return null;
+    const res = await ben.json("GET", `${calendar.config.appUrl}/api/events/${found.eventId as string}`);
+    return (JSON.parse(res.body).guests as { username: string }[]).map((g) => g.username);
+  };
+  await field().fill("Lunch with Ana Fri 1pm with Dora");
+  await expect.poll(() => preview().textContent()).toContain("Dora (not on Calendar)");
+  await field().press("Enter");
+  await expect.poll(() => guestsOf("Lunch with Ana")).toEqual(["ana"]);
+
+  await field().fill("Review with Ana Thu 3pm");
+  await expect.poll(() => preview().textContent()).toContain("ana");
+  await preview().getByRole("button", { name: "More options" }).click();
+  const dialog = page.getByRole("dialog", { name: "New event" });
+  await expect.poll(() => dialog.getByRole("list", { name: "Guest list" }).textContent()).toContain("ana");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => guestsOf("Review with Ana")).toEqual(["ana"]);
+});
+
 test("Escape clears the field and its preview", async () => {
   await field().fill("Dentist tomorrow");
   await preview().waitFor();

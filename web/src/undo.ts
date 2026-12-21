@@ -1,4 +1,5 @@
 import { api, ApiError, type CalendarEvent, type EventInput } from "./api.ts";
+import { t } from "./i18n.ts";
 
 /**
  * Undo for the User's last change. Each change made in the app records
@@ -15,19 +16,23 @@ export interface Change {
   revert(): Promise<void>;
 }
 
-/** The fields that put an event back as it was, calendar, rule and exceptions included. */
+/**
+ * The fields that put an event back as it was, calendar, rule, exceptions
+ * and guest permissions included. Guests count only when a deleted event is
+ * recreated: they are invited again, unanswered.
+ */
 function stored(event: CalendarEvent): EventInput {
-  const { id: _id, createdBy: _createdBy, originalStart: _originalStart, ...fields } = event;
-  return fields;
+  const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, invitation: _invitation, guests, ...fields } = event;
+  return { ...fields, guests: guests.map((g) => g.username) };
 }
 
 export const undoable = {
-  created: (event: CalendarEvent, message = "Event created"): Change => ({
+  created: (event: CalendarEvent, message = t("status.created")): Change => ({
     message,
     revert: () => api.deleteEvent(event.id),
   }),
   /** `split` is the series a "this and following" change made, which goes again. */
-  edited: (before: CalendarEvent, message = "Event saved", split?: CalendarEvent): Change => ({
+  edited: (before: CalendarEvent, message = t("status.saved"), split?: CalendarEvent): Change => ({
     message,
     revert: async () => {
       if (split) await api.deleteEvent(split.id);
@@ -40,7 +45,7 @@ export const undoable = {
    * is restored in place.
    */
   deleted: (before: CalendarEvent): Change => ({
-    message: "Event deleted",
+    message: t("status.deleted"),
     revert: async () => {
       try {
         await api.updateEvent(before.id, stored(before));

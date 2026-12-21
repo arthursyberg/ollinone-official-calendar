@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CALENDAR_COLORS, type CalendarInfo, type CalendarInput } from "./api.ts";
+import { t } from "./i18n.ts";
 import { SharingSection } from "./SharingSection.tsx";
 
 export type CalendarDialogTarget = { kind: "new" } | { kind: "edit"; calendar: CalendarInfo };
@@ -44,13 +45,13 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (name.trim() === "") return setError("Give the calendar a name.");
+    if (name.trim() === "") return setError(t("calendarDialog.needName"));
     setBusy(true);
     setError(null);
     try {
       await onSave({ name, color, description, ...(makeDefault && !initial?.isDefault ? { isDefault: true as const } : {}) });
     } catch {
-      setError("Couldn't save. Try again.");
+      setError(t("dialog.saveFailed"));
       setBusy(false);
     }
   }
@@ -62,30 +63,30 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
       await onDelete();
     } catch {
       setConfirming(false);
-      setError("Couldn't delete. Try again.");
+      setError(t("dialog.deleteFailed"));
       setBusy(false);
     }
   }
 
-  const title = target.kind === "new" ? "New calendar" : "Calendar settings";
+  const title = target.kind === "new" ? t("calendarDialog.new") : t("calendarDialog.settings");
 
   return (
     <dialog ref={dialog} className="calendar-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
         <h2 id={titleId}>{title}</h2>
         <label>
-          Name
+          {t("calendarDialog.name")}
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoFocus required />
         </label>
         <fieldset className="colors">
-          <legend>Color</legend>
+          <legend>{t("calendarDialog.color")}</legend>
           {CALENDAR_COLORS.map((c) => (
             <input
               key={c}
               type="radio"
               name="color"
               value={c}
-              aria-label={c}
+              aria-label={t("color.name", { color: c })}
               checked={color === c}
               onChange={() => setColor(c)}
               style={{ background: c }}
@@ -93,7 +94,7 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
           ))}
         </fieldset>
         <label>
-          Description
+          {t("dialog.description")}
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={5000} rows={3} />
         </label>
         {initial && (
@@ -104,10 +105,10 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
               disabled={initial.isDefault}
               onChange={(e) => setMakeDefault(e.target.checked)}
             />
-            Default for new events
+            {t("calendarDialog.default")}
           </label>
         )}
-        {initial?.isDefault && <p className="hint">To delete this calendar, make another calendar the default first.</p>}
+        {initial?.isDefault && <p className="hint">{t("calendarDialog.defaultHint")}</p>}
         {error && (
           <p className="error" role="alert">
             {error}
@@ -116,15 +117,15 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
         <div className="actions">
           {initial && (
             <button type="button" className="danger" onClick={() => setConfirming(true)} disabled={busy || initial.isDefault}>
-              Delete
+              {t("dialog.delete")}
             </button>
           )}
           <span className="spacer" />
           <button type="button" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("dialog.cancel")}
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            Save
+            {t("dialog.save")}
           </button>
         </div>
       </form>
@@ -141,15 +142,15 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
           }}
           onClose={(e) => e.stopPropagation()}
         >
-          <h2 id={confirmId}>Delete {initial.name}?</h2>
-          <p>The calendar and all its events will be deleted. This can't be undone.</p>
+          <h2 id={confirmId}>{t("calendarDialog.confirmDelete", { name: initial.name })}</h2>
+          <p>{t("calendarDialog.deleteWarning")}</p>
           <div className="actions">
             <span className="spacer" />
             <button type="button" onClick={() => setConfirming(false)} disabled={busy} autoFocus>
-              Cancel
+              {t("dialog.cancel")}
             </button>
             <button type="button" className="primary danger-fill" onClick={remove} disabled={busy}>
-              Delete calendar
+              {t("calendarDialog.deleteCalendar")}
             </button>
           </div>
         </dialog>

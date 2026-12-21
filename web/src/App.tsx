@@ -3,6 +3,8 @@ import { AgendaView } from "./AgendaView.tsx";
 import {
   api,
   canEditEvents,
+  canEditOccurrence,
+  occurrenceKey,
   offlineState,
   signOutStarted,
   type CalendarEvent,
@@ -19,7 +21,11 @@ import {
 } from "./api.ts";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
-import { addDaysToIso, isoDate, parseIsoDate, setTimeZone, timeZones, yearOf } from "./dates.ts";
+import { addDaysToIso, atMinutes, isoDate, minutesInto, parseIsoDate, setTimeZone, startOfDay, timeZones, yearOf } from "./dates.ts";
+import { t } from "./i18n.ts";
+import { ShortcutsDialog } from "./ShortcutsDialog.tsx";
+import { applyTheme, saveTheme, savedTheme, type Theme } from "./theme.ts";
+import { hhmmMinutes } from "./WeekView.tsx";
 import { EventDetails } from "./EventDetails.tsx";
 import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
@@ -53,15 +59,30 @@ interface ScopeQuestion {
 /** How often the now line moves. */
 const TICK_MS = 30_000;
 
+/** Screens this narrow (phones) get the touch layout (styles.css) and open on the day view. */
+const PHONE = "(max-width: 640px)";
+
+/**
+ * Single keys that work anywhere but in a text field or a dialog (listed
+ * for the User by ShortcutsDialog.tsx). Ctrl+Z undoes.
+ */
+const VIEW_KEYS: Record<string, ViewKind> = { d: "day", w: "week", m: "month", y: "year", a: "agenda", x: "custom" };
+
+/** Quick add's guests that name a User Calendar knows, as usernames to invite. */
+function knownGuests(guests: QuickAddDraft["guests"]): string[] {
+  return guests.flatMap((g) => (g.sub && g.username ? [g.username] : []));
+}
+
 /**
  * The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of
- * today, in the User's zone, without them). The date stays `YYYY-MM-DD` so
- * a change of zone keeps the same day.
+ * today, in the User's zone, without them; the day on a phone). The date
+ * stays `YYYY-MM-DD` so a change of zone keeps the same day.
  */
 function placeFromUrl(): { view: ViewKind; date: string } {
   const params = new URLSearchParams(window.location.search);
   const date = params.get("date");
-  return { view: parseView(params.get("view")), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
+  const view = params.get("view") ?? (window.matchMedia?.(PHONE).matches ? "day" : null);
+  return { view: parseView(view), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
 }
 
 export function App({ boot }: { boot: Boot }) {
@@ -78,6 +99,11 @@ export function App({ boot }: { boot: Boot }) {
   const offline = useSyncExternalStore(offlineState.subscribe, offlineState.get);
   const [settings, setSettings] = useState<ViewSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  /** The sidebar, on a phone (always shown on wider screens). */
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<Theme>(savedTheme);
+  useEffect(() => applyTheme(theme), [theme]);
   /** The User's calendars, in their order. */
   const [calendarList, setCalendarList] = useState<CalendarInfo[]>([]);
   const calendars = useMemo(() => new Map(calendarList.map((c) => [c.id, c])), [calendarList]);
@@ -174,23 +200,23 @@ export function App({ boot }: { boot: Boot }) {
   const drag = useEventDrag({
     async onCommit(occurrence, start, end) {
       try {
-        const times = { start: start.toISOString(), end: end.toISOString() };
+        const times = { start, end };
         if (occurrence.originalStart) {
           // One occurrence of a repeating event: which ones move?
           const scope = await askScope("edit");
-          if (scope) await changeOccurrence(occurrence.eventId, times, { occurrence: occurrence.originalStart, scope }, "Event moved");
+          if (scope) await changeOccurrence(occurrence.eventId, times, { occurrence: occurrence.originalStart, scope }, t("status.moved"));
         } else {
           const before = await api.event(occurrence.eventId);
           await api.updateEvent(occurrence.eventId, times);
-          record(undoable.edited(before, "Event moved"));
+          record(undoable.edited(before, t("status.moved")));
         }
       } catch {
-        setStatus("Couldn't move the event.");
+        setStatus(t("status.moveFailed"));
       } finally {
         await reload();
-        drag.clearPreview();
       }
     },
+    editable: (key) => shown.find((o) => occurrenceKey(o) === key && !o.busyOnly && canEditOccurrence(o, calendars)),
   });
 
   // Someone (maybe this User elsewhere) changed something this User sees.
@@ -217,8 +243,12 @@ export function App({ boot }: { boot: Boot }) {
   async function open(occurrence: Occurrence) {
     if (occurrence.busyOnly) return;
     const event = await api.event(occurrence.eventId, occurrence.originalStart);
-    // Viewers of a shared calendar read events; only owners and editors change them.
-    if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
+    // Viewers of a shared calendar read events, and guests answer them;
+    // owners and editors change them (and guests the organizer lets).
+    if (event.invitation) {
+      if (event.guestPermissions.modify) setDialog({ kind: "edit", event });
+      else setDetails(event);
+    } else if (calendars.get(event.calendarId)?.role === "viewer") setDetails(event);
     else setDialog({ kind: "edit", event });
   }
 
@@ -277,7 +307,7 @@ export function App({ boot }: { boot: Boot }) {
       const seriesWide = rrule !== dialog.event.rrule || (calendarId !== undefined && calendarId !== dialog.event.calendarId);
       const scope = await askScope("edit", !seriesWide);
       if (!scope) return;
-      await changeOccurrence(dialog.event.id, scope === "this" ? rest : fields, { occurrence: dialog.event.originalStart, scope }, "Event saved");
+      await changeOccurrence(dialog.event.id, scope === "this" ? rest : fields, { occurrence: dialog.event.originalStart, scope }, t("status.saved"));
     } else {
       await api.updateEvent(dialog.event.id, fields);
       record(undoable.edited(dialog.event));
@@ -304,9 +334,9 @@ export function App({ boot }: { boot: Boot }) {
 
   /** Creates a quick add draft and shows the day it lands on. */
   async function quickAdd(draft: QuickAddDraft) {
-    const { guests: _guests, ...fields } = draft;
-    const event = await api.createEvent(fields);
-    // #14 Invitations: invite the draft's guests that name a User (`sub`) to `event` here.
+    const { guests, ...fields } = draft;
+    // Guests that name a User Calendar knows are invited; the rest stay in the title only.
+    const event = await api.createEvent({ ...fields, guests: knownGuests(guests) });
     record(undoable.created(event));
     goTo(event.allDay ? parseIsoDate(event.start)! : new Date(event.start));
     await reload();
@@ -314,11 +344,10 @@ export function App({ boot }: { boot: Boot }) {
 
   /** Opens a quick add draft in the event dialog, to change it before saving. */
   function quickAddMore(draft: QuickAddDraft) {
-    const { guests: _guests, ...fields } = draft;
+    const { guests, ...fields } = draft;
     const start = draft.allDay ? parseIsoDate(draft.start)! : new Date(draft.start);
     const end = draft.allDay ? parseIsoDate(addDaysToIso(draft.end, -1))! : new Date(draft.end);
-    // #14 Invitations: hand the guests to the dialog once it has a guest list.
-    setDialog({ kind: "new", start, end, draft: fields });
+    setDialog({ kind: "new", start, end, draft: { ...fields, guests: knownGuests(guests) } });
   }
 
   async function changeTimeZone(zone: string) {
@@ -329,7 +358,7 @@ export function App({ boot }: { boot: Boot }) {
   async function duplicate() {
     if (dialog?.kind !== "edit") return;
     const copy = await api.duplicateEvent(dialog.event.id);
-    record(undoable.created(copy, "Event duplicated"));
+    record(undoable.created(copy, t("status.duplicated")));
     // Open the copy, to change what differs.
     setDialog({ kind: "edit", event: copy });
     await reload();
@@ -341,23 +370,53 @@ export function App({ boot }: { boot: Boot }) {
     setLastChange(null);
     try {
       await change.revert();
-      setStatus("Change undone");
+      setStatus(t("status.undone"));
     } catch {
-      setStatus("Couldn't undo.");
+      setStatus(t("status.undoFailed"));
     }
     await reload();
   }
 
-  // Ctrl+Z (Cmd+Z) undoes, unless the User is typing or a dialog is open.
-  const undoKey = useRef<(() => void) | undefined>(undefined);
-  undoKey.current = dialog || calendarDialog || taskDialog || details || settingsOpen ? undefined : undo;
+  /** A new event from the keyboard: the next hour today, else the start of the working day on the date shown. */
+  function createFromKeyboard() {
+    if (!settings) return;
+    const day = startOfDay(date);
+    const minutes =
+      isoDate(day) === isoDate(now) ? Math.min(23 * 60, (Math.floor(minutesInto(day, now) / 60) + 1) * 60) : hhmmMinutes(settings.workingHours.start);
+    setDialog({ kind: "new", start: atMinutes(day, minutes), end: atMinutes(day, Math.min(minutes + 60, 24 * 60)) });
+  }
+
+  // Keyboard shortcuts (VIEW_KEYS, ShortcutsDialog.tsx), unless the User is
+  // typing or a dialog is open. Ctrl+Z (Cmd+Z) undoes.
+  const shortcut = useRef<((e: KeyboardEvent) => boolean) | undefined>(undefined);
+  shortcut.current = (e) => {
+    if (dialog || calendarDialog || taskDialog || details || settingsOpen || shortcutsOpen || scopeQuestion) return false;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.key.toLowerCase() !== "z" || e.shiftKey || e.altKey || !lastChange) return false;
+      undo();
+      return true;
+    }
+    if (e.altKey) return false;
+    if (e.key === "?") {
+      setShortcutsOpen(true);
+      return true;
+    }
+    if (!settings || e.shiftKey) return false;
+    const key = e.key.toLowerCase();
+    const nextView = VIEW_KEYS[key];
+    if (nextView) goTo(date, nextView);
+    else if (key === "t") goTo(new Date());
+    else if (key === "j" || key === "n") goTo(step(view, date, 1, settings));
+    else if (key === "k" || key === "p") goTo(step(view, date, -1, settings));
+    else if (key === "c") createFromKeyboard();
+    else return false;
+    return true;
+  };
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
-      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]")) return;
-      if (!undoKey.current) return;
-      e.preventDefault();
-      undoKey.current();
+      if (e.defaultPrevented || e.repeat) return;
+      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable], dialog")) return;
+      if (shortcut.current?.(e)) e.preventDefault();
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -440,7 +499,7 @@ export function App({ boot }: { boot: Boot }) {
   const taskProps: TaskProps = { tasks: rangeTasks, onToggle: toggleTask, onOpen: openTask };
   const openDay = (day: Date) => goTo(day, "day");
   const startDrag: typeof drag.onEventPointerDown = (e, occurrence) => {
-    if (canEditEvents(calendars.get(occurrence.calendarId))) drag.onEventPointerDown(e, occurrence);
+    if (canEditOccurrence(occurrence, calendars)) drag.onEventPointerDown(e, occurrence);
   };
   const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
   const period = settings ? periodName(view, settings) : "";
@@ -449,20 +508,30 @@ export function App({ boot }: { boot: Boot }) {
     <div className="app" data-live={live}>
       <header className="top">
         <div className="nav">
-          <button type="button" onClick={() => goTo(new Date())}>
-            Today
+          <button
+            type="button"
+            className="icon menu-button"
+            aria-label={t("nav.menu")}
+            aria-expanded={menuOpen}
+            aria-controls="sidebar"
+            onClick={() => setMenuOpen(!menuOpen)}
+          >
+            ☰
           </button>
-          <button type="button" aria-label={`Previous ${period}`} disabled={!settings} onClick={() => goTo(step(view, date, -1, settings!))}>
+          <button type="button" onClick={() => goTo(new Date())}>
+            {t("nav.today")}
+          </button>
+          <button type="button" aria-label={t("nav.previous", { period })} disabled={!settings} onClick={() => goTo(step(view, date, -1, settings!))}>
             ‹
           </button>
-          <button type="button" aria-label={`Next ${period}`} disabled={!settings} onClick={() => goTo(step(view, date, 1, settings!))}>
+          <button type="button" aria-label={t("nav.next", { period })} disabled={!settings} onClick={() => goTo(step(view, date, 1, settings!))}>
             ›
           </button>
           <h1>{range ? viewTitle(view, date, range) : ""}</h1>
         </div>
         <QuickAdd onAdd={quickAdd} onMore={quickAddMore} />
         {settings && (
-          <div className="views" role="group" aria-label="View">
+          <div className="views" role="group" aria-label={t("nav.views")}>
             {VIEWS.map((v) => (
               <button key={v} type="button" aria-pressed={v === view} onClick={() => goTo(date, v)}>
                 {viewName(v, settings)}
@@ -472,24 +541,37 @@ export function App({ boot }: { boot: Boot }) {
         )}
         <div className="account">
           <SearchBox calendars={calendars} onPick={showFound} />
-          <ZoneSelect label="Time zone" zones={zones} value={timeZone} onChange={changeTimeZone} />
+          <ZoneSelect label={t("nav.timeZone")} zones={zones} value={timeZone} onChange={changeTimeZone} />
+          <button type="button" className="icon" aria-label={t("nav.shortcuts")} onClick={() => setShortcutsOpen(true)}>
+            ?
+          </button>
           <button type="button" onClick={() => setSettingsOpen(true)} disabled={!settings}>
-            Settings
+            {t("nav.settings")}
           </button>
           <span className="username">{boot.user.username}</span>
           <form method="post" action="/auth/sign-out" onSubmit={signOutStarted}>
-            <button type="submit">Sign out</button>
+            <button type="submit">{t("nav.signOut")}</button>
           </form>
         </div>
       </header>
       {offline && (
         <p className="offline" role="status">
-          You're offline: showing the copy saved on this device. Changes can't be saved until you're back online.
+          {t("offline.notice")}
         </p>
       )}
       <div className="body">
-        <aside className="sidebar">
-          {settings && <MiniMonth date={date} weekStart={settings.weekStart} today={now} onPick={(d) => goTo(d)} />}
+        <aside id="sidebar" className={menuOpen ? "sidebar open" : "sidebar"}>
+          {settings && (
+            <MiniMonth
+              date={date}
+              weekStart={settings.weekStart}
+              today={now}
+              onPick={(d) => {
+                setMenuOpen(false);
+                goTo(d);
+              }}
+            />
+          )}
           <CalendarList
             calendars={calendarList}
             onToggle={toggleCalendar}
@@ -539,8 +621,23 @@ export function App({ boot }: { boot: Boot }) {
           )}
         </main>
       </div>
+      <p id="event-keys-help" hidden>
+        {t("event.keysHelp")}
+      </p>
       <StatusBar message={status} onUndo={lastChange ? undo : undefined} onDismiss={() => setStatus(null)} />
-      {settingsOpen && settings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && settings && (
+        <SettingsDialog
+          settings={settings}
+          theme={theme}
+          onTheme={(next) => {
+            saveTheme(next);
+            setTheme(next);
+          }}
+          onSave={saveSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       {calendarDialog?.kind === "edit" && calendarDialog.calendar.role !== "owner" && (
         <SharedCalendarDialog
           key={calendarDialog.calendar.id}
@@ -550,7 +647,16 @@ export function App({ boot }: { boot: Boot }) {
           onClose={() => setCalendarDialog(null)}
         />
       )}
-      {details && <EventDetails key={details.id} event={details} calendar={calendars.get(details.calendarId)} onClose={() => setDetails(null)} />}
+      {details && (
+        <EventDetails
+          key={details.id}
+          event={details}
+          calendar={calendars.get(details.calendarId)}
+          me={boot.user.sub}
+          onChanged={() => reload()}
+          onClose={() => setDetails(null)}
+        />
+      )}
       {calendarDialog && (calendarDialog.kind === "new" || calendarDialog.calendar.role === "owner") && (
         <CalendarDialog
           key={calendarDialog.kind === "edit" ? calendarDialog.calendar.id : "new"}
@@ -576,10 +682,17 @@ export function App({ boot }: { boot: Boot }) {
           timeZone={timeZone}
           calendars={calendarList.filter(canEditEvents)}
           onSave={save}
-          onDelete={dialog.kind === "edit" ? remove : undefined}
+          onDelete={dialog.kind === "edit" && !dialog.event.invitation ? remove : undefined}
           onDuplicate={dialog.kind === "edit" ? duplicate : undefined}
           onClose={() => setDialog(null)}
           me={boot.user.sub}
+          guestMode={dialog.kind === "edit" && Boolean(dialog.event.invitation)}
+          onEventMoved={() => {
+            // The dialog's times are stale now.
+            setDialog(null);
+            setStatus(t("status.proposalAccepted"));
+            reload();
+          }}
         />
       )}
       {scopeQuestion && (

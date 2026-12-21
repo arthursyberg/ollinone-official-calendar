@@ -157,6 +157,10 @@ export const events = pgTable(
      * wall clock (see `src/recurrence.ts`). Null for a one-off event.
      */
     rrule: text("rrule"),
+    /** What the event's guests may do (see `event_guests`): see who else is invited, invite others, change the event. */
+    guestsSeeGuests: boolean("guests_see_guests").notNull().default(true),
+    guestsInvite: boolean("guests_invite").notNull().default(true),
+    guestsModify: boolean("guests_modify").notNull().default(false),
     /** Who created it; null once that User is erased ("deleted user"). */
     createdBy: text("created_by").references(() => users.sub, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
@@ -183,6 +187,36 @@ export const eventExceptions = pgTable(
     changes: jsonb("changes").notNull().default({}),
   },
   (t) => [primaryKey({ columns: [t.eventId, t.originalStart] })],
+);
+
+/**
+ * Users invited to an event (its guests). The organizer is the owner of the
+ * event's calendar; its owner and editors manage the guests. `response` is
+ * `needsAction` (unanswered), `accepted`, `declined` or `tentative` (maybe),
+ * for the whole series of a repeating event. A guest may propose a new time
+ * (`proposed_start`/`proposed_end`; for a repeating event for the
+ * occurrence `proposed_for` names by its original start), which the
+ * organizer accepts or declines. `hidden`: a declined invitation the guest
+ * removed from their views. Erased with the event or the guest (User
+ * Deletion removes them from guest lists).
+ */
+export const eventGuests = pgTable(
+  "event_guests",
+  {
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    sub: text("sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    response: text("response").notNull().default("needsAction"),
+    hidden: boolean("hidden").notNull().default(false),
+    proposedStart: timestamp("proposed_start", { withTimezone: true }),
+    proposedEnd: timestamp("proposed_end", { withTimezone: true }),
+    proposedFor: timestamp("proposed_for", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.sub] }), index("event_guests_sub_idx").on(t.sub)],
 );
 
 /**

@@ -227,6 +227,16 @@ export function formatDate(
   return date.toLocaleDateString(undefined, { ...options, timeZone: zone });
 }
 
+/** The local day of the month in the browser's locale's digits, for a day's heading or cell. */
+export function formatDay(date: Date): string {
+  return formatDate(date, { day: "numeric" });
+}
+
+/** The local year in the browser's locale's digits. */
+export function formatYear(date: Date): string {
+  return formatDate(date, { year: "numeric" });
+}
+
 /** A `YYYY-MM-DD` date for people, like "Thu, Dec 24". */
 export function formatIsoDate(value: string, options: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }): string {
   return new Date(`${value}T12:00:00Z`).toLocaleDateString(undefined, { ...options, timeZone: "UTC" });
