@@ -25,9 +25,14 @@ interface Cookie {
 export class Browser {
   #aliases: Map<string, string>;
   #cookies = new Map<string, Map<string, Cookie>>();
+  /** Calendar's public address, for a browser made by `calendar.browser()` (see `api` in `people.ts`). */
+  readonly appUrl: string | undefined;
+  /** Sent as `Accept-Language` with every request when set (the person's browser language). */
+  language: string | undefined;
 
-  constructor(aliases: Record<string, string> = {}) {
+  constructor(aliases: Record<string, string> = {}, appUrl?: string) {
     this.#aliases = new Map(Object.entries(aliases));
+    this.appUrl = appUrl;
   }
 
   /** GETs `url` and follows redirects. */
@@ -98,7 +103,7 @@ export class Browser {
       redirects.push(current.toString());
       const res = await fetch(this.#real(current), {
         method: request.method,
-        headers: { ...request.headers, cookie: this.#cookieHeader(current.origin) },
+        headers: { ...(this.language ? { "accept-language": this.language } : {}), ...request.headers, cookie: this.#cookieHeader(current.origin) },
         body: request.body,
         redirect: "manual",
       });

@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, defaultCalendar, eventCreator, signedIn, type Person } from "./harness/people.ts";
 
 // Inviting other Users to events, through the JSON API.
 
@@ -21,12 +20,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  sub: string;
-  username: string;
-  browser: Browser;
-}
-
 interface EventJson {
   id: string;
   calendarId: string;
@@ -39,34 +32,7 @@ interface EventJson {
   invitation?: { response: string; hidden: boolean };
 }
 
-function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, username, browser };
-}
-
-async function defaultCalendar(person: Person): Promise<string> {
-  const res = await api(person, "GET", "/calendars");
-  return (JSON.parse(res.body).calendars as { id: string; isDefault: boolean; role: string }[]).find((c) => c.isDefault && c.role === "owner")!.id;
-}
-
-async function createEvent(person: Person, fields: Record<string, unknown> = {}) {
-  const res = await api(person, "POST", "/events", {
-    title: "Planning",
-    start: "2026-06-16T09:00:00Z",
-    end: "2026-06-16T10:00:00Z",
-    timeZone: "UTC",
-    location: "Room 4",
-    ...fields,
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as EventJson;
-}
+const createEvent = eventCreator<EventJson>({ title: "Planning", location: "Room 4" });
 
 async function invite(person: Person, eventId: string, username: string) {
   const res = await api(person, "POST", `/events/${eventId}/guests`, { username });
@@ -93,8 +59,8 @@ async function occurrences(person: Person) {
 }
 
 test("an invitation appears on the guest's default calendar, unanswered", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const planning = await createEvent(ana, { visibility: "private" });
 
   const guest = await invite(ana, planning.id, "ben");
@@ -119,9 +85,9 @@ test("an invitation appears on the guest's default calendar, unanswered", async 
 });
 
 test("a guest answers yes, no or maybe, and the organizer sees each answer", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const planning = await createEvent(ana, { guests: ["ben", "cy"] });
 
   expect((await respond(ben, planning.id, { response: "accepted" })).status).toBe(200);
@@ -140,8 +106,8 @@ test("a guest answers yes, no or maybe, and the organizer sees each answer", asy
 });
 
 test("a declined invitation can be hidden from the guest's views, and shows again when answered otherwise", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const planning = await createEvent(ana, { guests: ["ben"] });
 
   expect((await respond(ben, planning.id, { hidden: true })).status).toBe(400);
@@ -156,9 +122,9 @@ test("a declined invitation can be hidden from the guest's views, and shows agai
 });
 
 test("a guest proposes a new time, which the organizer accepts or declines", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const planning = await createEvent(ana, { guests: ["ben", "cy"] });
 
   const proposed = await api(ben, "PUT", `/events/${planning.id}/proposal`, { start: "2026-06-17T14:00:00Z", end: "2026-06-17T15:00:00Z" });
@@ -193,10 +159,10 @@ test("a guest proposes a new time, which the organizer accepts or declines", asy
 });
 
 test("the organizer chooses whether guests see the guest list, invite others or change the event", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  await signedIn("cy");
-  await signedIn("dan");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  await signedIn(calendar, hub, "cy");
+  await signedIn(calendar, hub, "dan");
   const planning = await createEvent(ana, { guests: ["ben", "cy"], guestPermissions: { seeGuests: false, invite: false } });
   expect(planning.guestPermissions).toEqual({ seeGuests: false, invite: false, modify: false });
 
@@ -222,8 +188,8 @@ test("the organizer chooses whether guests see the guest list, invite others or 
 });
 
 test("the organizer removes guests, can't invite themself, and unknown usernames are refused", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const planning = await createEvent(ana, { guests: ["ben"] });
 
   expect((await api(ana, "POST", `/events/${planning.id}/guests`, { username: "ana" })).status).toBe(400);
@@ -237,8 +203,8 @@ test("the organizer removes guests, can't invite themself, and unknown usernames
 });
 
 test("changes and cancellations reach guests", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const planning = await createEvent(ana, { guests: ["ben"] });
 
   await api(ana, "PATCH", `/events/${planning.id}`, { start: "2026-06-18T13:00:00Z", end: "2026-06-18T14:00:00Z", title: "Planning (moved)" });
@@ -249,8 +215,8 @@ test("changes and cancellations reach guests", async () => {
 });
 
 test("a deleted User is removed from guest lists", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const planning = await createEvent(ana, { guests: ["ben"] });
   await respond(ben, planning.id, { response: "accepted" });
 
@@ -261,8 +227,8 @@ test("a deleted User is removed from guest lists", async () => {
 });
 
 test("a guest of an editable calendar's event sees it once, as their calendar shows it", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const anas = await defaultCalendar(ana);
   expect((await api(ana, "POST", `/calendars/${anas}/shares`, { username: "ben", role: "viewer" })).status).toBe(200);
   const planning = await createEvent(ana, { guests: ["ben"] });
@@ -274,8 +240,8 @@ test("a guest of an editable calendar's event sees it once, as their calendar sh
 });
 
 test("splitting a repeating event at an occurrence keeps the guests and their answers on both parts", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const standup = await createEvent(ana, { title: "Standup", rrule: "FREQ=DAILY;COUNT=5", guests: ["ben"] });
   await respond(ben, standup.id, { response: "accepted" });
   await api(ben, "PUT", `/events/${standup.id}/proposal`, { start: "2026-06-19T11:00:00Z", end: "2026-06-19T12:00:00Z", occurrence: "2026-06-19T09:00:00Z" });
@@ -298,9 +264,9 @@ test("splitting a repeating event at an occurrence keeps the guests and their an
 });
 
 test("search finds the events a User is invited to, and events by their guests' names", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const planning = await createEvent(ana, { visibility: "private", guests: ["ben", "cy"], guestPermissions: { seeGuests: false } });
   const search = async (person: Person, q: string) =>
     JSON.parse((await api(person, "GET", `/search?${new URLSearchParams({ q })}`)).body).results as Record<string, unknown>[];
@@ -317,8 +283,8 @@ test("search finds the events a User is invited to, and events by their guests' 
 });
 
 test("a proposal for a repeating event names one occurrence, and accepting moves only that one", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const standup = await createEvent(ana, { title: "Standup", rrule: "FREQ=DAILY;COUNT=5", guests: ["ben"] });
   const at = (start: string, end: string, occurrence?: string) => ({ start, end, ...(occurrence ? { occurrence } : {}) });
 

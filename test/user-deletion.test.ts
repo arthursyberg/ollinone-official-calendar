@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, createEvent, signedIn } from "./harness/people.ts";
 
 // User Deletion of a User whose calendars are shared, or who made events in
 // others' calendars, through the Notice endpoint and the JSON API.
@@ -30,23 +31,7 @@ interface CalendarJson {
   owner: { sub: string; username: string } | null;
 }
 
-interface Person {
-  sub: string;
-  browser: Browser;
-}
-
 const DAY = 24 * 60 * 60 * 1000;
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
 
 async function calendars(browser: Browser) {
   const res = await api(browser, "GET", "/calendars");
@@ -67,16 +52,8 @@ async function share(owner: Browser, calendarId: string, username: string, role:
   calendar.clock.advance(DAY);
 }
 
-async function createEvent(browser: Browser, calendarId: string, title = "Review") {
-  const res = await api(browser, "POST", "/events", {
-    title,
-    start: "2026-06-16T09:00:00Z",
-    end: "2026-06-16T10:00:00Z",
-    timeZone: "UTC",
-    calendarId,
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as { id: string; createdBy: unknown };
+async function newEvent(browser: Browser, calendarId: string, title = "Review") {
+  return createEvent<{ id: string; createdBy: unknown }>(browser, { title, calendarId });
 }
 
 async function event(browser: Browser, id: string) {
@@ -92,28 +69,28 @@ async function erase(sub: string) {
 }
 
 test("events say who created them", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const team = await createCalendar(ana.browser, "Team");
   await share(ana.browser, team.id, "ben", "editor");
 
-  const bens = await createEvent(ben.browser, team.id);
+  const bens = await newEvent(ben.browser, team.id);
 
   expect(bens.createdBy).toEqual({ sub: ben.sub, username: "ben" });
   expect((await event(ana.browser, bens.id)).createdBy).toEqual({ sub: ben.sub, username: "ben" });
 });
 
 test("a shared calendar passes to its longest-standing editor, events and all", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
-  const dan = await signedIn("dan");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
+  const dan = await signedIn(calendar, hub, "dan");
   const [anasDefault] = await calendars(ana.browser);
   await share(ana.browser, anasDefault!.id, "ben", "viewer");
   await share(ana.browser, anasDefault!.id, "cy", "editor");
   await share(ana.browser, anasDefault!.id, "dan", "editor");
-  const anas = await createEvent(ana.browser, anasDefault!.id, "Ana's");
-  const dans = await createEvent(dan.browser, anasDefault!.id, "Dan's");
+  const anas = await newEvent(ana.browser, anasDefault!.id, "Ana's");
+  const dans = await newEvent(dan.browser, anasDefault!.id, "Dan's");
 
   await erase(ana.sub);
 
@@ -147,11 +124,11 @@ test("a shared calendar passes to its longest-standing editor, events and all", 
 });
 
 test("a shared calendar without editors stays read-only for its viewers, owned by no one", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const work = await createCalendar(ana.browser, "Work");
-  const review = await createEvent(ana.browser, work.id);
+  const review = await newEvent(ana.browser, work.id);
   await share(ana.browser, work.id, "ben", "viewer");
   await share(ana.browser, work.id, "cy", "freebusy");
 
@@ -194,11 +171,11 @@ test("a shared calendar without editors stays read-only for its viewers, owned b
 });
 
 test("events a User made in others' calendars stay, credited to deleted user", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const [bensDefault] = await calendars(ben.browser);
   await share(ben.browser, bensDefault!.id, "ana", "editor");
-  const anas = await createEvent(ana.browser, bensDefault!.id, "Planning");
+  const anas = await newEvent(ana.browser, bensDefault!.id, "Planning");
 
   await erase(ana.sub);
 
@@ -209,11 +186,11 @@ test("events a User made in others' calendars stay, credited to deleted user", a
 });
 
 test("the erased User's unshared calendars go, and a restored User gets none back", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const [anasDefault] = await calendars(ana.browser);
   const team = await createCalendar(ana.browser, "Team");
-  await createEvent(ana.browser, anasDefault!.id, "Private");
+  await newEvent(ana.browser, anasDefault!.id, "Private");
   await share(ana.browser, team.id, "ben", "editor");
 
   await erase(ana.sub);
@@ -231,9 +208,9 @@ test("the erased User's unshared calendars go, and a restored User gets none bac
 });
 
 test("a repeated Notice changes nothing more, and a forged one changes nothing", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const team = await createCalendar(ana.browser, "Team");
   await share(ana.browser, team.id, "ben", "editor");
   await share(ana.browser, team.id, "cy", "editor");

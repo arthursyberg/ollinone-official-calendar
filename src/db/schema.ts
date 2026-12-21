@@ -15,6 +15,8 @@ export const users = pgTable("users", {
    * from before time zones, filled at their next sign-in).
    */
   timeZone: text("time_zone"),
+  /** The `Accept-Language` locale of the browser the User last signed in with (pushes' dates); null: unknown. */
+  locale: text("locale"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
 });
 
@@ -464,7 +466,8 @@ export const bookings = pgTable(
     endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
     name: text("name").notNull(),
     email: text("email"),
-    note: text("note").notNull().default(""),
+    /** The booker's `Accept-Language` locale when they booked, for later emails; null: unknown. */
+    locale: text("locale"),
     status: text("status").notNull(),
     eventId: uuid("event_id").references(() => events.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),

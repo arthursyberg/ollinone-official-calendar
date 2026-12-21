@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, eventCreator } from "./harness/people.ts";
 
 // Keyboard shortcuts and the shortcut list, and moving and resizing events
 // with the keyboard (and all-day bars with the mouse), in a real browser.
@@ -47,18 +48,10 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function api(method: string, path: string, body?: unknown) {
-  return ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function createEvent(event: Record<string, unknown>): Promise<{ id: string }> {
-  const res = await api("POST", "/events", { timeZone: ZONE, ...event });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body);
-}
+const createEvent = eventCreator({ timeZone: ZONE });
 
 async function readEvent(id: string): Promise<{ start: string; end: string }> {
-  return JSON.parse((await api("GET", `/events/${id}`)).body);
+  return JSON.parse((await api(ana, "GET", `/events/${id}`)).body);
 }
 
 async function open(query: string) {
@@ -111,7 +104,7 @@ test("c opens a new event, and shortcuts do nothing while typing", async () => {
   expect(place().view).toBe("week");
   await dialog.getByRole("button", { name: "Save" }).click();
   await dialog.waitFor({ state: "detached" });
-  const res = await api("GET", `/occurrences?${new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-23T00:00:00Z", timeZone: ZONE })}`);
+  const res = await api(ana, "GET", `/occurrences?${new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-23T00:00:00Z", timeZone: ZONE })}`);
   expect(JSON.parse(res.body).occurrences.map((o: { title: string }) => o.title)).toEqual(["max"]);
 });
 
@@ -131,7 +124,7 @@ test("? shows the list of shortcuts", async () => {
 });
 
 test("arrow keys move a focused event, and Shift+arrows change its length", async () => {
-  const { id } = await createEvent({ title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
   await open("view=week&date=2026-06-16");
   await eventBlock("Review").focus();
 
@@ -150,7 +143,7 @@ test("arrow keys move a focused event, and Shift+arrows change its length", asyn
 });
 
 test("arrow keys move an all-day event in the month view by days and weeks", async () => {
-  const { id } = await createEvent({ title: "Trip", allDay: true, start: "2026-06-16", end: "2026-06-18" });
+  const { id } = await createEvent(ana, { title: "Trip", allDay: true, start: "2026-06-16", end: "2026-06-18" });
   await open("view=month&date=2026-06-16");
   await page.getByRole("main").getByRole("button", { name: /^Trip,/ }).first().focus();
   await page.keyboard.press("ArrowRight");
@@ -160,7 +153,7 @@ test("arrow keys move an all-day event in the month view by days and weeks", asy
 });
 
 test("all-day bars in the week view can be dragged to other days", async () => {
-  const { id } = await createEvent({ title: "Offsite", allDay: true, start: "2026-06-16", end: "2026-06-17" });
+  const { id } = await createEvent(ana, { title: "Offsite", allDay: true, start: "2026-06-16", end: "2026-06-17" });
   await open("view=week&date=2026-06-16");
   const bar = eventBlock("Offsite");
   const box = (await bar.boundingBox())!;

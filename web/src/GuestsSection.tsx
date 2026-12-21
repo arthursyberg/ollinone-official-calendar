@@ -3,6 +3,7 @@ import { api, ApiError, responseName, type CalendarEvent, type EmailGuest, type 
 import { features } from "./features.ts";
 import { addDaysToIso, formatDate, formatIsoDate, formatTime } from "./dates.ts";
 import { t } from "./i18n.ts";
+import { useAction } from "./useAction.ts";
 
 interface Props {
   /** The saved event, or null for a new one (then guests are `pending` usernames, invited on save). */
@@ -32,21 +33,7 @@ export function GuestsSection({ event, pending = [], onPendingChange, pendingEma
   const headingId = useId();
   const [guests, setGuests] = useState<Guest[]>(event?.guests ?? []);
   const [emailGuests, setEmailGuests] = useState<EmailGuest[]>(event?.emailGuests ?? []);
-  const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function run(action: () => Promise<void>, failure: string) {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await action();
-    } catch (err) {
-      setMessage(failure);
-      throw err;
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { busy, message, setMessage, run } = useAction();
 
   async function invite(username: string): Promise<boolean> {
     if (!event) {

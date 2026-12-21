@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "vitest";
 import { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startRecordingSmtpServer, type Mail, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, eventCreator, ok, quiet, signedIn, type Person } from "./harness/people.ts";
 
 // Guests outside the Hub (#18): invited by email when the Admin has set
 // up SMTP, answering through a token link with no sign-in, and emailed
@@ -41,42 +41,13 @@ afterEach(async () => {
   await smtp?.stop();
 });
 
-interface Person {
-  sub: string;
-  username: string;
-  browser: Browser;
-}
-
 interface EventJson {
   id: string;
   title: string;
   emailGuests: { id: string; email: string; response: string }[];
 }
 
-function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, username, browser };
-}
-
-async function createEvent(person: Person, fields: Record<string, unknown> = {}) {
-  const res = await api(person, "POST", "/events", {
-    title: "Planning",
-    start: "2027-01-04T09:00:00Z",
-    end: "2027-01-04T10:00:00Z",
-    timeZone: "Europe/Prague",
-    location: "Room 4",
-    description: "Bring the numbers.",
-    ...fields,
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as EventJson;
-}
+const createEvent = eventCreator<EventJson>({ title: "Planning", start: "2027-01-04T09:00:00Z", end: "2027-01-04T10:00:00Z", timeZone: "Europe/Prague", location: "Room 4", description: "Bring the numbers." });
 
 async function inviteEmail(person: Person, eventId: string, email: string) {
   const res = await api(person, "POST", `/events/${eventId}/guests`, { email });
@@ -114,7 +85,7 @@ function outsider(): Browser {
 
 test("an outside guest is emailed an invitation, opens its link without signing in and answers", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const planning = await createEvent(ana);
 
   const guest = await inviteEmail(ana, planning.id, "Zoe@Example.org");
@@ -152,7 +123,7 @@ function bootOf(body: string) {
 
 test("without SMTP, inviting by email is refused and the browser app is told mail is off", async () => {
   await start({ mail: false });
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
 
   const res = await api(ana, "POST", `/events/${planning.id}/guests`, { email: "zoe@example.org" });
@@ -166,7 +137,7 @@ test("without SMTP, inviting by email is refused and the browser app is told mai
 
 test("with SMTP the browser app is told mail is on, and mail goes through the Admin's mail account", async () => {
   await start({ smtpAuth: true });
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   expect(bootOf((await ana.browser.get(`${calendar.config.appUrl}/`)).body).mail).toBe(true);
 
   await createEvent(ana, { emailGuests: ["zoe@example.org", { email: "Yan@Example.org" }] });
@@ -177,7 +148,7 @@ test("with SMTP the browser app is told mail is on, and mail goes through the Ad
 
 test("malformed addresses are refused; inviting an address again sends nothing new", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const planning = await createEvent(ana);
 
   for (const email of ["", "zoe", "zoe@", "zoe@example", "a b@example.org", "zoe@example.org\r\nBcc: x@example.org", 42]) {
@@ -197,7 +168,7 @@ test("malformed addresses are refused; inviting an address again sends nothing n
 
 test("each guest's link carries at least 128 random bits and shows only their event", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const planning = await createEvent(ana, { emailGuests: ["zoe@example.org", "yan@example.org"] });
   await createEvent(ana, { title: "Secret retreat", location: "Island", emailGuests: ["xia@example.org"] });
 
@@ -226,7 +197,7 @@ test("each guest's link carries at least 128 random bits and shows only their ev
 
 test("a guest can change their answer, and a bad answer changes nothing", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
   const link = rsvpLink(await mailTo("zoe@example.org"));
   const zoe = outsider();
@@ -242,7 +213,7 @@ test("a guest can change their answer, and a bad answer changes nothing", async 
 
 test("outside guests are emailed when the event changes, with their link, but not for changes they can't see", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
   const link = rsvpLink(await mailTo("zoe@example.org"));
 
@@ -262,7 +233,7 @@ test("outside guests are emailed when the event changes, with their link, but no
 
 test("outside guests are emailed when the event is cancelled, and their link stops working", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
   const link = rsvpLink(await mailTo("zoe@example.org"));
 
@@ -275,10 +246,33 @@ test("outside guests are emailed when the event is cancelled, and their link sto
   expect((await outsider().get(link)).status).toBe(404);
 });
 
+test("when the organizer is erased, outside guests of the events deleted with them are emailed the cancellation", async () => {
+  await start();
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  // A calendar Ana shared with an editor passes on to Bo, events and all: nobody is told anything.
+  const team = await ok(ana, "POST", "/calendars", { name: "Team" });
+  await ok(ana, "POST", `/calendars/${team.id}/shares`, { username: "bo", role: "editor" });
+  await createEvent(ana, { title: "Standup", calendarId: team.id, emailGuests: ["yan@example.org"] });
+  await mailTo("zoe@example.org");
+  await mailTo("yan@example.org");
+
+  hub.deleteUser(ana.sub);
+  expect((await hub.sendNotice(calendar, { type: "user.deleted", subject: ana.sub })).status).toBe(204);
+
+  const cancelled = await mailTo("zoe@example.org", 2);
+  expect(cancelled.subject).toBe("Cancelled: Planning");
+  expect(cancelled.text).toContain("Planning has been cancelled.");
+  await quiet();
+  expect(smtp.to("yan@example.org")).toHaveLength(1);
+  expect((await ok(bo, "GET", "/occurrences?start=2027-01-04T00:00:00Z&end=2027-01-05T00:00:00Z&timeZone=UTC")).occurrences).toMatchObject([{ title: "Standup" }]);
+});
+
 test("an outside guest the organizer removes is emailed, and their link stops working", async () => {
   await start();
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const planning = await createEvent(ana, { guests: ["ben"] });
   const zoe = await inviteEmail(ana, planning.id, "zoe@example.org");
   const link = rsvpLink(await mailTo("zoe@example.org"));
@@ -297,9 +291,9 @@ test("an outside guest the organizer removes is emailed, and their link stops wo
 
 test("who may invite by email and see outside guests follows the guest permissions", async () => {
   await start();
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const planning = await createEvent(ana, { guests: ["ben"], guestPermissions: { invite: false } });
 
   expect((await api(ben, "POST", `/events/${planning.id}/guests`, { email: "zoe@example.org" })).status).toBe(403);
@@ -318,7 +312,7 @@ const TEN_MINUTES = 10 * 60 * 1000;
 
 test("an RSVP link is rate limited per token: 30 requests in ten minutes", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   await createEvent(ana, { emailGuests: ["zoe@example.org"] });
   const link = rsvpLink(await mailTo("zoe@example.org"));
 
@@ -338,7 +332,7 @@ test("an RSVP link is rate limited per token: 30 requests in ten minutes", async
 
 test("RSVP links are rate limited per IP: 100 requests in ten minutes, guessing included", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   await createEvent(ana, { emailGuests: ["zoe@example.org"] });
   const link = rsvpLink(await mailTo("zoe@example.org"));
   const from = (ip: string) => ({ headers: { "cf-connecting-ip": ip } });
@@ -356,7 +350,7 @@ test("RSVP links are rate limited per IP: 100 requests in ten minutes, guessing 
 
 test("mail that fails to send is tried again later", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   smtp.failNext(1);
   await createEvent(ana, { emailGuests: ["zoe@example.org"] });
   await expect.poll(() => smtp.failing(), { timeout: 10_000 }).toBe(0);
@@ -369,7 +363,7 @@ test("mail that fails to send is tried again later", async () => {
 
 test("a repeating event's invitation lists its next occurrences; changing one occurrence emails the guests", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const weekly = await createEvent(ana, { rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4", emailGuests: ["zoe@example.org"] });
   const invitation = await mailTo("zoe@example.org");
   expect(invitation.text).toContain("Repeats weekly on Monday, 4 times");
@@ -386,7 +380,7 @@ test("a repeating event's invitation lists its next occurrences; changing one oc
 
 test("splitting a repeating event gives its outside guests a link to the new series, keeping their answer", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const weekly = await createEvent(ana, { rrule: "FREQ=WEEKLY;BYDAY=MO", emailGuests: ["zoe@example.org"] });
   const oldLink = rsvpLink(await mailTo("zoe@example.org"));
   await outsider().post(oldLink, { response: "accepted" });
@@ -408,7 +402,7 @@ test("splitting a repeating event gives its outside guests a link to the new ser
 
 test("the organizer's browsers hear when an outside guest answers", async () => {
   await start();
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   await createEvent(ana, { emailGuests: ["zoe@example.org"] });
   const link = rsvpLink(await mailTo("zoe@example.org"));
   const stream = await ana.browser.events(`${calendar.config.appUrl}/api/updates`);
@@ -422,8 +416,8 @@ test("the organizer's browsers hear when an outside guest answers", async () => 
 
 test("out of office and focus time have no outside guests either; an auto-declined Hub guest emails nobody outside", async () => {
   await start();
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   const away = { title: "Vacation", kind: "outOfOffice", declineMessage: "Away.", allDay: true, start: "2027-01-04", end: "2027-01-06", timeZone: "UTC" };
 
   expect((await api(ana, "POST", "/events", { ...away, emailGuests: ["zoe@example.org"] })).status).toBe(400);
@@ -439,6 +433,18 @@ test("out of office and focus time have no outside guests either; an auto-declin
   const guests = (await event(bo, review.id)) as EventJson & { guests: { sub: string; response: string }[] };
   expect(guests.guests.find((g) => g.sub === ana.sub)?.response).toBe("declined");
   await mailTo("zoe@example.org");
-  await new Promise((resolve) => setTimeout(resolve, 500));
+  await quiet();
   expect(smtp.to("zoe@example.org").map((m) => m.subject)).toEqual(["Invitation: Review"]);
+});
+
+test("the RSVP page gives the time the way the guest's browser language writes it", async () => {
+  await start();
+  const ana = await signedIn(calendar, hub, "ana");
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+  const zoe = outsider();
+  zoe.language = "fr-FR";
+
+  expect(text(await zoe.get(link))).toContain("lundi 4 janvier 2027, 10:00 – 11:00 (Europe/Prague)");
+  expect(text(await outsider().get(link))).toContain("Monday, January 4, 2027, 10:00 – 11:00 (Europe/Prague)");
 });

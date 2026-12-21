@@ -1,11 +1,10 @@
 import type { Browser as Chromium, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { ok, signedIn, type Person } from "./harness/people.ts";
 
 // Find a time, in a real browser: the organizer sees the guests' busy
 // times side by side and picks a suggested slot; a User hides their
@@ -39,24 +38,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  browser: Browser;
-}
-
-async function signedIn(username: string): Promise<Person> {
-  hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  const person = { browser };
-  await ok(person, "PATCH", "/me", { timeZone: ZONE });
-  return person;
-}
-
-async function ok(person: Person, method: string, path: string, body?: unknown) {
-  const res = await person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
-  return JSON.parse(res.body || "null");
-}
 
 async function openWeek(person: Person): Promise<Page> {
   const { page } = await openPage(chromium, calendar, { signedIn: person.browser, timezoneId: ZONE });
@@ -67,9 +48,9 @@ async function openWeek(person: Person): Promise<Page> {
 }
 
 test("the organizer sees each guest's busy times and moves the event to a suggested slot", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
+  const cy = await signedIn(calendar, hub, "cy", { timeZone: ZONE });
   // Tuesday: ben is busy 09:00-12:00 (a private event), cy 13:00-14:00.
   await ok(ben, "POST", "/events", { title: "Dentist", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T12:00:00+02:00", timeZone: ZONE, visibility: "private" });
   await ok(cy, "POST", "/events", { title: "Lunch", start: "2026-06-16T13:00:00+02:00", end: "2026-06-16T14:00:00+02:00", timeZone: ZONE });
@@ -109,8 +90,8 @@ test("the organizer sees each guest's busy times and moves the event to a sugges
 });
 
 test("the next day's free/busy is a click away", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   await ok(ben, "POST", "/events", { title: "Offsite", start: "2026-06-17T08:00:00+02:00", end: "2026-06-17T18:00:00+02:00", timeZone: ZONE });
 
   const page = await openWeek(ana);
@@ -134,8 +115,8 @@ test("the next day's free/busy is a click away", async () => {
 });
 
 test("a User hides their free/busy in Settings; the organizer then sees it hidden", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   await ok(ana, "POST", "/events", { title: "Planning", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, guests: ["ben"] });
 
   const bens = await openWeek(ben);

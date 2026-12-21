@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { eventCreator } from "./harness/people.ts";
 
 // UI flows in a real browser, against the same seam 1 setup.
 
@@ -43,11 +44,7 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function createEvent(event: Record<string, unknown>) {
-  const res = await ana.json("POST", `${calendar.config.appUrl}/api/events`, { timeZone: ZONE, ...event });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as { id: string };
-}
+const createEvent = eventCreator({ timeZone: ZONE });
 
 async function occurrences() {
   const range = new URLSearchParams({ start: "2026-06-15T00:00:00+02:00", end: "2026-06-22T00:00:00+02:00", timeZone: ZONE });
@@ -82,9 +79,9 @@ async function boxOf(locator: Locator) {
 }
 
 test("the week view shows the User's events in their days, overlapping ones side by side", async () => {
-  await createEvent({ title: "Design review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
-  await createEvent({ title: "One to one", start: "2026-06-16T10:30:00+02:00", end: "2026-06-16T11:30:00+02:00" });
-  await createEvent({ title: "Lunch", start: "2026-06-17T12:00:00+02:00", end: "2026-06-17T13:00:00+02:00" });
+  await createEvent(ana, { title: "Design review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00" });
+  await createEvent(ana, { title: "One to one", start: "2026-06-16T10:30:00+02:00", end: "2026-06-16T11:30:00+02:00" });
+  await createEvent(ana, { title: "Lunch", start: "2026-06-17T12:00:00+02:00", end: "2026-06-17T13:00:00+02:00" });
 
   await openWeek();
 
@@ -143,7 +140,7 @@ test("dragging across the grid creates an event for that time", async () => {
 });
 
 test("the event dialog edits every field", async () => {
-  const { id } = await createEvent({ title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  const { id } = await createEvent(ana, { title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
 
   await eventBlock("Stand-up").click();
@@ -175,7 +172,7 @@ test("the event dialog edits every field", async () => {
 });
 
 test("an event whose end is before its start can't be saved, and says why", async () => {
-  await createEvent({ title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await createEvent(ana, { title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
 
   await eventBlock("Stand-up").click();
@@ -188,7 +185,7 @@ test("an event whose end is before its start can't be saved, and says why", asyn
 });
 
 test("an event can be deleted from its dialog", async () => {
-  await createEvent({ title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
+  await createEvent(ana, { title: "Stand-up", start: "2026-06-16T09:00:00+02:00", end: "2026-06-16T09:30:00+02:00" });
   await openWeek();
 
   await eventBlock("Stand-up").click();
@@ -199,7 +196,7 @@ test("an event can be deleted from its dialog", async () => {
 });
 
 test("next and previous move a week at a time", async () => {
-  await createEvent({ title: "Retro", start: "2026-06-23T09:00:00+02:00", end: "2026-06-23T10:00:00+02:00" });
+  await createEvent(ana, { title: "Retro", start: "2026-06-23T09:00:00+02:00", end: "2026-06-23T10:00:00+02:00" });
   await openWeek();
 
   await page.getByRole("button", { name: "Next week" }).click();

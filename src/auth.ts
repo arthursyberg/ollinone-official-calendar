@@ -7,6 +7,7 @@ import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
 import { signIns } from "./db/schema.ts";
 import { CALLBACK_PATH, SignInFailed, type HubSignIn } from "./hub-sign-in.ts";
+import { localeFrom } from "./i18n.ts";
 import { hubUnavailablePage, signedOutPage, signInFailedPage } from "./pages.ts";
 import type { Sessions, User } from "./sessions.ts";
 
@@ -89,34 +90,32 @@ export function authRoutes(deps: AuthDeps): Hono {
       return c.html(hubUnavailablePage(), 503);
     }
 
-    const session = await sessions.create(tokens);
+    const session = await sessions.create(tokens, localeFrom(c.req.header("accept-language")));
     await deps.onSignIn?.({ sub: tokens.sub, username: tokens.username });
     setCookie(c, SESSION_COOKIE, session, { ...cookies, maxAge: SESSION_COOKIE_SECONDS });
     deleteCookie(c, SIGNED_OUT_COOKIE, cookies);
     return c.redirect(pending.returnTo, 302);
   });
 
-  // Ends Calendar in every browser: the Hub's end-session deletes every
-  // token Calendar holds for the User, so other sessions end at their next
-  // renewal. It doesn't sign the User out of the Hub.
+  // Ends Calendar in every browser: every session of the User goes at
+  // once, before anything that could fail, so a shared computer is never
+  // left signed in. Then the Hub's end-session deletes the tokens Calendar
+  // holds there; when the Hub can't be reached for its address, the
+  // signed-out page says so. It doesn't sign the User out of the Hub, and
+  // never starts a sign-in on its own.
   routes.post("/auth/sign-out", async (c) => {
-    const cookie = getCookie(c, SESSION_COOKIE);
-    const idToken = await sessions.lastIdToken(cookie);
-    let endSession: string | null = null;
-    if (idToken) {
-      try {
-        endSession = await hub.endSessionUrl(idToken);
-      } catch (error) {
-        // Keep the session rather than end it here only and leave the
-        // other browsers signed in.
-        deps.log(`sign-out: can't reach the Hub: ${(error as Error).message}`);
-        return c.html(hubUnavailablePage(), 503);
-      }
-    }
-    await sessions.end(cookie);
+    const idToken = await sessions.endEverywhere(getCookie(c, SESSION_COOKIE));
     deleteCookie(c, SESSION_COOKIE, cookies);
     setCookie(c, SIGNED_OUT_COOKIE, "1", cookies);
-    return c.redirect(endSession ?? "/", 303);
+    if (!idToken) return c.redirect("/", 303);
+    let endSession: string;
+    try {
+      endSession = await hub.endSessionUrl(idToken);
+    } catch (error) {
+      deps.log(`sign-out: can't reach the Hub: ${(error as Error).message}`);
+      return c.html(signedOutPage({ hubUnreachable: true }));
+    }
+    return c.redirect(endSession, 303);
   });
 
   return routes;

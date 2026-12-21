@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parseReminderList, type Reminders } from "../reminders.ts";
-import { jsonBody } from "./events.ts";
+import { FORBIDDEN, NOT_FOUND, jsonBody } from "./http.ts";
 
-const NOT_FOUND = { error: "not_found" } as const;
 const INVALID = { error: "invalid_reminders" } as const;
 
 /**
@@ -50,7 +49,7 @@ export function reminderRoutes(deps: { reminders: Reminders }): Hono<AuthEnv> {
     const minutes = parseReminderList((body as { reminders?: unknown } | undefined)?.reminders);
     if (minutes === undefined) return c.json(INVALID, 400);
     const found = await reminders.setForCalendar(c.get("user"), c.req.param("id"), minutes);
-    if (found === "forbidden") return c.json({ error: "forbidden" }, 403);
+    if (found === "forbidden") return c.json(FORBIDDEN, 403);
     return found ? c.json({ reminders: found }) : c.json(NOT_FOUND, 404);
   });
 

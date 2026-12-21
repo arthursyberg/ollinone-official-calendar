@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, createEvent } from "./harness/people.ts";
 
 // The sidebar's list of calendars, in a real browser.
 
@@ -50,29 +51,18 @@ interface CalendarJson {
   hidden: boolean;
 }
 
-async function api(method: string, path: string, body?: unknown) {
-  return ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 async function calendars() {
-  return JSON.parse((await api("GET", "/calendars")).body).calendars as CalendarJson[];
+  return JSON.parse((await api(ana, "GET", "/calendars")).body).calendars as CalendarJson[];
 }
 
 async function createCalendar(body: Record<string, unknown>) {
-  const res = await api("POST", "/calendars", body);
+  const res = await api(ana, "POST", "/calendars", body);
   expect(res.status).toBe(201);
   return JSON.parse(res.body) as CalendarJson;
 }
 
-async function createEvent(title: string, calendarId?: string) {
-  const res = await api("POST", "/events", {
-    title,
-    start: "2026-06-16T10:00:00+02:00",
-    end: "2026-06-16T11:00:00+02:00",
-    timeZone: ZONE,
-    ...(calendarId ? { calendarId } : {}),
-  });
-  expect(res.status).toBe(201);
+async function newEvent(title: string, calendarId?: string) {
+  await createEvent(ana, { title, start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, ...(calendarId ? { calendarId } : {}) });
 }
 
 async function openWeek() {
@@ -111,8 +101,8 @@ test("the sidebar lists the User's calendars in their order, and a new one can b
 
 test("unticking a calendar hides its events, and ticking it shows them again", async () => {
   const work = await createCalendar({ name: "Work" });
-  await createEvent("Review", work.id);
-  await createEvent("Dentist");
+  await newEvent("Review", work.id);
+  await newEvent("Dentist");
   await openWeek();
   await eventBlock("Review").waitFor();
 
@@ -135,7 +125,7 @@ test("unticking a calendar hides its events, and ticking it shows them again", a
 
 test("a calendar's settings rename, recolor, describe it and make it the default for new events", async () => {
   const work = await createCalendar({ name: "Work" });
-  await createEvent("Review", work.id);
+  await newEvent("Review", work.id);
   await openWeek();
 
   await sidebar().getByRole("button", { name: "Settings for Work" }).click();
@@ -163,7 +153,7 @@ test("a calendar's settings rename, recolor, describe it and make it the default
   await create.getByRole("button", { name: "Save" }).click();
   await eventBlock("Planning").waitFor();
   const occurrences = JSON.parse(
-    (await api("GET", `/occurrences?${new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-22T00:00:00Z", timeZone: ZONE })}`)).body,
+    (await api(ana, "GET", `/occurrences?${new URLSearchParams({ start: "2026-06-15T00:00:00Z", end: "2026-06-22T00:00:00Z", timeZone: ZONE })}`)).body,
   ).occurrences as { title: string; calendarId: string }[];
   expect(occurrences.find((o) => o.title === "Planning")?.calendarId).toBe(work.id);
 });
@@ -184,7 +174,7 @@ test("calendars move up and down in the sidebar", async () => {
 
 test("deleting a calendar asks first, then removes it with its events", async () => {
   const work = await createCalendar({ name: "Work" });
-  await createEvent("Review", work.id);
+  await newEvent("Review", work.id);
   await openWeek();
   await eventBlock("Review").waitFor();
 

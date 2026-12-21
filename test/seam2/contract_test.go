@@ -161,16 +161,25 @@ func TestCalendarVerifiesAndConfirmsARealUserDeletionNotice(t *testing.T) {
 	wantStatus(t, "deleted bo's /api/me", me(bo), http.StatusUnauthorized)
 }
 
-// TODO(#5): once Users can create events, have bo create one before the
-// Uninstall and find it after the reinstall. Until then Calendar's data is
-// only its People records and sessions, which nobody sees through HTTP, so
-// this checks what the Hub reports and that Calendar starts on the kept data.
+// bo creates an event before the Uninstall and finds it after the
+// reinstall: Calendar starts on the data the Hub kept.
 func TestUninstallAndReinstallKeepTheUsersData(t *testing.T) {
 	t.Parallel()
 	hub, admin := calendarHub(t)
 	wantStatus(t, "installing Calendar", installCalendar(t, admin), http.StatusCreated)
 	bo := inviteUser(t, hub, admin, "bo")
 	signInToCalendar(t, bo)
+	created := bo.DoURL(http.MethodPost, calendarURL+"/api/events", map[string]any{
+		"title":    "Kept across reinstall",
+		"start":    "2026-06-16T09:00:00Z",
+		"end":      "2026-06-16T10:00:00Z",
+		"timeZone": "UTC",
+	})
+	wantStatus(t, "bo creating an event", created, http.StatusCreated)
+	var event struct {
+		ID string `json:"id"`
+	}
+	created.JSON(t, &event)
 
 	wantStatus(t, "uninstalling Calendar", uninstallCalendar(t, admin), http.StatusNoContent)
 
@@ -202,6 +211,15 @@ func TestUninstallAndReinstallKeepTheUsersData(t *testing.T) {
 	r.JSON(t, &who)
 	if who.Username != "bo" {
 		t.Fatalf("/api/me says %+v, want bo", who)
+	}
+	found := again.DoURL(http.MethodGet, calendarURL+"/api/events/"+event.ID, nil)
+	wantStatus(t, "bo's event after reinstalling", found, http.StatusOK)
+	var after struct {
+		Title string `json:"title"`
+	}
+	found.JSON(t, &after)
+	if after.Title != "Kept across reinstall" {
+		t.Fatalf("bo's event after reinstalling = %+v, want the one made before", after)
 	}
 }
 

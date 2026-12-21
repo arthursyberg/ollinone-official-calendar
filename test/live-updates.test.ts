@@ -1,10 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { Browser, EventStream } from "./harness/browser.ts";
+import type { EventStream } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { QUIET_MS, api, createEvent, signedIn, type Person } from "./harness/people.ts";
 
 // Live updates: the SSE stream at /api/updates tells each open browser
 // when something it can see has changed, so it can fetch again.
@@ -24,25 +25,6 @@ afterEach(async () => {
   await calendar?.stop();
   await hub?.stop();
 });
-
-/** How long to wait to be fairly sure a change was not sent. */
-const QUIET_MS = 600;
-
-interface Person {
-  sub: string;
-  browser: Browser;
-}
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
 
 /** Opens the person's stream and waits until it's live. */
 async function listen(person: Person): Promise<EventStream> {
@@ -78,17 +60,8 @@ async function share(owner: Person, calendarId: string, username: string, role: 
   expect((await api(owner.browser, "POST", `/calendars/${calendarId}/shares`, { username, role })).status).toBe(200);
 }
 
-async function createEvent(person: Person, calendarId: string, fields: Record<string, unknown> = {}) {
-  const res = await api(person.browser, "POST", "/events", {
-    title: "Review",
-    start: "2026-06-16T09:00:00Z",
-    end: "2026-06-16T10:00:00Z",
-    timeZone: "UTC",
-    calendarId,
-    ...fields,
-  });
-  expect(res.status).toBe(201);
-  return JSON.parse(res.body) as { id: string };
+async function newEvent(person: Person, calendarId: string, fields: Record<string, unknown> = {}) {
+  return createEvent(person, { title: "Review", calendarId, ...fields });
 }
 
 async function editEvent(person: Person, id: string, changes: Record<string, unknown>) {
@@ -103,14 +76,14 @@ test("the stream needs a session", async () => {
 });
 
 test("everyone who can see a calendar hears about changes to its events", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana, "Work");
   await share(ana, work.id, "ben", "viewer");
   const bens = await listen(ben);
   const anas = await listen(ana);
 
-  const review = await createEvent(ana, work.id);
+  const review = await newEvent(ana, work.id);
   expect(await hears(bens, work.id)).toBe(true);
   expect(await hears(anas, work.id)).toBe(true);
 
@@ -122,23 +95,23 @@ test("everyone who can see a calendar hears about changes to its events", async 
 });
 
 test("nobody hears about calendars they can't see", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const own = await createCalendar(ana, "Private");
   const bens = await listen(ben);
 
-  await createEvent(ana, own.id);
+  await newEvent(ana, own.id);
   await api(ana.browser, "PATCH", `/calendars/${own.id}`, { name: "Still private" });
 
   expect(await changes(bens)).toEqual([]);
 });
 
 test("a viewer hears about a private event only when its busy block changes", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana, "Work");
   await share(ana, work.id, "ben", "viewer");
-  const doctor = await createEvent(ana, work.id, { title: "Doctor", visibility: "private" });
+  const doctor = await newEvent(ana, work.id, { title: "Doctor", visibility: "private" });
   const bens = await listen(ben);
 
   await editEvent(ana, doctor.id, { title: "Dentist", location: "Elm St", description: "Bring the card" });
@@ -153,15 +126,15 @@ test("a viewer hears about a private event only when its busy block changes", as
 });
 
 test("a free/busy member hears only about busy blocks", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana, "Work");
   await share(ana, work.id, "ben", "freebusy");
-  const review = await createEvent(ana, work.id);
+  const review = await newEvent(ana, work.id);
   const bens = await listen(ben);
 
   await editEvent(ana, review.id, { title: "Review (draft)", visibility: "private" });
-  const lunch = await createEvent(ana, work.id, { title: "Lunch", showAs: "free" });
+  const lunch = await newEvent(ana, work.id, { title: "Lunch", showAs: "free" });
   await editEvent(ana, lunch.id, { start: "2026-06-16T12:00:00Z", end: "2026-06-16T13:00:00Z" });
   expect((await api(ana.browser, "DELETE", `/events/${lunch.id}`)).status).toBe(204);
   expect(await changes(bens)).toEqual([]);
@@ -173,9 +146,9 @@ test("a free/busy member hears only about busy blocks", async () => {
 });
 
 test("being shared a calendar, losing it and its changes all reach the recipient", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const work = await createCalendar(ana, "Work");
   await share(ana, work.id, "cy", "viewer");
   const bens = await listen(ben);
@@ -198,14 +171,14 @@ test("being shared a calendar, losing it and its changes all reach the recipient
 });
 
 test("a User's own preferences reach their other browsers, not other people", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = await createCalendar(ana, "Work");
   await share(ana, work.id, "ben", "viewer");
   const anas = await listen(ana);
   const bensOther = calendar.browser();
   await signIn(calendar, hub, bensOther, "ben");
-  const bens = await listen({ sub: ben.sub, browser: bensOther });
+  const bens = await listen({ ...ben, browser: bensOther });
 
   expect((await api(ben.browser, "PATCH", `/calendars/${work.id}`, { hidden: true, color: "#d50000" })).status).toBe(200);
 
@@ -219,7 +192,7 @@ function endsWithin(stream: EventStream, ms: number) {
 }
 
 test("the stream ends when its session is signed out", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const stream = await listen(ana);
 
   await ana.browser.post(`${calendar.config.appUrl}/auth/sign-out`, {}, { follow: false });
@@ -228,7 +201,7 @@ test("the stream ends when its session is signed out", async () => {
 });
 
 test("the stream ends when the Hub refuses to renew its session", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const stream = await listen(ana);
 
   hub.restrict(ana.sub);
@@ -240,7 +213,7 @@ test("the stream ends when the Hub refuses to renew its session", async () => {
 });
 
 test("the stream ends when the User is deleted", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const stream = await listen(ana);
 
   hub.deleteUser(ana.sub);
@@ -251,7 +224,7 @@ test("the stream ends when the User is deleted", async () => {
 });
 
 test("stopping Calendar ends open streams at once", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const stream = await listen(ana);
 
   const started = Date.now();
@@ -263,7 +236,7 @@ test("stopping Calendar ends open streams at once", async () => {
 });
 
 test("a session the Hub can't renew right now keeps its stream", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const stream = await listen(ana);
 
   hub.failRefresh("server_error");
@@ -273,8 +246,8 @@ test("a session the Hub can't renew right now keeps its stream", async () => {
 });
 
 test("a User's task changes reach only their own streams", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const anas = await listen(ana);
   const bens = await listen(ben);
   await changes(anas);
@@ -295,13 +268,13 @@ test("a User's task changes reach only their own streams", async () => {
 });
 
 test("one occurrence of a repeating event cancelled or changed is heard; a free/busy member doesn't hear a new title", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const cy = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
   const work = await createCalendar(ana, "Work");
   await share(ana, work.id, "ben", "viewer");
   await share(ana, work.id, "cy", "freebusy");
-  const standup = await createEvent(ana, work.id, { rrule: "FREQ=DAILY;COUNT=5" });
+  const standup = await newEvent(ana, work.id, { rrule: "FREQ=DAILY;COUNT=5" });
   const bens = await listen(ben);
   const cys = await listen(cy);
   await changes(bens);

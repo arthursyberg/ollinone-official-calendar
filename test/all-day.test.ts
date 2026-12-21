@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api } from "./harness/people.ts";
 
 // All-day and multi-day events through the API. An all-day event spans
 // whole dates in whatever zone it is viewed in.
@@ -26,18 +27,14 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-function api(method: string, path: string, body?: unknown) {
-  return ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 async function create(event: Record<string, unknown>) {
-  const res = await api("POST", "/events", event);
+  const res = await api(ana, "POST", "/events", event);
   expect(res.status, res.body).toBe(201);
   return JSON.parse(res.body) as Record<string, unknown> & { id: string };
 }
 
 async function occurrences(range: Record<string, string>) {
-  const res = await api("GET", `/occurrences?${new URLSearchParams(range)}`);
+  const res = await api(ana, "GET", `/occurrences?${new URLSearchParams(range)}`);
   expect(res.status).toBe(200);
   return JSON.parse(res.body).occurrences as Record<string, unknown>[];
 }
@@ -55,7 +52,7 @@ test("an all-day event spans whole dates, the end date not included", async () =
   const created = await create(holidays);
 
   expect(created).toMatchObject({ allDay: true, start: "2026-12-24", end: "2026-12-27", timeZone: "Europe/Prague" });
-  const read = await api("GET", `/events/${created.id}`);
+  const read = await api(ana, "GET", `/events/${created.id}`);
   expect(JSON.parse(read.body)).toMatchObject({ allDay: true, start: "2026-12-24", end: "2026-12-27" });
 });
 
@@ -98,7 +95,7 @@ test("all-day events need dates and timed events need instants", async () => {
     { ...holidays, allDay: undefined },
   ];
   for (const body of invalid) {
-    const res = await api("POST", "/events", body);
+    const res = await api(ana, "POST", "/events", body);
     expect(res.status, JSON.stringify(body)).toBe(400);
   }
 });
@@ -106,21 +103,21 @@ test("all-day events need dates and timed events need instants", async () => {
 test("an event switches between all-day and timed when given matching times", async () => {
   const created = await create(holidays);
 
-  const halfway = await api("PATCH", `/events/${created.id}`, { allDay: false });
+  const halfway = await api(ana, "PATCH", `/events/${created.id}`, { allDay: false });
   expect(halfway.status).toBe(400);
-  const datesOnTimed = await api("PATCH", `/events/${created.id}`, { start: "2026-12-24T10:00:00Z" });
+  const datesOnTimed = await api(ana, "PATCH", `/events/${created.id}`, { start: "2026-12-24T10:00:00Z" });
   expect(datesOnTimed.status).toBe(400);
 
-  const timed = await api("PATCH", `/events/${created.id}`, {
+  const timed = await api(ana, "PATCH", `/events/${created.id}`, {
     allDay: false,
     start: "2026-12-24T10:00:00+01:00",
     end: "2026-12-24T11:00:00+01:00",
   });
   expect(JSON.parse(timed.body)).toMatchObject({ allDay: false, start: "2026-12-24T09:00:00.000Z", end: "2026-12-24T10:00:00.000Z" });
 
-  const back = await api("PATCH", `/events/${created.id}`, { allDay: true, start: "2026-12-31", end: "2027-01-01" });
+  const back = await api(ana, "PATCH", `/events/${created.id}`, { allDay: true, start: "2026-12-31", end: "2027-01-01" });
   expect(JSON.parse(back.body)).toMatchObject({ allDay: true, start: "2026-12-31", end: "2027-01-01" });
 
-  const later = await api("PATCH", `/events/${created.id}`, { end: "2027-01-02" });
+  const later = await api(ana, "PATCH", `/events/${created.id}`, { end: "2027-01-02" });
   expect(JSON.parse(later.body)).toMatchObject({ allDay: true, start: "2026-12-31", end: "2027-01-02" });
 });

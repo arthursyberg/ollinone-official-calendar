@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { EVENT_KINDS, type EventKind } from "./away.ts";
+import { declineAwayGuests, declineInvitationsWhileAway, EVENT_KINDS, type EventKind } from "./away.ts";
 import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { eventExceptions, events, users } from "./db/schema.ts";
@@ -24,6 +24,7 @@ import {
   type GuestRow,
   type Invitation,
 } from "./guests.ts";
+import type { BookingPages } from "./booking-pages.ts";
 import type { EmailGuest, OutsideGuests } from "./outside-guests.ts";
 import { expandOccurrences, isStartOf, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
 import { formatRule, parseRule } from "./recurrence.ts";
@@ -321,7 +322,15 @@ function columns(event: Omit<Master, "id" | "calendarId">) {
   };
 }
 
-export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars, outside: OutsideGuests, notifier?: InvitationNotifier): Events {
+/** `bookings`: told before an event is deleted, so a booking made from it is cancelled with an email (`src/booking-pages.ts`). */
+export function createEvents(
+  db: NodePgDatabase,
+  clock: Clock,
+  calendars: Calendars,
+  outside: OutsideGuests,
+  notifier?: InvitationNotifier,
+  bookings?: Pick<BookingPages, "eventDeleting">,
+): Events {
   /**
    * The full event as the User sees it at `level`: its creator's current
    * username, organizer, guest permissions, the guests they may see and
@@ -443,6 +452,16 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     await notifier.queue(tx, user, { type: "changed", event, to, ...(occurrence ? { occurrence } : {}) });
   }
 
+  /**
+   * After an edit: out of office (always the editing owner's) declines the
+   * owner's invitations it now covers; another event declines its guests
+   * now away all through it (see `src/away.ts`).
+   */
+  async function declineForAbsences(tx: NodePgDatabase, user: User, event: Master) {
+    if (event.kind === "outOfOffice") await declineInvitationsWhileAway(tx, user.sub);
+    else await declineAwayGuests(tx, event.id);
+  }
+
   const self: Events = {
     async create(user, input) {
       const calendarId = input.calendarId ?? (await calendars.defaultFor(user))?.id;
@@ -471,6 +490,8 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         if (exceptions.length > 0) await store(tx, { master, exceptions });
         const invited = await addGuests(tx, master.id, guests, now);
         await notifier?.queue(tx, user, { type: "invited", event: master, to: invited });
+        // Only the calendar's owner makes out of office (checked above).
+        if (master.kind === "outOfOffice") await declineInvitationsWhileAway(tx, user.sub);
         if (outside.enabled && input.emailGuests) await outside.invite(tx, master.id, input.emailGuests);
         return present(user, { ...master, ...(master.rrule ? { exceptions } : {}) }, row!, "edit", null, tx);
       });
@@ -557,6 +578,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           const after = occurrenceAt(next, target!.occurrence)!;
           if (noticeable(before) !== noticeable(after)) await tellChanged(tx, user, level, after, row.calendarId, target!.occurrence);
           await outside.changed(tx, stored, next);
+          await declineForAbsences(tx, user, next.master);
           return present(user, occurrenceAt(next, target!.occurrence)!, row, level, found.guest, tx);
         }
         if (scope === "following") {
@@ -588,6 +610,8 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           // Still the same event to everyone: their reminders carry over.
           await copyReminders(tx, id, created!.id);
           if (fingerprint(after) !== fingerprint(next)) await tellChanged(tx, user, level, toMaster(created!), row.calendarId, target!.occurrence);
+          await declineForAbsences(tx, user, before.master);
+          await declineForAbsences(tx, user, toMaster(created!));
           return present(user, toMaster(created!), created!, level, found.guest && (await guestRow(tx, created!.id, user.sub)), tx);
         }
         const next = editSeries(stored, seriesChanges, target?.occurrence);
@@ -595,6 +619,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         await store(tx, next);
         if (fingerprint(stored) !== fingerprint(next)) await tellChanged(tx, user, level, next.master, row.calendarId);
         await outside.changed(tx, stored, next);
+        await declineForAbsences(tx, user, next.master);
         return present(user, next.master, row, level, found.guest, tx);
       });
     },
@@ -628,6 +653,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           });
         } else {
           await outside.deleting(tx, stored);
+          await bookings?.eventDeleting(tx, id);
           await tx.delete(events).where(eq(events.id, id));
           await notifier?.queue(tx, user, { type: "cancelled", event, to });
         }

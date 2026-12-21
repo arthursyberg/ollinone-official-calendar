@@ -11,12 +11,17 @@ import { DAY_MS, startOfDateIn } from "./time.ts";
  * calendar the User owns (that owner is "the User" here). Both are always
  * busy and never have guests (`src/events.ts` enforces it).
  *
- * - Out of office: an invitation during it is declined as the guest is
- *   invited (`declineWhileAway`, called by `addGuests`), with the out of
- *   office's `declineMessage` as the guest's `message`. A repeating
- *   invitation (one answer for the series) only when every occurrence
- *   falls in out of office. Invitations that already exist when the out of
- *   office is made, or that move into it later, are left alone.
+ * - Out of office: an unanswered invitation during it is declined, with
+ *   the out of office's `declineMessage` as the guest's `message`: as the
+ *   guest is invited (`declineWhileAway`, called by `addGuests`), when the
+ *   out of office is made or changed (`declineInvitationsWhileAway`, for
+ *   the invitations already waiting), and when the invitation's event
+ *   moves into it (`declineAwayGuests`). Answered invitations are never
+ *   changed. A repeating invitation has one answer for the whole series, so
+ *   it is declined only when every occurrence falls in out of office (and
+ *   only a bounded series, looked at up to `HORIZON_MS` ahead): declining
+ *   the series for an absence covering some occurrences would decline the
+ *   ones the User can attend too.
  * - Focus time with `silenceNotifications`: the notification worker holds
  *   back the User's pushes while it lasts (`focusSilences`); in-page alerts
  *   still show.
@@ -110,8 +115,30 @@ export async function declineWhileAway(db: NodePgDatabase, eventId: string, subs
     await db
       .update(eventGuests)
       .set({ response: "declined", message: covering[0]!.message })
-      .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub)));
+      .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub), eq(eventGuests.response, "needsAction")));
   }
+}
+
+/** After an event changed (it may have moved): declines its unanswered guests who are now away all through it. */
+export async function declineAwayGuests(db: NodePgDatabase, eventId: string): Promise<void> {
+  const waiting = await db
+    .select({ sub: eventGuests.sub })
+    .from(eventGuests)
+    .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.response, "needsAction")));
+  await declineWhileAway(
+    db,
+    eventId,
+    waiting.map((g) => g.sub),
+  );
+}
+
+/** After the User's out of office was made or changed: declines their unanswered invitations it now covers. */
+export async function declineInvitationsWhileAway(db: NodePgDatabase, sub: string): Promise<void> {
+  const waiting = await db
+    .select({ eventId: eventGuests.eventId })
+    .from(eventGuests)
+    .where(and(eq(eventGuests.sub, sub), eq(eventGuests.response, "needsAction")));
+  for (const { eventId } of waiting) await declineWhileAway(db, eventId, [sub]);
 }
 
 /** Whether the User is in focus time that silences notifications at `at`. */

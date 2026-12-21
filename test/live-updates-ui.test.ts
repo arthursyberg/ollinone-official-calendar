@@ -1,11 +1,10 @@
 import type { Browser as Chromium, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, signedIn, type Person } from "./harness/people.ts";
 
 // Live updates in a real browser: an open page follows someone else's
 // changes to a shared calendar without a reload.
@@ -38,22 +37,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  sub: string;
-  browser: Browser;
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
-
-async function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 async function openWeek(person: Person): Promise<Page> {
   ({ page } = await openPage(chromium, calendar, { signedIn: person.browser, timezoneId: ZONE }));
   await page.goto(`${calendar.config.appUrl}/?date=2026-06-16`);
@@ -67,8 +50,8 @@ async function live(p: Page) {
 }
 
 test("a viewer's open week shows the owner's new, changed and deleted events without a reload", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = JSON.parse((await api(ana, "POST", "/calendars", { name: "Work" })).body) as { id: string };
   expect((await api(ana, "POST", `/calendars/${work.id}/shares`, { username: "ben", role: "viewer" })).status).toBe(200);
   const p = await openWeek(ben);
@@ -94,8 +77,8 @@ test("a viewer's open week shows the owner's new, changed and deleted events wit
 });
 
 test("the sidebar follows a calendar being shared, renamed and unshared", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const work = JSON.parse((await api(ana, "POST", "/calendars", { name: "Work" })).body) as { id: string };
   const p = await openWeek(ben);
   await live(p);
@@ -112,7 +95,7 @@ test("the sidebar follows a calendar being shared, renamed and unshared", async 
 });
 
 test("a page whose session ended goes back through sign-in", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const p = await openWeek(ana);
   await live(p);
 
