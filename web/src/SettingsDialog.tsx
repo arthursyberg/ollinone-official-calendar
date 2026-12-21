@@ -1,18 +1,23 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { ApiError, type ViewSettings } from "./api.ts";
 import { weekdayName } from "./dates.ts";
+import { t } from "./i18n.ts";
+import type { Theme } from "./theme.ts";
 
 interface Props {
   settings: ViewSettings;
   /** Saves the changes; rejects with an ApiError to keep the dialog open. */
   onSave(changes: ViewSettings): Promise<void>;
+  /** Light, dark or as the device: applies at once, on this device only (theme.ts). */
+  theme: Theme;
+  onTheme(theme: Theme): void;
   onClose(): void;
 }
 
 const DAYS = [0, 1, 2, 3, 4, 5, 6];
 
 /** The User's view settings: week start, weekends, working hours, second time zone, custom view length. */
-export function SettingsDialog({ settings, onSave, onClose }: Props) {
+export function SettingsDialog({ settings, theme, onTheme, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const zonesId = useId();
@@ -36,7 +41,7 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     const endValue = end === "00:00" ? "24:00" : end;
-    if (!start || !end || endValue <= start) return setError("Working hours must end after they start.");
+    if (!start || !end || endValue <= start) return setError(t("settings.hoursOrder"));
     setBusy(true);
     setError(null);
     try {
@@ -50,8 +55,8 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
     } catch (err) {
       setError(
         err instanceof ApiError && err.code === "invalid_settings"
-          ? "Check the settings: the time zone must be a known one, and the custom view shows 2 to 14 days."
-          : "Couldn't save. Try again.",
+          ? t("settings.invalid")
+          : t("dialog.saveFailed"),
       );
     } finally {
       setBusy(false);
@@ -68,9 +73,9 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
   return (
     <dialog ref={dialog} className="calendar-dialog settings-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
-        <h2 id={titleId}>Settings</h2>
+        <h2 id={titleId}>{t("settings.title")}</h2>
         <label>
-          Week starts on
+          {t("settings.weekStart")}
           <select value={weekStart} onChange={(e) => setWeekStart(Number(e.target.value))}>
             {DAYS.map((d) => (
               <option key={d} value={d}>
@@ -81,20 +86,20 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
         </label>
         <label className="inline">
           <input type="checkbox" checked={showWeekends} onChange={(e) => setShowWeekends(e.target.checked)} />
-          Show weekends
+          {t("settings.showWeekends")}
         </label>
         <div className="row">
           <label>
-            Working hours start
+            {t("settings.workStart")}
             <input type="time" value={start} onChange={(e) => setStart(e.target.value)} required />
           </label>
           <label>
-            Working hours end
+            {t("settings.workEnd")}
             <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} required />
           </label>
         </div>
         <fieldset className="days">
-          <legend>Working days</legend>
+          <legend>{t("settings.workDays")}</legend>
           {DAYS.map((d) => (
             <label key={d} className="inline">
               <input type="checkbox" aria-label={weekdayName(d)} checked={days.has(d)} onChange={(e) => toggleDay(d, e.target.checked)} />
@@ -103,8 +108,8 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
           ))}
         </fieldset>
         <label>
-          Second time zone
-          <input list={zonesId} value={secondTimeZone} onChange={(e) => setSecondTimeZone(e.target.value)} placeholder="None" />
+          {t("settings.secondZone")}
+          <input list={zonesId} value={secondTimeZone} onChange={(e) => setSecondTimeZone(e.target.value)} placeholder={t("settings.none")} />
           <datalist id={zonesId}>
             {zones.map((z) => (
               <option key={z} value={z} />
@@ -112,9 +117,20 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
           </datalist>
         </label>
         <label>
-          Days in custom view
+          {t("settings.customDays")}
           <input type="number" min={2} max={14} value={customDays} onChange={(e) => setCustomDays(e.target.value)} required />
         </label>
+        <label>
+          {t("settings.theme")}
+          <select value={theme} onChange={(e) => onTheme(e.target.value as Theme)} aria-describedby={`${titleId}-theme`}>
+            <option value="system">{t("settings.themeSystem")}</option>
+            <option value="light">{t("settings.themeLight")}</option>
+            <option value="dark">{t("settings.themeDark")}</option>
+          </select>
+        </label>
+        <p className="hint" id={`${titleId}-theme`}>
+          {t("settings.themeHint")}
+        </p>
         {error && (
           <p className="error" role="alert">
             {error}
@@ -123,10 +139,10 @@ export function SettingsDialog({ settings, onSave, onClose }: Props) {
         <div className="actions">
           <span className="spacer" />
           <button type="button" onClick={onClose} disabled={busy}>
-            Cancel
+            {t("dialog.cancel")}
           </button>
           <button type="submit" className="primary" disabled={busy}>
-            Save
+            {t("dialog.save")}
           </button>
         </div>
       </form>

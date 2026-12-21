@@ -8,7 +8,8 @@
 // sign-in for the page), which is how a session ended by the Hub (a
 // Restricted or deleted User) shows.
 
-const VERSION = "v1";
+// v2: events carry organizer, guests and guest permissions (#14).
+const VERSION = "v2";
 const SHELL_CACHE = `calendar-shell-${VERSION}`;
 const DATA_CACHE = `calendar-data-${VERSION}`;
 /** How many API answers to keep; the oldest go first. */

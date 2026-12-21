@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, type QuickAddDraft } from "./api.ts";
 import { addDaysToIso, formatDate, formatIsoDate, formatTime, toLocalInput } from "./dates.ts";
+import { t } from "./i18n.ts";
 import { describeRule } from "./recurrence.ts";
 
 /** How long typing must pause before the preview is fetched. */
@@ -71,7 +72,7 @@ export function QuickAdd({ onAdd, onMore }: Props) {
       await onAdd(draft);
       clear();
     } catch {
-      setError("Couldn't add the event. Try again.");
+      setError(t("quickAdd.addFailed"));
     } finally {
       setBusy(false);
     }
@@ -84,7 +85,7 @@ export function QuickAdd({ onAdd, onMore }: Props) {
       onMore(draft);
       clear();
     } catch {
-      setError("Couldn't read that. Try again.");
+      setError(t("quickAdd.readFailed"));
     }
   }
 
@@ -97,8 +98,8 @@ export function QuickAdd({ onAdd, onMore }: Props) {
     <form className="quick-add" onSubmit={submit}>
       <input
         type="text"
-        aria-label="Quick add"
-        placeholder="Quick add: Lunch with Ana Fri 1pm at Luigi's"
+        aria-label={t("quickAdd.label")}
+        placeholder={t("quickAdd.placeholder")}
         value={text}
         maxLength={500}
         onChange={(e) => setText(e.target.value)}
@@ -106,15 +107,15 @@ export function QuickAdd({ onAdd, onMore }: Props) {
         aria-describedby={shown ? previewId : undefined}
       />
       {(shown || error) && (
-        <div className="quick-add-preview" role="region" aria-label="Quick add preview" id={previewId}>
+        <div className="quick-add-preview" role="region" aria-label={t("quickAdd.preview")} id={previewId}>
           {shown && <DraftSummary draft={shown} />}
           {error && <p role="alert">{error}</p>}
           <div className="buttons">
             <button type="submit" disabled={busy || !shown}>
-              Add
+              {t("quickAdd.add")}
             </button>
             <button type="button" disabled={busy || !shown} onClick={more}>
-              More options
+              {t("quickAdd.more")}
             </button>
           </div>
         </div>
@@ -127,29 +128,29 @@ function DraftSummary({ draft }: { draft: QuickAddDraft }) {
   const named = draft.guests;
   return (
     <dl>
-      <dt>Title</dt>
-      <dd>{draft.title || "(No title)"}</dd>
-      <dt>When</dt>
+      <dt>{t("dialog.title")}</dt>
+      <dd>{draft.title || t("event.noTitle")}</dd>
+      <dt>{t("quickAdd.when")}</dt>
       <dd>{when(draft)}</dd>
       {draft.location && (
         <>
-          <dt>Where</dt>
+          <dt>{t("quickAdd.where")}</dt>
           <dd>{draft.location}</dd>
         </>
       )}
       {draft.rrule && (
         <>
-          <dt>Repeats</dt>
+          <dt>{t("quickAdd.repeats")}</dt>
           <dd>{describeRule(draft.rrule, startDate(draft))}</dd>
         </>
       )}
       {named.length > 0 && (
         <>
-          <dt>Guests</dt>
+          <dt>{t("quickAdd.guests")}</dt>
           <dd>
             <ul>
               {named.map((g) => (
-                <li key={g.name}>{g.username ?? `${g.name} (not on Calendar)`}</li>
+                <li key={g.name}>{g.username ?? t("quickAdd.notOnCalendar", { name: g.name })}</li>
               ))}
             </ul>
           </dd>
@@ -168,11 +169,11 @@ function startDate(draft: QuickAddDraft): string {
 function when(draft: QuickAddDraft): string {
   if (draft.allDay) {
     const last = addDaysToIso(draft.end, -1);
-    return last === draft.start ? `${formatIsoDate(draft.start)} (all day)` : `${formatIsoDate(draft.start)} – ${formatIsoDate(last)} (all day)`;
+    return t("quickAdd.allDay", { dates: last === draft.start ? formatIsoDate(draft.start) : t("event.range", { start: formatIsoDate(draft.start), end: formatIsoDate(last) }) });
   }
   const start = new Date(draft.start);
   const end = new Date(draft.end);
   const day = (d: Date) => formatDate(d, { weekday: "short", month: "short", day: "numeric" });
-  const endText = day(end) === day(start) ? formatTime(end) : `${day(end)}, ${formatTime(end)}`;
-  return `${day(start)}, ${formatTime(start)} – ${endText}`;
+  const endText = day(end) === day(start) ? formatTime(end) : t("search.when", { date: day(end), time: formatTime(end) });
+  return t("event.range", { start: t("search.when", { date: day(start), time: formatTime(start) }), end: endText });
 }

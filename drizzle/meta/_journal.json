@@ -71,6 +71,13 @@
       "when": 1797775930680,
       "tag": "0009_recurrence",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797776922201,
+      "tag": "0010_invitations",
+      "breakpoints": true
     }
   ]
 }
