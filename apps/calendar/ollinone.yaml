@@ -1,5 +1,5 @@
-# Calendar's App Package. `{{IMAGE}}` is replaced with the published image
-# pinned by digest at release time (see scripts/check-package.sh and
+# Calendar's App Package. The web image below is a placeholder, replaced with
+# the published image pinned by digest at release time (see scripts/check-package.sh and
 # OllinOne docs/app-package.md). Never change `id`; never lower `dataVersion`.
 id: fyi.ollinone.calendar
 name: Calendar

@@ -59,7 +59,7 @@ jobs:
         run: |
           mkdir -p out/package
           cp -R apps/calendar/. out/package/
-          sed -i "s|{{IMAGE}}|${IMAGE}|" out/package/ollinone.yaml
+          sed -i "/^ *image: /s|{{IMAGE}}|${IMAGE}|" out/package/ollinone.yaml
           if grep -q "{{IMAGE}}" out/package/ollinone.yaml; then echo "template not filled" >&2; exit 1; fi
           tar -czf out/ollinone-package.tar.gz -C out/package .
 
