@@ -18,6 +18,8 @@ interface Props {
   manage: boolean;
   /** A proposed time was accepted: the event moved. */
   onEventMoved?(): void;
+  /** Offers Find a time over the guests listed (usernames, saved and pending). */
+  onFindTime?(usernames: string[]): void;
 }
 
 /**
@@ -26,7 +28,7 @@ interface Props {
  * autocomplete, or by email (guests outside the Hub) when the Admin set up
  * mail. Changes to a saved event apply at once.
  */
-export function GuestsSection({ event, pending = [], onPendingChange, pendingEmails = [], onPendingEmailsChange, canInvite, manage, onEventMoved }: Props) {
+export function GuestsSection({ event, pending = [], onPendingChange, pendingEmails = [], onPendingEmailsChange, canInvite, manage, onEventMoved, onFindTime }: Props) {
   const headingId = useId();
   const [guests, setGuests] = useState<Guest[]>(event?.guests ?? []);
   const [emailGuests, setEmailGuests] = useState<EmailGuest[]>(event?.emailGuests ?? []);
@@ -189,6 +191,11 @@ export function GuestsSection({ event, pending = [], onPendingChange, pendingEma
             </li>
           ))}
         </ul>
+      )}
+      {manage && onFindTime && (guests.length > 0 || pending.length > 0) && (
+        <button type="button" className="find-time-open" onClick={() => onFindTime([...guests.map((g) => g.username), ...pending])}>
+          {t("findTime.open")}
+        </button>
       )}
       {canInvite && <PeopleInput label={t("guests.invite")} button={t("guests.invite")} disabled={busy} onAdd={invite} />}
       {canInvite && features.mail && <EmailInput disabled={busy} onAdd={inviteEmail} />}

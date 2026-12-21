@@ -165,6 +165,7 @@ const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Ca
  */
 async function seed() {
   const review = await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1", emailGuests: ["zoe@example.org"] });
+  await api(ana, "PUT", `/events/${review.id}/reminders`, { reminders: [30] });
   await api(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
   await api(ana, "POST", "/tasks", { title: "Pay rent", dueDate: "2026-06-16" });
   await api(ana, "POST", "/tasks", { title: "Call bank" });
@@ -232,7 +233,15 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await quick.blur();
 
   await dialog("New event", () => p.keyboard.press("c"));
-  await dialog("Edit event", () => event("Review").click());
+  // Find a time over Review's guest (ben).
+  await dialog("Edit event", () => event("Review").click(), async (d) => {
+    await d.getByRole("button", { name: named("Find a time") }).click();
+    const finder = p.getByRole("dialog", { name: named("Find a time") });
+    await finder.getByRole("list", { name: named("Suggested times") }).waitFor();
+    await check("find a time dialog");
+    await p.keyboard.press("Escape");
+    await finder.waitFor({ state: "detached" });
+  });
   await dialog("Edit event", () => event("Standup").click(), async (d) => {
     await d.getByRole("button", { name: named("Delete") }).click();
     const scope = p.getByRole("dialog", { name: named("Delete repeating event") });
@@ -275,6 +284,14 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await p.keyboard.press("ArrowDown");
   await p.getByRole("status").getByRole("button", { name: named("Undo") }).waitFor();
   await check("status bar");
+
+  // A reminder's in-page alert: Review (moved 15 minutes later above) reminds 30 minutes before.
+  calendar.clock.set("2026-06-16T07:45:00Z");
+  const alerts = p.getByRole("region", { name: named("Reminders") });
+  await alerts.getByRole("alert").waitFor();
+  await check("reminder alert");
+  await alerts.getByRole("button", { name: named("Dismiss") }).click();
+  await alerts.waitFor({ state: "detached" });
 }
 
 async function axeViolations(p: Page): Promise<string[]> {

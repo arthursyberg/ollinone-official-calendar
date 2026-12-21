@@ -332,6 +332,7 @@ test("the settings dialog changes the User's view settings", async () => {
     workingHours: { start: "08:00", end: "16:30", days: [1, 2, 3, 4] },
     secondTimeZone: "Asia/Tokyo",
     customDays: 3,
+    shareFreeBusy: true,
   });
   await main().getByRole("rowheader", { name: "Asia/Tokyo" }).waitFor();
   expect(await viewButton("3 days").count()).toBe(1);

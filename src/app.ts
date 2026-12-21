@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type pg from "pg";
 import { calendarRoutes } from "./api/calendars.ts";
 import { eventRoutes } from "./api/events.ts";
+import { freeBusyRoutes } from "./api/free-busy.ts";
 import { invitationRoutes } from "./api/invitations.ts";
 import { meRoutes } from "./api/me.ts";
 import { peopleRoutes } from "./api/people.ts";
@@ -15,7 +16,14 @@ import { authRoutes, requireSession, type AuthDeps, type AuthEnv } from "./auth.
 import { createCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
+import { createDevices } from "./devices.ts";
 import { createEvents } from "./events.ts";
+import { createPush } from "./push.ts";
+import { deviceRoutes } from "./api/devices.ts";
+import { reminderRoutes } from "./api/reminders.ts";
+import { startNotificationWorker } from "./notifications.ts";
+import { createReminders } from "./reminders.ts";
+import { createFreeBusy } from "./free-busy.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { createInvitations } from "./invitations.ts";
 import { createLive } from "./live.ts";
@@ -39,8 +47,12 @@ export interface AppDeps {
   signal?: AbortSignal;
   /** How often live update streams check their session and send a keep-alive; 25 s unless set. */
   liveHeartbeatMs?: number;
-  /** How often the mail worker looks for mail to send (when SMTP is set up); 2 s unless set. */
-  mailPollMs?: number;
+  /** Resolves once the database is migrated: the notification worker starts then. None: it never starts. */
+  ready?: Promise<void>;
+  /** How often the notification worker looks for due reminders and work; 10 s unless set. */
+  workerIntervalMs?: number;
+  /** How Web Push requests reach the browsers' push services; `fetch` unless set (tests). */
+  pushFetch?: typeof fetch;
 }
 
 /** Calendar's HTTP surface. */
@@ -49,12 +61,30 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const hub = createHubSignIn(config, deps.clock);
   const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone);
   const calendars = createCalendars(db, deps.clock);
-  const mail = createMail(db, deps.clock, config.smtp, { log: deps.log, pollMs: deps.mailPollMs ?? 2000 });
-  mail.start(deps.signal);
+  // Email to guests outside the Hub: a small outbox of its own beside the
+  // notification worker (same interval), started once migrated.
+  const mail = createMail(db, deps.clock, config.smtp, { log: deps.log, pollMs: deps.workerIntervalMs ?? 10_000 });
+  void deps.ready?.then(() => mail.start(deps.signal));
   const outside = createOutsideGuests(db, deps.clock, mail, config.appUrl);
   const events = createEvents(db, deps.clock, calendars, outside);
   const settings = createSettings(db);
   const tasks = createTasks(db, deps.clock);
+  const push = createPush({ appKey: config.appKey, contact: config.appUrl || "https://calendar.invalid", clock: deps.clock, fetch: deps.pushFetch, log: deps.log });
+  const devices = createDevices(db, deps.clock);
+  const reminders = createReminders(db, calendars, events);
+  if (deps.ready) {
+    startNotificationWorker({
+      db,
+      clock: deps.clock,
+      push,
+      hub,
+      appUrl: config.appUrl,
+      log: deps.log,
+      intervalMs: deps.workerIntervalMs ?? 10_000,
+      ready: deps.ready,
+      signal: deps.signal,
+    });
+  }
   const web = createWebApp();
   const live = createLive({
     pool: deps.db,
@@ -126,7 +156,10 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, outside) }));
   app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
+  app.route("/api/free-busy", freeBusyRoutes({ freeBusy: createFreeBusy(db, deps.clock, settings) }));
   app.route("/api/tasks", taskRoutes({ tasks }));
+  app.route("/api/devices", deviceRoutes({ devices, publicKey: push.publicKey }));
+  app.route("/api", reminderRoutes({ reminders }));
   // Live updates (Server-Sent Events); see src/live.ts.
   app.get("/api/updates", (c) => live.stream(c, c.get("user"), c.get("session")));
 

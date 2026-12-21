@@ -36,6 +36,13 @@ export const sessions = pgTable(
     /** When the Hub's access token runs out; the session is renewed after this. */
     accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    /**
+     * When the Hub last accepted this session's refresh token (sign-in or
+     * renewal). Pushes go out only to Users the Hub still accepts: a User
+     * whose newest session is a day old gets a background renewal
+     * (`src/notifications.ts`).
+     */
+    hubCheckedAt: timestamp("hub_checked_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("sessions_sub_idx").on(t.sub)],
 );
@@ -98,6 +105,8 @@ export const calendarPreferences = pgTable(
     hidden: boolean("hidden").notNull().default(false),
     /** The User's own color for a calendar shared with them (`#rrggbb`); null means the calendar's. */
     color: text("color"),
+    /** The User's default reminders for events in this calendar, minutes before the start. */
+    defaultReminders: integer("default_reminders").array().notNull().default(sql`'{}'::integer[]`),
   },
   (t) => [primaryKey({ columns: [t.sub, t.calendarId] }), index("calendar_preferences_calendar_idx").on(t.calendarId)],
 );
@@ -281,6 +290,8 @@ export const viewSettings = pgTable("view_settings", {
   secondTimeZone: text("second_time_zone"),
   /** How many days the custom view shows. */
   customDays: integer("custom_days").notNull(),
+  /** Whether other Users see this User's free/busy in Find a time (on unless they opt out). */
+  shareFreeBusy: boolean("share_free_busy").notNull().default(true),
 });
 
 /**
@@ -305,3 +316,83 @@ export const tasks = pgTable(
   },
   (t) => [index("tasks_owner_due_idx").on(t.ownerSub, t.dueDate)],
 );
+
+/**
+ * The browsers that get a User's notifications: Web Push subscriptions
+ * (`PushSubscription.toJSON()`). `endpoint` is the push service's address
+ * for that browser, unique: a browser that subscribes again for another
+ * User moves to them. Erased with the User by cascade, and removed when
+ * the Hub refuses the User (`invalid_grant`) or the push service says the
+ * subscription is gone (404/410).
+ */
+export const pushDevices = pgTable(
+  "push_devices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sub: text("sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull(),
+    /** The browser's P-256 public key, base64url. */
+    p256dh: text("p256dh").notNull(),
+    /** The browser's 16-byte authentication secret, base64url. */
+    auth: text("auth").notNull(),
+    /** What the User calls it ("Firefox on Linux"). */
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    /** When a push last reached it. */
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [uniqueIndex("push_devices_endpoint_idx").on(t.endpoint), index("push_devices_sub_idx").on(t.sub)],
+);
+
+/**
+ * A User's own reminders for one event (a whole series), overriding their
+ * default reminders for its calendar (`calendar_preferences.default_reminders`).
+ * No row means the defaults; an empty array means none. Minutes before
+ * each occurrence's start.
+ */
+export const eventReminders = pgTable(
+  "event_reminders",
+  {
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    sub: text("sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    minutes: integer("minutes").array().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.sub] }), index("event_reminders_sub_idx").on(t.sub)],
+);
+
+/**
+ * Notifications waiting to go out (reminders now; invitations later).
+ * Claimed with `FOR UPDATE SKIP LOCKED`, so any number of Calendar
+ * processes can deliver; deleted once delivered. `key` names what the job
+ * is for, so the same reminder is never queued twice.
+ */
+export const notificationJobs = pgTable(
+  "notification_jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sub: text("sub")
+      .notNull()
+      .references(() => users.sub, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    /** What the notification says: `{ title, body, url, tag }`. */
+    payload: jsonb("payload").notNull(),
+    attempts: integer("attempts").notNull().default(0),
+  },
+  (t) => [uniqueIndex("notification_jobs_key_idx").on(t.key), index("notification_jobs_due_idx").on(t.dueAt)],
+);
+
+/**
+ * One row (`id` 1): how far the reminder sweep has got. Locked by the
+ * process that sweeps, so only one does at a time.
+ */
+export const reminderSweep = pgTable("reminder_sweep", {
+  id: integer("id").primaryKey(),
+  sweptUntil: timestamp("swept_until", { withTimezone: true }).notNull(),
+});
