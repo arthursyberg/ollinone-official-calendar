@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parseSettingsChanges, preferredLocale, type Settings } from "../settings.ts";
-import { jsonBody } from "./events.ts";
+import { jsonBody } from "./http.ts";
 
 /**
  * `/api/settings`: the signed-in User's view settings.

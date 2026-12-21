@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { users } from "../db/schema.ts";
 import { canonicalTimeZone } from "../time.ts";
-import { jsonBody } from "./events.ts";
+import { jsonBody } from "./http.ts";
 
 /**
  * `GET /api/me` → `{ sub, username, timeZone }`, the signed-in User.

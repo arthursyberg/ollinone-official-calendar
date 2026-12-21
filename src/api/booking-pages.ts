@@ -1,9 +1,8 @@
 import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parseBookingPage, type BookingPageInput, type BookingPages } from "../booking-pages.ts";
-import { jsonBody } from "./events.ts";
+import { NOT_FOUND, isObject, jsonBody } from "./http.ts";
 
-const NOT_FOUND = { error: "not_found" } as const;
 const INVALID = { error: "invalid_booking_page" } as const;
 
 /**
@@ -95,8 +94,4 @@ export function bookingPageRoutes(deps: { bookingPages: BookingPages }): Hono<Au
   }
 
   return routes;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

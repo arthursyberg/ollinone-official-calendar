@@ -2,7 +2,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { parsePreferences, preferencesOf, updatePreferences } from "../notification-preferences.ts";
-import { jsonBody } from "./events.ts";
+import { jsonBody } from "./http.ts";
 
 /**
  * `/api/notification-preferences`: which kinds of notification the
