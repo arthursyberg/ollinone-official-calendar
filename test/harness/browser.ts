@@ -36,12 +36,12 @@ export class Browser {
   }
 
   /** POSTs a form to `url` and follows redirects. */
-  post(url: string, form: Record<string, string> = {}, options: { follow?: boolean } = {}): Promise<Page> {
+  post(url: string, form: Record<string, string> = {}, options: { follow?: boolean; headers?: Record<string, string> } = {}): Promise<Page> {
     return this.#navigate(
       url,
       {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
+        headers: { ...options.headers, "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams(form).toString(),
       },
       options.follow ?? true,

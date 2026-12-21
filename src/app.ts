@@ -19,6 +19,9 @@ import { createEvents } from "./events.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { createInvitations } from "./invitations.ts";
 import { createLive } from "./live.ts";
+import { createMail } from "./mail.ts";
+import { createOutsideGuests } from "./outside-guests.ts";
+import { rsvpRoutes } from "./rsvp.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
 import { homePage } from "./pages.ts";
@@ -36,6 +39,8 @@ export interface AppDeps {
   signal?: AbortSignal;
   /** How often live update streams check their session and send a keep-alive; 25 s unless set. */
   liveHeartbeatMs?: number;
+  /** How often the mail worker looks for mail to send (when SMTP is set up); 2 s unless set. */
+  mailPollMs?: number;
 }
 
 /** Calendar's HTTP surface. */
@@ -44,7 +49,10 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const hub = createHubSignIn(config, deps.clock);
   const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone);
   const calendars = createCalendars(db, deps.clock);
-  const events = createEvents(db, deps.clock, calendars);
+  const mail = createMail(db, deps.clock, config.smtp, { log: deps.log, pollMs: deps.mailPollMs ?? 2000 });
+  mail.start(deps.signal);
+  const outside = createOutsideGuests(db, deps.clock, mail, config.appUrl);
+  const events = createEvents(db, deps.clock, calendars, outside);
   const settings = createSettings(db);
   const tasks = createTasks(db, deps.clock);
   const web = createWebApp();
@@ -92,6 +100,10 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   // the manifest without cookies).
   for (const path of ["/sw.js", "/manifest.webmanifest", "/icons/*"]) app.get(path, (c) => web.pwaFile(c));
 
+  // Guests outside the Hub answer through their token link, with no
+  // session (src/rsvp.ts; rate limited per IP and per token).
+  app.route("/rsvp", rsvpRoutes({ outside, clock: deps.clock }));
+
   // Everything below needs a session.
   app.use("*", requireSession(auth));
 
@@ -99,7 +111,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   // query string, so `/` is its only page.
   app.get("/", async (c) => {
     const { sub, username, timeZone } = c.get("user");
-    const shell = await web.shell({ user: { sub, username, timeZone } });
+    const shell = await web.shell({ user: { sub, username, timeZone }, mail: mail.enabled });
     c.header("cache-control", "no-store");
     if (shell === null) deps.log("web/dist is missing (run npm run build); serving the plain home page");
     return c.html(shell ?? homePage(username));
@@ -111,7 +123,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/people", peopleRoutes({ people }));
   app.route("/api/quick-add", quickAddRoutes({ clock: deps.clock, people }));
   app.route("/api", eventRoutes({ events }));
-  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events) }));
+  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, outside) }));
   app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
