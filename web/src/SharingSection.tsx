@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 import { api, ApiError, type Person, type Share, type SharedRole } from "./api.ts";
 import { t } from "./i18n.ts";
+import { useAction } from "./useAction.ts";
 
 /** The roles an owner can give, named by `role.<role>` in the catalog. */
 const ROLES: SharedRole[] = ["editor", "viewer", "freebusy"];
@@ -18,8 +19,7 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
   const [suggestions, setSuggestions] = useState<Person[]>([]);
   const [active, setActive] = useState(-1);
   const [role, setRole] = useState<SharedRole>("viewer");
-  const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { busy, message, setMessage, run } = useAction();
 
   useEffect(() => {
     api.shares(calendarId).then(setShares, () => setMessage(t("sharing.loadFailed")));
@@ -45,19 +45,6 @@ export function SharingSection({ calendarId }: { calendarId: string }) {
       clearTimeout(timer);
     };
   }, [query]);
-
-  async function run(action: () => Promise<void>, failure: string) {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await action();
-    } catch (err) {
-      setMessage(failure);
-      throw err;
-    } finally {
-      setBusy(false);
-    }
-  }
 
   async function add() {
     const username = query.trim();
