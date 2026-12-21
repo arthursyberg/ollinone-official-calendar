@@ -1315,3 +1315,80 @@ button.link {
   font-size: 12px;
   opacity: 0.8;
 }
+
+/* Booking pages (BookingList in the sidebar, BookingPageDialog). */
+.booking-list li {
+  justify-content: space-between;
+}
+
+.booking-list button.link {
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+}
+
+.booking-off,
+.booking-page-title {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.booking-list h3 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.booking-requests li {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 4px 0;
+}
+
+.booking-request {
+  display: flex;
+  flex-direction: column;
+}
+
+.booking-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.booking-note {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.booking-dialog fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.booking-dialog legend {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.booking-dialog fieldset label.check {
+  flex: 0 0 auto;
+}
+
+.booking-dialog .booking-days {
+  flex-direction: column;
+}
+
+.booking-day {
+  display: grid;
+  grid-template-columns: 9em 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.booking-dialog .booking-link {
+  align-items: flex-end;
+}
