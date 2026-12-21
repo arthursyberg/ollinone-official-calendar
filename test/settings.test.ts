@@ -28,6 +28,7 @@ const DEFAULTS = {
   workingHours: { start: "09:00", end: "17:00", days: [1, 2, 3, 4, 5] },
   secondTimeZone: null,
   customDays: 4,
+  shareFreeBusy: true,
 };
 
 async function signedIn(username: string): Promise<{ sub: string; browser: Browser }> {
