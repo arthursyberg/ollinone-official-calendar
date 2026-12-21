@@ -3,7 +3,7 @@
 // so Calendar can be read offline. Served at /sw.js (src/web-app.ts).
 //
 // The copy holds the User's data, so it is wiped whenever the session
-// ends: on any navigation to /auth/ (sign-in, sign-out), and whenever
+// ends: before and after any request to /auth/ (sign-in, sign-out), and whenever
 // Calendar answers "sign in required" (401 from the API, or a redirect to
 // sign-in for the page), which is how a session ended by the Hub (a
 // Restricted or deleted User) shows.
@@ -38,7 +38,7 @@ self.addEventListener("fetch", (event) => {
 
   if (url.pathname.startsWith("/auth/")) {
     // Signing in or out: whoever comes next must not see this copy.
-    event.waitUntil(wipe());
+    event.respondWith(auth(request));
     return;
   }
   // The live updates stream never ends: pass it straight through, uncached.
@@ -67,6 +67,22 @@ let generation = 0;
 async function wipe() {
   generation++;
   for (const name of await caches.keys()) await caches.delete(name);
+}
+
+/**
+ * Sign-in and sign-out pass through here so the copy is wiped both before
+ * the request leaves and after Calendar has answered it. The session ends
+ * only when Calendar handles the sign-out, so an API call made in between
+ * (a live-updates refetch, another tab) still succeeds; the second wipe
+ * bumps `generation` again, so none of those answers is kept.
+ */
+async function auth(request) {
+  await wipe();
+  try {
+    return await fetch(request);
+  } finally {
+    await wipe();
+  }
 }
 
 /** "Sign in required": the session has ended. */
