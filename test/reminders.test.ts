@@ -201,6 +201,24 @@ test("reminders are each User's own: members of a shared calendar get theirs, ne
   expect(pushesTo(cy)).toEqual([]);
 });
 
+test("an invited User is reminded by their own default calendar's defaults, until they decline", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  const [boCalendar] = (await ok(bo.browser, "GET", "/calendars")).calendars;
+  await ok(bo.browser, "PUT", `/calendars/${boCalendar.id}/reminders`, { reminders: [30] });
+  const meeting = await createEvent(ana.browser, { title: "Planning", start: "2026-06-15T12:00:00Z", end: "2026-06-15T13:00:00Z" });
+  const lunch = await createEvent(ana.browser, { title: "Lunch", start: "2026-06-15T12:00:00Z", end: "2026-06-15T13:00:00Z" });
+  for (const event of [meeting, lunch]) await ok(ana.browser, "POST", `/events/${event.id}/guests`, { username: "bo" });
+  expect(await ok(bo.browser, "GET", `/events/${meeting.id}/reminders`)).toEqual({ reminders: [30], useDefault: true });
+  await ok(bo.browser, "PATCH", `/events/${lunch.id}/invitation`, { response: "declined" });
+
+  at("2026-06-15T11:30:00Z");
+  await expect.poll(() => pushesTo(bo).map((p) => p.title)).toEqual(["Planning"]);
+  await sleep(QUIET_MS);
+  expect(pushesTo(bo)).toHaveLength(1);
+  expect(pushesTo(ana)).toEqual([]);
+});
+
 test("a repeating event reminds before each occurrence, at its moved time, and not for a cancelled one", async () => {
   const ana = await signedIn("ana");
   const event = await createEvent(ana.browser, { start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:15:00Z", rrule: "FREQ=DAILY;COUNT=4" });

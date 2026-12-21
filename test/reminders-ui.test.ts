@@ -131,7 +131,8 @@ test("a reminder that comes due while Calendar is open shows an alert that opens
   calendar.clock.set("2026-06-16T09:30:00Z");
   const alert = page.getByRole("region", { name: "Reminders" }).getByRole("alert");
   await alert.getByText("Dentist").waitFor();
-  await alert.getByText("Tue 16 Jun, 10:00 – 10:30 · Main St 4").waitFor();
+  await alert.getByText("Tue 16 Jun, 10:00 – 10:30").waitFor();
+  await alert.getByText("Main St 4").waitFor();
 
   await alert.getByRole("button", { name: "Open" }).click();
   await page.getByRole("dialog", { name: "Edit event" }).waitFor();

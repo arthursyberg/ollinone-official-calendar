@@ -3,6 +3,25 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import { eventExceptions, events, users } from "./db/schema.ts";
+import {
+  addGuests,
+  copyGuestsToSplit,
+  DEFAULT_GUEST_PERMISSIONS,
+  findUser,
+  guestRow,
+  guestsFor,
+  invitationsOf,
+  levelOf,
+  organizerOf,
+  parseGuestPermissions,
+  permissionColumns,
+  permissionsOf,
+  type EventLevel,
+  type Guest,
+  type GuestPermissions,
+  type GuestRow,
+  type Invitation,
+} from "./guests.ts";
 import { expandOccurrences, isStartOf, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
 import { formatRule, parseRule } from "./recurrence.ts";
 import { copyReminders } from "./reminders.ts";
@@ -32,13 +51,18 @@ import { canonicalTimeZone, DAY_MS, parseDate, parseInstant } from "./time.ts";
  * (see `src/series.ts`).
  */
 export interface Events {
-  /** "forbidden" if the User sees the calendar but may not add to it. */
-  create(user: User, input: NewEvent): Promise<Event | "not-found" | "forbidden">;
+  /**
+   * "forbidden" if the User sees the calendar but may not add to it,
+   * "unknown-user" if a guest's username is one Calendar has never seen.
+   */
+  create(user: User, input: NewEvent): Promise<Event | "not-found" | "forbidden" | "unknown-user">;
   /** Null unless the User may read the event's (or that occurrence's) details. */
   get(user: User, id: string, occurrence?: Date): Promise<Event | null>;
   /**
    * Applies `changes`; "invalid" if the result would end before it starts,
-   * "forbidden" if the User may only read it. With a target it returns the
+   * "forbidden" if the User may only read it (a guest may change it when
+   * the organizer allows, but not move it or change the guest
+   * permissions). With a target it returns the
    * changed occurrence ("this"), the new series ("following") or the
    * series ("all").
    */
@@ -48,7 +72,7 @@ export interface Events {
    * and exceptions too), in the same calendar (which the User must be able
    * to edit).
    */
-  duplicate(user: User, id: string): Promise<Event | "not-found" | "forbidden">;
+  duplicate(user: User, id: string): Promise<Event | "not-found" | "forbidden" | "unknown-user">;
   remove(user: User, id: string, target?: OccurrenceTarget): Promise<"deleted" | "not-found" | "forbidden">;
   /** What the User may see in the range; events they may only see as busy come as busy blocks (see `busyBlock`). */
   occurrences(user: User, range: OccurrenceRange): Promise<Occurrence[]>;
@@ -65,6 +89,13 @@ export interface Event extends Master {
   originalStart?: Date;
   /** A whole repeating event's cancelled and changed occurrences (absent on one occurrence). */
   exceptions?: EventException[];
+  /** The owner of the event's calendar; null for "deleted user". */
+  organizer: { sub: string; username: string } | null;
+  guestPermissions: GuestPermissions;
+  /** The guests the User may see (see `guestsFor`). */
+  guests: Guest[];
+  /** Set when the User is a guest: their answer. */
+  invitation?: Invitation;
 }
 
 /** One occurrence of a repeating event, and which occurrences an edit means. */
@@ -74,14 +105,18 @@ export interface OccurrenceTarget {
 }
 
 /** A new event; without `calendarId` it goes to the User's default calendar. */
-export interface NewEvent extends Omit<Event, "id" | "calendarId" | "createdBy" | "originalStart" | "exceptions"> {
+export interface NewEvent
+  extends Omit<Event, "id" | "calendarId" | "createdBy" | "originalStart" | "exceptions" | "organizer" | "guestPermissions" | "guests" | "invitation"> {
   /** A repeating event's exceptions (putting a deleted series back). */
   exceptions?: EventException[];
   calendarId?: string;
+  guestPermissions?: Partial<GuestPermissions>;
+  /** Usernames to invite (unanswered). */
+  guests?: string[];
 }
 
-/** Changes to an event (see `Changes` in `src/series.ts`). */
-export type EventChanges = Changes;
+/** Changes to an event (see `Changes` in `src/series.ts`), and to what its guests may do. */
+export type EventChanges = Changes & { guestPermissions?: Partial<GuestPermissions> };
 
 const MAX = { title: 1000, location: 1000, description: 20_000 };
 
@@ -140,6 +175,11 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
     if (!exceptions) return { ok: false };
     changes.exceptions = exceptions;
   }
+  if (b.guestPermissions !== undefined) {
+    const permissions = parseGuestPermissions(b.guestPermissions);
+    if (!permissions) return { ok: false };
+    changes.guestPermissions = permissions;
+  }
   return { ok: true, value: changes };
 }
 
@@ -156,7 +196,7 @@ function parseExceptions(value: unknown): EventException[] | null {
     if (!at || typeof cancelled !== "boolean") return null;
     const parsed = parseEventChanges(changes ?? {});
     if (!parsed.ok) return null;
-    const { dates: _dates, rrule: _rrule, calendarId: _calendarId, exceptions: _exceptions, ...fields } = parsed.value;
+    const { dates: _dates, rrule: _rrule, calendarId: _calendarId, exceptions: _exceptions, guestPermissions: _permissions, ...fields } = parsed.value;
     out.push({ originalStart: at, cancelled, changes: fields });
   }
   return out;
@@ -172,6 +212,8 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
   const { start, end, timeZone, endTimeZone, dates, allDay = false, calendarId, ...rest } = parsed.value;
   if (!start || !end || !timeZone || !endTimeZone) return { ok: false };
   if (dates?.start !== allDay || dates?.end !== allDay || end <= start) return { ok: false };
+  const guests = parseGuestNames((body as Record<string, unknown>).guests);
+  if (!guests) return { ok: false };
   return {
     ok: true,
     value: {
@@ -188,8 +230,27 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
       timeZone,
       endTimeZone,
       ...(calendarId === undefined ? {} : { calendarId }),
+      ...(guests.length > 0 ? { guests } : {}),
     },
   };
+}
+
+const MAX_GUESTS = 500;
+
+/**
+ * A new event's `guests`: usernames, or guests as an event lists them
+ * (`{ username }`, so a deleted event can be put back); null if malformed.
+ */
+function parseGuestNames(value: unknown): string[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_GUESTS) return null;
+  const names: string[] = [];
+  for (const item of value) {
+    const name = typeof item === "string" ? item : (item as { username?: unknown } | null)?.username;
+    if (typeof name !== "string" || name.trim() === "") return null;
+    names.push(name.trim());
+  }
+  return names;
 }
 
 /** The columns an event's fields are stored in. */
@@ -210,12 +271,35 @@ function columns(event: Omit<Master, "id" | "calendarId">) {
 }
 
 export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars): Events {
-  /** The full event, with its creator's current username. */
-  async function withCreator(event: Master & { originalStart?: Date }, createdBy: string | null, tx: NodePgDatabase = db): Promise<Event> {
-    const [creator] = createdBy
-      ? await tx.select({ sub: users.sub, username: users.username }).from(users).where(eq(users.sub, createdBy))
+  /**
+   * The full event as the User sees it at `level`: its creator's current
+   * username, organizer, guest permissions, the guests they may see and
+   * their own invitation. A guest sees it on their own default calendar.
+   */
+  async function present(
+    user: User,
+    event: Master & { originalStart?: Date; exceptions?: EventException[] },
+    row: typeof events.$inferSelect,
+    level: EventLevel,
+    guest: GuestRow | null,
+    tx: NodePgDatabase = db,
+  ): Promise<Event> {
+    const [creator] = row.createdBy
+      ? await tx.select({ sub: users.sub, username: users.username }).from(users).where(eq(users.sub, row.createdBy))
       : [];
-    return { ...event, createdBy: creator ?? null };
+    const guestPermissions = permissionsOf(row);
+    const calendarId = level === "guest" ? ((await calendars.defaultFor(user))?.id ?? event.calendarId) : event.calendarId;
+    return {
+      ...event,
+      calendarId,
+      createdBy: creator ?? null,
+      organizer: await organizerOf(tx, row.calendarId),
+      guestPermissions,
+      guests: await guestsFor(tx, row.id, user.sub, level, guestPermissions),
+      // Only for the guest's view: an editor of the calendar who is also
+      // invited sees the event as the calendar has it.
+      ...(guest && level === "guest" ? { invitation: { response: guest.response as Invitation["response"], hidden: guest.hidden } } : {}),
+    };
   }
 
   async function exceptionsOf(ids: string[], tx: NodePgDatabase = db): Promise<Map<string, EventException[]>> {
@@ -230,13 +314,31 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     return found;
   }
 
-  /** The event's row and what the User may do with it; null if they can't see it at all. */
+  /**
+   * The event's row, the User's calendar role and their invitation; null
+   * if they can't see it at all (neither through its calendar nor as a
+   * guest).
+   */
   async function visible(user: User, id: string) {
     if (!isUuid(id)) return null;
     const [row] = await db.select().from(events).where(eq(events.id, id));
-    const role = row && (await calendars.access(user, row.calendarId));
-    if (!row || !role) return null;
-    return { row, role };
+    if (!row) return null;
+    const role = await calendars.access(user, row.calendarId);
+    const guest = await guestRow(db, id, user.sub);
+    if (!role && !guest) return null;
+    return { row, role, guest };
+  }
+
+  /** Users named `usernames` who may be invited (not the organizer); "unknown-user" if any is unknown. */
+  async function invitees(usernames: string[], calendarId: string): Promise<string[] | "unknown-user"> {
+    const organizer = await organizerOf(db, calendarId);
+    const subs: string[] = [];
+    for (const name of usernames) {
+      const person = await findUser(db, name);
+      if (!person) return "unknown-user";
+      if (person.sub !== organizer?.sub) subs.push(person.sub);
+    }
+    return subs;
   }
 
   /** Writes a series back: the event's fields and the whole list of its exceptions. */
@@ -280,16 +382,26 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
       const role = calendarId && (await calendars.access(user, calendarId));
       if (!calendarId || !role) return "not-found";
       if (eventAccess(role, input.visibility) !== "edit") return "forbidden";
+      const guests = await invitees(input.guests ?? [], calendarId);
+      if (guests === "unknown-user") return guests;
       const now = clock.now();
       return db.transaction(async (tx) => {
         const [row] = await tx
           .insert(events)
-          .values({ calendarId, ...columns(input), createdBy: user.sub, createdAt: now, updatedAt: now })
+          .values({
+            calendarId,
+            ...columns(input),
+            ...permissionColumns({ ...DEFAULT_GUEST_PERMISSIONS, ...input.guestPermissions }),
+            createdBy: user.sub,
+            createdAt: now,
+            updatedAt: now,
+          })
           .returning();
         const master = toMaster(row!);
         const exceptions = master.rrule ? (input.exceptions ?? []).filter((e) => isStartOf(master, e.originalStart)) : [];
         if (exceptions.length > 0) await store(tx, { master, exceptions });
-        return { ...master, ...(master.rrule ? { exceptions } : {}), createdBy: { sub: user.sub, username: user.username } };
+        await addGuests(tx, master.id, guests, now);
+        return present(user, { ...master, ...(master.rrule ? { exceptions } : {}) }, row!, "edit", null, tx);
       });
     },
 
@@ -305,32 +417,50 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           event = shown;
         } else event = { ...event, exceptions };
       } else if (occurrence) return null;
-      if (eventAccess(found.role, event.visibility) === "busy") return null;
-      return withCreator(event, found.row.createdBy);
+      const level = levelOf(found.role, found.guest, event.visibility);
+      if (!level || level === "busy") return null;
+      return present(user, event, found.row, level, found.guest);
     },
 
     async duplicate(user, id) {
       const found = await self.get(user, id);
       if (!found) return "not-found";
-      // The copy is the duplicating User's: create records them as its creator.
-      const { id: _id, createdBy: _createdBy, originalStart: _originalStart, ...fields } = found;
+      // The copy is the duplicating User's: create records them as its
+      // creator. Guests aren't copied: a copy shouldn't invite anyone by
+      // surprise (and a guest's copy lands on their own calendar).
+      const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, guests: _guests, invitation: _invitation, ...fields } =
+        found;
       const copy = await self.create(user, fields);
       // The copy is theirs: it keeps their own reminders, nobody else's.
       if (typeof copy === "object") await copyReminders(db, found.id, copy.id, user.sub);
       return copy;
     },
 
-    async update(user, id, changes, target) {
+    async update(user, id, input, target) {
       const found = await visible(user, id);
-      if (!found || eventAccess(found.role, found.row.visibility as Event["visibility"]) === "busy") return "not-found";
-      if (eventAccess(found.role, found.row.visibility as Event["visibility"]) !== "edit") return "forbidden";
-      if (changes.calendarId !== undefined && changes.calendarId !== found.row.calendarId) {
+      const level = found && levelOf(found.role, found.guest, found.row.visibility as Event["visibility"]);
+      if (!found || !level || level === "busy") return "not-found";
+      if (level === "read" || (level === "guest" && !found.row.guestsModify)) return "forbidden";
+      let changes = input;
+      if (level === "guest") {
+        // A guest changes the event, not where it lives or what guests may do.
+        if (changes.guestPermissions) return "forbidden";
+        if (changes.calendarId !== undefined) {
+          if (changes.calendarId !== (await calendars.defaultFor(user))?.id) return "forbidden";
+          const { calendarId: _calendarId, ...rest } = changes;
+          changes = rest;
+        }
+      } else if (changes.calendarId !== undefined && changes.calendarId !== found.row.calendarId) {
         // Moving to another calendar needs edit access there too.
         const role = await calendars.access(user, changes.calendarId);
         if (!role) return "not-found";
         if (eventAccess(role, changes.visibility ?? (found.row.visibility as Event["visibility"])) !== "edit") return "forbidden";
       }
+      const { guestPermissions, ...seriesChanges } = changes;
       return db.transaction(async (tx) => {
+        if (guestPermissions && Object.keys(guestPermissions).length > 0) {
+          await tx.update(events).set(permissionColumns(guestPermissions)).where(eq(events.id, id));
+        }
         const current = await locked(tx, id);
         if (!current) return "not-found";
         const { stored, row } = current;
@@ -338,41 +468,52 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         const scope = target && !(target.scope === "following" && target.occurrence.getTime() === stored.master.start.getTime()) ? target.scope : "all";
 
         if (scope === "this") {
-          const next = editOccurrence(stored, target!.occurrence, changes);
+          const next = editOccurrence(stored, target!.occurrence, seriesChanges);
           if (!next) return "invalid";
           await store(tx, next);
-          return withCreator(occurrenceAt(next, target!.occurrence)!, row.createdBy, tx);
+          return present(user, occurrenceAt(next, target!.occurrence)!, row, level, found.guest, tx);
         }
         if (scope === "following") {
           const { before, after } = splitSeries(stored, target!.occurrence);
           // The series' own rule sent back (a form sends every field) means
           // "keep the rule": the new series carries the rest of it (a COUNT
           // less what came before), which reads differently.
-          const { rrule, ...rest } = changes;
-          const next = editSeries(after, rrule === stored.master.rrule ? rest : changes, target!.occurrence);
+          const { rrule, ...rest } = seriesChanges;
+          const next = editSeries(after, rrule === stored.master.rrule ? rest : seriesChanges, target!.occurrence);
           if (!next) return "invalid";
           await store(tx, before);
           const now = clock.now();
           const [created] = await tx
             .insert(events)
-            .values({ calendarId: next.master.calendarId, ...columns(next.master), createdBy: row.createdBy, createdAt: now, updatedAt: now })
+            .values({
+              calendarId: next.master.calendarId,
+              ...columns(next.master),
+              ...permissionColumns(permissionsOf(row)),
+              createdBy: row.createdBy,
+              createdAt: now,
+              updatedAt: now,
+            })
             .returning();
           await store(tx, { master: toMaster(created!), exceptions: next.exceptions });
+          // The new series is the same meeting going on: see `copyGuestsToSplit`.
+          await copyGuestsToSplit(tx, id, created!.id, target!.occurrence);
           // Still the same event to everyone: their reminders carry over.
           await copyReminders(tx, id, created!.id);
-          return withCreator(toMaster(created!), row.createdBy, tx);
+          return present(user, toMaster(created!), created!, level, found.guest && (await guestRow(tx, created!.id, user.sub)), tx);
         }
-        const next = editSeries(stored, changes, target?.occurrence);
+        const next = editSeries(stored, seriesChanges, target?.occurrence);
         if (!next) return "invalid";
         await store(tx, next);
-        return withCreator(next.master, row.createdBy, tx);
+        return present(user, next.master, row, level, found.guest, tx);
       });
     },
 
     async remove(user, id, target) {
       const found = await visible(user, id);
-      if (!found || eventAccess(found.role, found.row.visibility as Event["visibility"]) === "busy") return "not-found";
-      if (eventAccess(found.role, found.row.visibility as Event["visibility"]) !== "edit") return "forbidden";
+      const level = found && levelOf(found.role, found.guest, found.row.visibility as Event["visibility"]);
+      if (!found || !level || level === "busy") return "not-found";
+      // A guest removes an event from their calendar by declining it (and hiding it).
+      if (level !== "edit") return "forbidden";
       return db.transaction(async (tx) => {
         const current = await locked(tx, id);
         if (!current) return "not-found";
@@ -388,33 +529,44 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
 
     async occurrences(user, range) {
       const roles = await calendars.roles(user);
-      if (roles.size === 0) return [];
+      const invitations = await invitationsOf(db, user.sub);
+      if (roles.size === 0 && invitations.size === 0) return [];
       // All-day events are stored at 00:00 UTC, but their dates begin up to
       // 14 hours earlier or 12 later in the viewer's zone: fetch a day
       // either side and let expansion decide. A repeating event is fetched
       // whenever it began before the range ends; expansion finds its
       // occurrences (changed ones may have moved anywhere).
+      const inRange = or(
+        and(
+          isNull(events.rrule),
+          lt(events.startsAt, new Date(range.end.getTime() + DAY_MS)),
+          gt(events.endsAt, new Date(range.start.getTime() - DAY_MS)),
+        ),
+        isNotNull(events.rrule),
+      );
+      // The User's calendars' events, and those they're invited to.
+      const visibleTo = [
+        ...(roles.size > 0 ? [inArray(events.calendarId, [...roles.keys()])] : []),
+        ...(invitations.size > 0 ? [inArray(events.id, [...invitations.keys()])] : []),
+      ];
       const rows = await db
         .select()
         .from(events)
-        .where(
-          and(
-            inArray(events.calendarId, [...roles.keys()]),
-            or(
-              and(
-                isNull(events.rrule),
-                lt(events.startsAt, new Date(range.end.getTime() + DAY_MS)),
-                gt(events.endsAt, new Date(range.start.getTime() - DAY_MS)),
-              ),
-              isNotNull(events.rrule),
-            ),
-          ),
-        );
+        .where(and(or(...visibleTo), inRange));
       const exceptions = await exceptionsOf(rows.filter((r) => r.rrule).map((r) => r.id));
       const shown = rows.map((row) => ({ ...toMaster(row), exceptions: exceptions.get(row.id) ?? [] }));
-      return expandOccurrences(shown, range).flatMap((o) => {
-        if (eventAccess(roles.get(o.calendarId)!, o.visibility) !== "busy") return [o];
-        return o.showAs === "busy" ? [busyBlock(o)] : [];
+      // Invitations show on the guest's own default calendar.
+      const home = invitations.size > 0 ? (await calendars.defaultFor(user))?.id : undefined;
+      return expandOccurrences(shown, range).flatMap((o): Occurrence[] => {
+        const role = roles.get(o.calendarId) ?? null;
+        const invitation = invitations.get(o.eventId) ?? null;
+        const level = levelOf(role, invitation, o.visibility);
+        if (level === "guest") {
+          if (invitation!.hidden || !home) return [];
+          return [{ ...o, calendarId: home, invitation: { response: invitation!.response as Invitation["response"] } }];
+        }
+        if (level === "edit" || level === "read") return [o];
+        return level === "busy" && o.showAs === "busy" ? [busyBlock(o)] : [];
       });
     },
   };

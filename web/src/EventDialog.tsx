@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type ShowAs, type Visibility } from "./api.ts";
+import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type GuestPermissions, type ShowAs, type Visibility } from "./api.ts";
+import { GuestsSection } from "./GuestsSection.tsx";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
 import { t } from "./i18n.ts";
 import { repeatFromRule, ruleFromRepeat } from "./recurrence.ts";
@@ -30,6 +31,13 @@ interface Props {
   onClose(): void;
   /** The signed-in User's sub: an event someone else created says who. */
   me?: string;
+  /**
+   * The User is a guest the organizer lets change the event: no calendar
+   * choice or guest permissions, and guests only as a guest sees them.
+   */
+  guestMode?: boolean;
+  /** A guest's proposed time was accepted from the dialog: the event moved. */
+  onEventMoved?(): void;
 }
 
 /**
@@ -38,7 +46,7 @@ interface Props {
  * visibility. All-day dates are shown last day included; the API's end is
  * the day after.
  */
-export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onDuplicate, onClose, me }: Props) {
+export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onDuplicate, onClose, me, guestMode = false, onEventMoved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const initial = target.kind === "edit" ? target.event : null;
@@ -65,6 +73,9 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [repeatTouched, setRepeatTouched] = useState(false);
   // The User's own reminders: undefined while untouched, null for the calendar's defaults.
   const [reminders, setReminders] = useState<number[] | null | undefined>(undefined);
+  /** Usernames to invite when a new event is saved. */
+  const [pendingGuests, setPendingGuests] = useState<string[]>(draft?.guests ?? []);
+  const [permissions, setPermissions] = useState<GuestPermissions>(initial?.guestPermissions ?? { seeGuests: true, invite: true, modify: false });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const zones = useMemo(() => timeZones(timeZone, startZone, endZone), [timeZone, startZone, endZone]);
@@ -98,7 +109,18 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     setError(null);
     try {
       const rrule = repeatTouched || !initial ? ruleFromRepeat(repeat, start.slice(0, 10)) : initial.rrule;
-      const saved = await onSave({ title, ...when, ...(calendarId ? { calendarId } : {}), location, description, showAs, visibility, rrule });
+      const saved = await onSave({
+        title,
+        ...when,
+        ...(calendarId && !guestMode ? { calendarId } : {}),
+        location,
+        description,
+        showAs,
+        visibility,
+        rrule,
+        ...(guestMode ? {} : { guestPermissions: permissions }),
+        ...(initial ? {} : { guests: pendingGuests }),
+      });
       if (saved && reminders !== undefined) await api.setEventReminders(saved, reminders).catch(() => {});
     } catch (err) {
       setError(err instanceof ApiError && err.code === "invalid_event" ? t("eventDialog.invalid") : t("dialog.saveFailed"));
@@ -194,16 +216,18 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
             setRepeatTouched(true);
           }}
         />
-        <label>
-          {t("eventDialog.calendar")}
-          <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>
-            {calendars.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!guestMode && (
+          <label>
+            {t("eventDialog.calendar")}
+            <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>
+              {calendars.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <EventReminderFields eventId={initial?.id} calendarId={calendarId} onChange={setReminders} />
         <label>
           {t("eventDialog.location")}
@@ -230,6 +254,32 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
             </select>
           </label>
         </div>
+        <GuestsSection
+          event={initial}
+          pending={pendingGuests}
+          onPendingChange={setPendingGuests}
+          canInvite={!guestMode || permissions.invite}
+          manage={!guestMode}
+          onEventMoved={onEventMoved}
+        />
+        {!guestMode && (
+          <fieldset className="guest-permissions">
+            <legend>{t("guests.permissions")}</legend>
+            {(
+              [
+                ["modify", t("guests.canModify")],
+                ["invite", t("guests.canInvite")],
+                ["seeGuests", t("guests.canSeeGuests")],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="check">
+                <input type="checkbox" checked={permissions[key]} onChange={(e) => setPermissions({ ...permissions, [key]: e.target.checked })} />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {initial?.invitation && <p className="hint">{t("invitation.organizer", { name: personName(initial.organizer) })}</p>}
         {initial && initial.createdBy?.sub !== me && <p className="hint">{t("dialog.createdBy", { name: personName(initial.createdBy) })}</p>}
         {error && (
           <p className="error" role="alert">
