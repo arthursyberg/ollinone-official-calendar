@@ -291,3 +291,17 @@ test("a repeating focus time silences each occurrence; another User's focus time
   await sleep(QUIET_MS);
   expect(pushesTo(ana)).toEqual([]);
 });
+
+test("Find a time counts out of office and focus time as busy, even one sent as free", async () => {
+  const ana = await signedIn("ana");
+  const bo = await signedIn("bo");
+  await ok(ana, "POST", "/events", outOfOffice({ allDay: false, start: "2026-06-22T09:00:00Z", end: "2026-06-22T11:00:00Z", showAs: "free" }));
+  await ok(ana, "POST", "/events", meeting({ title: "Deep work", kind: "focusTime", start: "2026-06-22T13:00:00Z", end: "2026-06-22T14:00:00Z" }));
+  const query = new URLSearchParams({ users: "ana", start: "2026-06-22T00:00:00Z", end: "2026-06-23T00:00:00Z" });
+  const answer = await ok(bo, "GET", `/free-busy?${query}`);
+  const anas = (answer.people as { username: string; busy: { start: string; end: string }[] }[]).find((p) => p.username === "ana")!;
+  expect(anas.busy).toEqual([
+    { start: "2026-06-22T09:00:00.000Z", end: "2026-06-22T11:00:00.000Z" },
+    { start: "2026-06-22T13:00:00.000Z", end: "2026-06-22T14:00:00.000Z" },
+  ]);
+});
