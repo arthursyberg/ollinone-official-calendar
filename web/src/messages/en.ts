@@ -105,6 +105,13 @@ export const en = {
   "eventDialog.visibilityPublic": "Public",
   "eventDialog.visibilityPrivate": "Private",
   "eventDialog.duplicate": "Duplicate",
+  "eventDialog.kind": "Type",
+  "eventDialog.declineMessage": "Decline message",
+  "eventDialog.declineHint": "Invitations during this time are declined with this message.",
+  "eventDialog.silenceNotifications": "Silence notifications",
+  "kind.event": "Event",
+  "kind.outOfOffice": "Out of office",
+  "kind.focusTime": "Focus time",
   "eventDialog.needTimes": "Enter a start and an end.",
   "eventDialog.endBeforeStart": "The event must end after it starts.",
   "eventDialog.invalid": "Check the event's details and how it repeats.",
@@ -154,6 +161,7 @@ export const en = {
   "guests.canModify": "Change the event",
   "guests.canInvite": "Invite others",
   "guests.canSeeGuests": "See the guest list",
+  "guests.message": "“{message}”",
 
   // Settings dialog
   "settings.title": "Settings",

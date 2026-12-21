@@ -89,6 +89,7 @@ export function GuestsSection({ event, pending = [], onPendingChange, canInvite,
               <span className="guest-response" data-response={guest.response}>
                 {responseName(guest.response)}
               </span>
+              {guest.message && <span className="guest-message">{t("guests.message", { message: guest.message })}</span>}
               {manage && (
                 <button type="button" className="icon" aria-label={t("guests.remove", { username: guest.username })} disabled={busy} onClick={() => remove(guest)}>
                   ×

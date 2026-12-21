@@ -149,7 +149,7 @@ test("dates, times and the first day of the week follow the browser's locale", a
 });
 
 /** Data the tests create: shown as it was written, not from the catalog. */
-const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning"];
+const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning", "Away", "Focus"];
 
 /**
  * Two Users' data: ana's events, tasks and second calendar, and a
@@ -161,6 +161,16 @@ async function seed() {
   const review = await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1" });
   await api(ana, "PUT", `/events/${review.id}/reminders`, { reminders: [30] });
   await api(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
+  // Out of office and focus time (#21) are labelled in the views.
+  await api(ana, "POST", "/events", { title: "Away", kind: "outOfOffice", allDay: true, start: "2026-06-19", end: "2026-06-20", timeZone: ZONE });
+  await api(ana, "POST", "/events", {
+    title: "Focus",
+    kind: "focusTime",
+    silenceNotifications: true,
+    start: "2026-06-18T13:00:00+02:00",
+    end: "2026-06-18T15:00:00+02:00",
+    timeZone: ZONE,
+  });
   await api(ana, "POST", "/tasks", { title: "Pay rent", dueDate: "2026-06-16" });
   await api(ana, "POST", "/tasks", { title: "Call bank" });
   await api(ana, "POST", "/events", { title: "Standup", start: "2026-06-15T09:00:00+02:00", end: "2026-06-15T09:15:00+02:00", timeZone: ZONE, rrule: "FREQ=WEEKLY;COUNT=5" });
@@ -226,7 +236,13 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await preview.waitFor({ state: "detached" });
   await quick.blur();
 
-  await dialog("New event", () => p.keyboard.press("c"));
+  await dialog("New event", () => p.keyboard.press("c"), async (d) => {
+    // Out of office and focus time show fields of their own.
+    for (const kind of ["outOfOffice", "focusTime"]) {
+      await d.getByLabel(/^⟦?Type/).selectOption(kind);
+      await check(`new ${kind} dialog`);
+    }
+  });
   await dialog("Edit event", () => event("Review").click());
   await dialog("Edit event", () => event("Standup").click(), async (d) => {
     await d.getByRole("button", { name: named("Delete") }).click();
