@@ -1,5 +1,5 @@
 {
-  "id": "20ee9ca5-94b0-4cc1-a263-6bbb6f510c8b",
+  "id": "df701689-178a-4dc2-a620-cc6caf0b746c",
   "prevId": "60c7f990-5fae-4561-85e3-305dc232f142",
   "version": "7",
   "dialect": "postgresql",
@@ -836,67 +836,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.notification_preferences": {
-      "name": "notification_preferences",
-      "schema": "",
-      "columns": {
-        "sub": {
-          "name": "sub",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "reminders": {
-          "name": "reminders",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "invitations": {
-          "name": "invitations",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "changes": {
-          "name": "changes",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "answers": {
-          "name": "answers",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "notification_preferences_sub_users_sub_fk": {
-          "name": "notification_preferences_sub_users_sub_fk",
-          "tableFrom": "notification_preferences",
-          "tableTo": "users",
-          "columnsFrom": [
-            "sub"
-          ],
-          "columnsTo": [
-            "sub"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.push_devices": {
       "name": "push_devices",
       "schema": "",
@@ -1345,6 +1284,13 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "share_free_busy": {
+          "name": "share_free_busy",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
         }
       },
       "indexes": {},
