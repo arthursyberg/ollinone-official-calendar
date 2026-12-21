@@ -8,6 +8,7 @@ import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startRecordingSmtpServer, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { ok } from "./harness/people.ts";
 
 // Polish, in a real browser: dark mode, the phone layout, locale formats,
 // the string catalog, and automated accessibility checks (axe-core) on
@@ -44,7 +45,7 @@ beforeEach(async () => {
   hub.addUser("ana");
   ana = calendar.browser();
   await signIn(calendar, hub, ana, "ana");
-  await api(ana, "PATCH", "/me", { timeZone: ZONE });
+  await ok(ana, "PATCH", "/me", { timeZone: ZONE });
 });
 
 afterEach(async () => {
@@ -54,12 +55,6 @@ afterEach(async () => {
   await hub?.stop();
   await smtp?.stop();
 });
-
-async function api(who: Browser, method: string, path: string, body?: unknown) {
-  const res = await who.json(method, `${calendar.config.appUrl}/api${path}`, body);
-  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
-  return JSON.parse(res.body || "null");
-}
 
 async function newPage(options: { locale?: string; context?: BrowserContextOptions; pseudo?: boolean } = {}): Promise<Page> {
   const opened = await openPage(chromium, calendar, { signedIn: ana, timezoneId: ZONE, locale: options.locale, context: options.context });
@@ -112,7 +107,7 @@ test("dark mode follows the device, and Settings can override it on this device"
 });
 
 test("on a phone the day view opens, the sidebar is a drawer, and nothing scrolls sideways", async () => {
-  await api(ana, "POST", "/events", { title: "Standup", start: new Date(Date.now() + 3600_000).toISOString(), end: new Date(Date.now() + 5400_000).toISOString(), timeZone: ZONE });
+  await ok(ana, "POST", "/events", { title: "Standup", start: new Date(Date.now() + 3600_000).toISOString(), end: new Date(Date.now() + 5400_000).toISOString(), timeZone: ZONE });
   const p = await newPage({ context: { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true } });
   await p.goto(`${calendar.config.appUrl}/`);
   await p.locator("[data-view]").waitFor();
@@ -139,7 +134,7 @@ test("on a phone the day view opens, the sidebar is a drawer, and nothing scroll
 });
 
 test("dates, times and the first day of the week follow the browser's locale", async () => {
-  await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T15:00:00+02:00", end: "2026-06-16T16:00:00+02:00", timeZone: ZONE });
+  await ok(ana, "POST", "/events", { title: "Review", start: "2026-06-16T15:00:00+02:00", end: "2026-06-16T16:00:00+02:00", timeZone: ZONE });
 
   const us = await newPage({ locale: "en-US" });
   await open(us, "view=week&date=2026-06-16");
@@ -164,12 +159,12 @@ const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Ca
  * Review by email; ana has a booking page with a request from Zoe Booker.
  */
 async function seed() {
-  const review = await api(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1", emailGuests: ["zoe@example.org"] });
-  await api(ana, "PUT", `/events/${review.id}/reminders`, { reminders: [30] });
-  await api(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
+  const review = await ok(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1", emailGuests: ["zoe@example.org"] });
+  await ok(ana, "PUT", `/events/${review.id}/reminders`, { reminders: [30] });
+  await ok(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
   // Out of office and focus time (#21) are labelled in the views.
-  await api(ana, "POST", "/events", { title: "Away", kind: "outOfOffice", allDay: true, start: "2026-06-19", end: "2026-06-20", timeZone: ZONE });
-  await api(ana, "POST", "/events", {
+  await ok(ana, "POST", "/events", { title: "Away", kind: "outOfOffice", allDay: true, start: "2026-06-19", end: "2026-06-20", timeZone: ZONE });
+  await ok(ana, "POST", "/events", {
     title: "Focus",
     kind: "focusTime",
     silenceNotifications: true,
@@ -177,22 +172,22 @@ async function seed() {
     end: "2026-06-18T15:00:00+02:00",
     timeZone: ZONE,
   });
-  await api(ana, "POST", "/tasks", { title: "Pay rent", dueDate: "2026-06-16" });
-  await api(ana, "POST", "/tasks", { title: "Call bank" });
-  await api(ana, "POST", "/events", { title: "Standup", start: "2026-06-15T09:00:00+02:00", end: "2026-06-15T09:15:00+02:00", timeZone: ZONE, rrule: "FREQ=WEEKLY;COUNT=5" });
-  await api(ana, "POST", "/calendars", { name: "Work" });
+  await ok(ana, "POST", "/tasks", { title: "Pay rent", dueDate: "2026-06-16" });
+  await ok(ana, "POST", "/tasks", { title: "Call bank" });
+  await ok(ana, "POST", "/events", { title: "Standup", start: "2026-06-15T09:00:00+02:00", end: "2026-06-15T09:15:00+02:00", timeZone: ZONE, rrule: "FREQ=WEEKLY;COUNT=5" });
+  await ok(ana, "POST", "/calendars", { name: "Work" });
   hub.addUser("ben");
   const ben = calendar.browser();
   await signIn(calendar, hub, ben, "ben");
-  await api(ben, "PATCH", "/me", { timeZone: ZONE });
-  const shared = await api(ben, "POST", "/calendars", { name: "Ben's" });
-  await api(ben, "POST", "/events", { calendarId: shared.id, title: "Lunch", start: "2026-06-16T12:00:00+02:00", end: "2026-06-16T13:00:00+02:00", timeZone: ZONE });
-  await api(ben, "POST", `/calendars/${shared.id}/shares`, { username: "ana", role: "viewer" });
-  await api(ana, "POST", `/events/${review.id}/guests`, { username: "ben" });
-  await api(ben, "PUT", `/events/${review.id}/proposal`, { start: "2026-06-16T16:00:00+02:00", end: "2026-06-16T17:00:00+02:00" });
-  await api(ben, "POST", "/events", { title: "Planning", start: "2026-06-16T14:00:00+02:00", end: "2026-06-16T15:00:00+02:00", timeZone: ZONE, guests: ["ana"] });
+  await ok(ben, "PATCH", "/me", { timeZone: ZONE });
+  const shared = await ok(ben, "POST", "/calendars", { name: "Ben's" });
+  await ok(ben, "POST", "/events", { calendarId: shared.id, title: "Lunch", start: "2026-06-16T12:00:00+02:00", end: "2026-06-16T13:00:00+02:00", timeZone: ZONE });
+  await ok(ben, "POST", `/calendars/${shared.id}/shares`, { username: "ana", role: "viewer" });
+  await ok(ana, "POST", `/events/${review.id}/guests`, { username: "ben" });
+  await ok(ben, "PUT", `/events/${review.id}/proposal`, { start: "2026-06-16T16:00:00+02:00", end: "2026-06-16T17:00:00+02:00" });
+  await ok(ben, "POST", "/events", { title: "Planning", start: "2026-06-16T14:00:00+02:00", end: "2026-06-16T15:00:00+02:00", timeZone: ZONE, guests: ["ana"] });
   // A booking page (#19) with a request waiting for ana's approval.
-  const office = await api(ana, "POST", "/booking-pages", {
+  const office = await ok(ana, "POST", "/booking-pages", {
     title: "Office hours",
     description: "Ask me anything.",
     durations: [30, 60],

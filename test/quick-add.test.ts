@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, signedIn } from "./harness/people.ts";
 
 // Quick add through the JSON API: plain-language text in, a draft event out
 // (nothing saved), read on the User's zone and Calendar's clock.
@@ -24,17 +24,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function signedIn(username: string, timeZone?: string): Promise<{ sub: string; browser: Browser }> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  if (timeZone) expect((await api(browser, "PATCH", "/me", { timeZone })).status).toBe(200);
-  return { sub, browser };
-}
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
 
 type Draft = Record<string, unknown>;
 
@@ -45,8 +34,8 @@ async function quickAdd(browser: Browser, text: string): Promise<Draft> {
 }
 
 test("the spec's example becomes lunch on Friday at 1 pm at Luigi's, with Ana as a guest", async () => {
-  const ana = await signedIn("ana");
-  const { browser } = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const { browser } = await signedIn(calendar, hub, "ben");
 
   const draft = await quickAdd(browser, "Lunch with Ana Fri 1pm at Luigi's");
 
@@ -76,7 +65,7 @@ function pick(draft: Draft, keys: string[]): Draft {
 }
 
 test("dates: words, weekdays, month names and numbers; a date alone is all day", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   await expectDrafts(browser, [
     ["Dentist today", { title: "Dentist", allDay: true, start: "2026-06-15", end: "2026-06-16" }],
@@ -105,7 +94,7 @@ test("dates: words, weekdays, month names and numbers; a date alone is all day",
 });
 
 test("times: am/pm, 24-hour, words and ranges; an hour unless said otherwise", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   await expectDrafts(browser, [
     ["Call Fri 1pm", { title: "Call", allDay: false, start: "2026-06-19T13:00:00.000Z", end: "2026-06-19T14:00:00.000Z" }],
@@ -134,7 +123,7 @@ test("times: am/pm, 24-hour, words and ranges; an hour unless said otherwise", a
 });
 
 test("durations: hours, minutes and compact forms", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   await expectDrafts(browser, [
     ["Workshop Fri 2pm for 2 hours", { title: "Workshop", end: "2026-06-19T16:00:00.000Z" }],
@@ -147,9 +136,9 @@ test("durations: hours, minutes and compact forms", async () => {
 });
 
 test("locations and guests", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const { browser } = await signedIn("cy");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const { browser } = await signedIn(calendar, hub, "cy");
 
   await expectDrafts(browser, [
     ["Coffee at Blue Bottle tomorrow 9am", { title: "Coffee", location: "Blue Bottle", start: "2026-06-16T09:00:00.000Z" }],
@@ -183,7 +172,7 @@ test("locations and guests", async () => {
 });
 
 test("repeats become RRULEs; a weekday rule starts on its first day", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   await expectDrafts(browser, [
     ["Standup every weekday 9:30am", { title: "Standup", rrule: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", start: "2026-06-15T09:30:00.000Z" }],
@@ -199,7 +188,7 @@ test("repeats become RRULEs; a weekday rule starts on its first day", async () =
 });
 
 test("times are read on the User's own zone, across a daylight-saving change", async () => {
-  const { browser } = await signedIn("ana", "America/New_York");
+  const { browser } = await signedIn(calendar, hub, "ana", { timeZone: "America/New_York" });
 
   await expectDrafts(browser, [
     // 09:00 UTC is 05:00 in New York (EDT, -4).
@@ -211,7 +200,7 @@ test("times are read on the User's own zone, across a daylight-saving change", a
 });
 
 test("the draft saves as it is, and nothing is saved before", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   const { guests: _guests, ...draft } = await quickAdd(browser, "Standup every weekday 9:30am at Room 4");
   const range = "/occurrences?start=2026-06-15T00:00:00Z&end=2026-06-20T00:00:00Z&timeZone=UTC";
@@ -230,7 +219,7 @@ test("the draft saves as it is, and nothing is saved before", async () => {
 });
 
 test("empty or overlong text is refused", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   for (const body of [{ text: "" }, { text: "   " }, { text: "x".repeat(501) }, { text: 3 }, {}]) {
     const res = await api(browser, "POST", "/quick-add", body);

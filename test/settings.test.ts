@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { signedIn } from "./harness/people.ts";
 
 // The User's view settings: week start, weekends, working hours, a second
 // time zone and the custom view's length.
@@ -31,13 +32,6 @@ const DEFAULTS = {
   shareFreeBusy: true,
 };
 
-async function signedIn(username: string): Promise<{ sub: string; browser: Browser }> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
-
 async function settings(browser: Browser) {
   const res = await browser.json("GET", `${calendar.config.appUrl}/api/settings`);
   expect(res.status).toBe(200);
@@ -49,13 +43,13 @@ function patch(browser: Browser, body: unknown) {
 }
 
 test("a new User has the default view settings", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   expect(await settings(browser)).toEqual(DEFAULTS);
 });
 
 test("a User changes their settings, and only what they send changes", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   const res = await patch(browser, { weekStart: 0, showWeekends: false, secondTimeZone: "america/new_york" });
   expect(res.status).toBe(200);
@@ -75,7 +69,7 @@ test("a User changes their settings, and only what they send changes", async () 
 });
 
 test("invalid settings are refused and change nothing", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   for (const body of [
     undefined,
@@ -102,7 +96,7 @@ test("invalid settings are refused and change nothing", async () => {
 });
 
 test("working hours may end at midnight, and days are kept sorted and unique", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   await patch(browser, { workingHours: { start: "18:00", end: "24:00", days: [5, 1, 5, 3] } });
 
@@ -110,8 +104,8 @@ test("working hours may end at midnight, and days are kept sorted and unique", a
 });
 
 test("each User has their own settings", async () => {
-  const { browser: ana } = await signedIn("ana");
-  const { browser: ben } = await signedIn("ben");
+  const { browser: ana } = await signedIn(calendar, hub, "ana");
+  const { browser: ben } = await signedIn(calendar, hub, "ben");
 
   await patch(ana, { weekStart: 6 });
 
@@ -125,7 +119,7 @@ test("settings need a session", async () => {
 });
 
 test("User Deletion erases the User's settings", async () => {
-  const { sub, browser } = await signedIn("ana");
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
   await patch(browser, { weekStart: 0, secondTimeZone: "Asia/Tokyo" });
 
   hub.deleteUser(sub);

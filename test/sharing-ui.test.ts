@@ -1,11 +1,10 @@
 import type { Browser as Chromium, Locator, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, createEvent, signedIn, type Person } from "./harness/people.ts";
 
 // Sharing, in a real browser.
 
@@ -37,23 +36,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  sub: string;
-  browser: Browser;
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  // The views show the User's zone; here it matches the browser's.
-  await browser.json("PATCH", `${calendar.config.appUrl}/api/me`, { timeZone: ZONE });
-  return { sub, browser };
-}
-
-async function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
 
 async function createCalendar(person: Person, body: Record<string, unknown>) {
   const res = await api(person, "POST", "/calendars", body);
@@ -61,16 +43,8 @@ async function createCalendar(person: Person, body: Record<string, unknown>) {
   return JSON.parse(res.body) as { id: string };
 }
 
-async function createEvent(person: Person, calendarId: string, fields: Record<string, unknown> = {}) {
-  const res = await api(person, "POST", "/events", {
-    title: "Review",
-    start: "2026-06-16T10:00:00+02:00",
-    end: "2026-06-16T11:00:00+02:00",
-    timeZone: ZONE,
-    calendarId,
-    ...fields,
-  });
-  expect(res.status).toBe(201);
+async function newEvent(person: Person, calendarId: string, fields: Record<string, unknown> = {}) {
+  await createEvent(person, { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, calendarId, ...fields });
 }
 
 async function share(owner: Person, calendarId: string, username: string, role: string) {
@@ -93,9 +67,9 @@ function sidebar(p: Page): Locator {
 }
 
 test("the owner shares a calendar from its settings, finding people as they type", async () => {
-  const ana = await signedIn("ana");
-  await signedIn("ben");
-  await signedIn("benedikt");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  await signedIn(calendar, hub, "ben", { timeZone: ZONE });
+  await signedIn(calendar, hub, "benedikt", { timeZone: ZONE });
   hub.addUser("dora"); // never opened Calendar
   const work = await createCalendar(ana, { name: "Work" });
   const p = await openWeek(ana);
@@ -128,10 +102,10 @@ test("the owner shares a calendar from its settings, finding people as they type
 });
 
 test("a shared calendar shows its owner; the recipient picks a color and leaves it", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   const work = await createCalendar(ana, { name: "Work", color: "#0b8043" });
-  await createEvent(ana, work.id);
+  await newEvent(ana, work.id);
   await share(ana, work.id, "ben", "viewer");
   const p = await openWeek(ben);
 
@@ -159,11 +133,11 @@ test("a shared calendar shows its owner; the recipient picks a color and leaves 
 });
 
 test("a viewer sees event details read-only, and private events only as busy", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   const work = await createCalendar(ana, { name: "Work" });
-  await createEvent(ana, work.id, { description: "Agenda" });
-  await createEvent(ana, work.id, { title: "Doctor", visibility: "private", start: "2026-06-17T10:00:00+02:00", end: "2026-06-17T11:00:00+02:00" });
+  await newEvent(ana, work.id, { description: "Agenda" });
+  await newEvent(ana, work.id, { title: "Doctor", visibility: "private", start: "2026-06-17T10:00:00+02:00", end: "2026-06-17T11:00:00+02:00" });
   await share(ana, work.id, "ben", "viewer");
   const p = await openWeek(ben);
 

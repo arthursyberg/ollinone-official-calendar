@@ -1,11 +1,8 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
-import type { BrowserSubscription } from "./harness/push-service.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, defaultCalendar, ok, pushesTo, quiet, signedIn, withDevice, type Person } from "./harness/people.ts";
 
 // Out of office and focus time: events of their own kind on a User's own
 // calendar. Invitations during out of office are declined with the User's
@@ -24,37 +21,6 @@ afterEach(async () => {
   await calendar?.stop();
   await hub?.stop();
 });
-
-/** Long enough for the worker (every 50 ms in tests) to have swept several times. */
-const QUIET_MS = 500;
-
-interface Person {
-  sub: string;
-  username: string;
-  browser: Browser;
-}
-
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, username, browser };
-}
-
-function api(person: Person, method: string, path: string, body?: unknown) {
-  return person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function ok(person: Person, method: string, path: string, body?: unknown) {
-  const res = await api(person, method, path, body);
-  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
-  return res.body ? JSON.parse(res.body) : null;
-}
-
-async function defaultCalendar(person: Person): Promise<string> {
-  const { calendars } = await ok(person, "GET", "/calendars");
-  return (calendars as { id: string; isDefault: boolean; role: string }[]).find((c) => c.isDefault && c.role === "owner")!.id;
-}
 
 /** Ana away the week of 22 June, with a message. */
 function outOfOffice(fields: Record<string, unknown> = {}) {
@@ -80,7 +46,7 @@ async function guestOf(person: Person, eventId: string, sub: string) {
 }
 
 test("an out-of-office period is an event of its own kind, with its message, always busy", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana");
   const created = await ok(ana, "POST", "/events", outOfOffice({ showAs: "free" }));
   expect(created).toMatchObject({
     kind: "outOfOffice",
@@ -100,8 +66,8 @@ test("an out-of-office period is an event of its own kind, with its message, alw
 });
 
 test("out of office and focus time show as busy to someone who sees only free/busy", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   await ok(ana, "POST", `/calendars/${await defaultCalendar(ana)}/shares`, { username: "bo", role: "freebusy" });
   await ok(ana, "POST", "/events", outOfOffice({ allDay: false, start: "2026-06-22T00:00:00Z", end: "2026-06-23T00:00:00Z" }));
   await ok(ana, "POST", "/events", {
@@ -122,8 +88,8 @@ test("out of office and focus time show as busy to someone who sees only free/bu
 });
 
 test("out of office and focus time are only for the User's own calendars, and have no guests", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   const anas = await defaultCalendar(ana);
   await ok(ana, "POST", `/calendars/${anas}/shares`, { username: "bo", role: "editor" });
 
@@ -143,8 +109,8 @@ test("out of office and focus time are only for the User's own calendars, and ha
 });
 
 test("an invitation during the guest's out of office is declined at once, with their message", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   await ok(ana, "POST", "/events", outOfOffice());
 
   // Invited when the meeting is created...
@@ -164,8 +130,8 @@ test("an invitation during the guest's out of office is declined at once, with t
 });
 
 test("invitations outside the out of office, or overlapping it only at an edge, stay unanswered", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   // All-day out of office covers whole dates in Ana's zone.
   await ok(ana, "PATCH", "/me", { timeZone: "America/New_York" });
   await ok(ana, "POST", "/events", outOfOffice({ timeZone: "America/New_York" }));
@@ -184,8 +150,8 @@ test("invitations outside the out of office, or overlapping it only at an edge, 
 });
 
 test("a repeating invitation is declined only when every occurrence falls in out of office", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   await ok(ana, "POST", "/events", outOfOffice());
 
   const conference = await ok(bo, "POST", "/events", meeting({ title: "Conference", rrule: "FREQ=DAILY;COUNT=3", guests: ["ana"] }));
@@ -197,8 +163,8 @@ test("a repeating invitation is declined only when every occurrence falls in out
 });
 
 test("a repeating out of office declines invitations during any of its occurrences", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   // Ana is away every Friday.
   await ok(ana, "POST", "/events", outOfOffice({ start: "2026-06-19", end: "2026-06-20", rrule: "FREQ=WEEKLY", declineMessage: "Fridays off" }));
   const friday = await ok(bo, "POST", "/events", meeting({ start: "2026-07-10T09:00:00Z", end: "2026-07-10T10:00:00Z", guests: ["ana"] }));
@@ -208,33 +174,18 @@ test("a repeating out of office declines invitations during any of its occurrenc
 });
 
 test("focus time doesn't decline invitations", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   await ok(ana, "POST", "/events", meeting({ title: "Deep work", kind: "focusTime", silenceNotifications: true }));
   const planning = await ok(bo, "POST", "/events", meeting({ guests: ["ana"] }));
   expect(planning.guests).toMatchObject([{ response: "needsAction" }]);
 });
 
-interface Pushed extends Person {
-  device: BrowserSubscription;
-}
 
-async function withDevice(person: Person): Promise<Pushed> {
-  const device = calendar.push.subscribe();
-  await ok(person, "POST", "/devices", { ...device, name: `${person.username}'s laptop` });
-  return { ...person, device };
-}
 
-/** Reminder pushes a device received (invitation pushes, #17, aren't what these tests are about). */
-function pushesTo(person: Pushed) {
-  return calendar.push.received
-    .filter((p) => p.endpoint === person.device.endpoint)
-    .map((p) => p.payload as { type: string; title: string })
-    .filter((p) => p.type === "reminder");
-}
 
 test("focus time that silences notifications holds back pushes while it lasts, but not in-page alerts", async () => {
-  const ana = await withDevice(await signedIn("ana"));
+  const ana = await withDevice(calendar, await signedIn(calendar, hub, "ana"));
   await ok(ana, "POST", "/events", {
     title: "Deep work",
     kind: "focusTime",
@@ -254,29 +205,29 @@ test("focus time that silences notifications holds back pushes while it lasts, b
     calendar.clock.set("2026-06-15T10:55:00Z");
     const alert = await stream.nextOf("reminder", 10_000);
     expect(JSON.parse(alert!.data)).toMatchObject({ title: "Lunch order" });
-    await sleep(QUIET_MS);
-    expect(pushesTo(ana)).toEqual([]);
+    await quiet();
+    expect(pushesTo(calendar, ana, "reminder")).toEqual([]);
   } finally {
     stream.close();
   }
 
   // After it, pushes come again.
   calendar.clock.set("2026-06-15T12:00:00Z");
-  await expect.poll(() => pushesTo(ana).map((p) => p.title)).toEqual(["Standup"]);
+  await expect.poll(() => pushesTo(calendar, ana, "reminder").map((p) => p.title)).toEqual(["Standup"]);
 });
 
 test("focus time that doesn't silence notifications lets pushes through", async () => {
-  const ana = await withDevice(await signedIn("ana"));
+  const ana = await withDevice(calendar, await signedIn(calendar, hub, "ana"));
   await ok(ana, "POST", "/events", meeting({ title: "Deep work", kind: "focusTime", start: "2026-06-15T10:00:00Z", end: "2026-06-15T12:00:00Z" }));
   const during = await ok(ana, "POST", "/events", { title: "Lunch order", start: "2026-06-15T11:00:00Z", end: "2026-06-15T11:15:00Z", timeZone: "UTC" });
   await ok(ana, "PUT", `/events/${during.id}/reminders`, { reminders: [5] });
   calendar.clock.set("2026-06-15T10:55:00Z");
-  await expect.poll(() => pushesTo(ana).map((p) => p.title)).toEqual(["Lunch order"]);
+  await expect.poll(() => pushesTo(calendar, ana, "reminder").map((p) => p.title)).toEqual(["Lunch order"]);
 });
 
 test("a repeating focus time silences each occurrence; another User's focus time silences nobody else", async () => {
-  const ana = await withDevice(await signedIn("ana"));
-  const bo = await withDevice(await signedIn("bo"));
+  const ana = await withDevice(calendar, await signedIn(calendar, hub, "ana"));
+  const bo = await withDevice(calendar, await signedIn(calendar, hub, "bo"));
   // Ana focuses every morning 10–12.
   await ok(ana, "POST", "/events", {
     title: "Deep work",
@@ -291,14 +242,14 @@ test("a repeating focus time silences each occurrence; another User's focus time
   await ok(ana, "PUT", `/events/${call.id}/reminders`, { reminders: [5] });
   await ok(bo, "PUT", `/events/${call.id}/reminders`, { reminders: [5] });
   calendar.clock.set("2026-06-15T10:55:00Z");
-  await expect.poll(() => pushesTo(bo).map((p) => p.title)).toEqual(["Call"]);
-  await sleep(QUIET_MS);
-  expect(pushesTo(ana)).toEqual([]);
+  await expect.poll(() => pushesTo(calendar, bo, "reminder").map((p) => p.title)).toEqual(["Call"]);
+  await quiet();
+  expect(pushesTo(calendar, ana, "reminder")).toEqual([]);
 });
 
 test("Find a time counts out of office and focus time as busy, even one sent as free", async () => {
-  const ana = await signedIn("ana");
-  const bo = await signedIn("bo");
+  const ana = await signedIn(calendar, hub, "ana");
+  const bo = await signedIn(calendar, hub, "bo");
   await ok(ana, "POST", "/events", outOfOffice({ allDay: false, start: "2026-06-22T09:00:00Z", end: "2026-06-22T11:00:00Z", showAs: "free" }));
   await ok(ana, "POST", "/events", meeting({ title: "Deep work", kind: "focusTime", start: "2026-06-22T13:00:00Z", end: "2026-06-22T14:00:00Z" }));
   const query = new URLSearchParams({ users: "ana", start: "2026-06-22T00:00:00Z", end: "2026-06-23T00:00:00Z" });

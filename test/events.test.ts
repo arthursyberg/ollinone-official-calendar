@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, defaultCalendar, signedIn } from "./harness/people.ts";
 
 let hub: StandInHub;
 let calendar: RunningCalendar;
@@ -28,17 +29,6 @@ const standUp = {
   timeZone: "Europe/Prague",
 };
 
-async function signedIn(username: string): Promise<{ sub: string; browser: Browser }> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
-
-function api(browser: Browser, method: string, path: string, body?: unknown) {
-  return browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
 async function create(browser: Browser, event: Record<string, unknown> = standUp) {
   const res = await api(browser, "POST", "/events", event);
   expect(res.status).toBe(201);
@@ -51,19 +41,14 @@ async function occurrences(browser: Browser, range: Record<string, string> = WEE
   return JSON.parse(res.body).occurrences as Record<string, unknown>[];
 }
 
-async function defaultCalendarId(browser: Browser): Promise<string> {
-  const res = await api(browser, "GET", "/calendars");
-  return JSON.parse(res.body).calendars.find((c: { isDefault: boolean }) => c.isDefault).id;
-}
-
 test("an event created without a calendar lands in the default calendar with sensible defaults", async () => {
-  const { sub, browser } = await signedIn("ana");
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
 
   const event = await create(browser);
 
   expect(event).toEqual({
     id: expect.any(String),
-    calendarId: await defaultCalendarId(browser),
+    calendarId: await defaultCalendar(browser),
     title: "Stand-up",
     start: "2026-06-16T09:00:00.000Z",
     end: "2026-06-16T09:30:00.000Z",
@@ -87,7 +72,7 @@ test("an event created without a calendar lands in the default calendar with sen
 });
 
 test("the week's occurrences include the User's events in that range", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const event = await create(browser);
 
   expect(await occurrences(browser)).toEqual([
@@ -109,7 +94,7 @@ test("the week's occurrences include the User's events in that range", async () 
 });
 
 test("occurrences come in start order and cover events overlapping the range's edges, not touching it", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   await create(browser, { ...standUp, title: "Late", start: "2026-06-21T23:00:00Z", end: "2026-06-22T01:00:00Z" });
   await create(browser, { ...standUp, title: "Early", start: "2026-06-14T23:00:00Z", end: "2026-06-15T01:00:00Z" });
   await create(browser, { ...standUp, title: "Ends at start", start: "2026-06-14T23:00:00Z", end: "2026-06-15T00:00:00Z" });
@@ -120,7 +105,7 @@ test("occurrences come in start order and cover events overlapping the range's e
 });
 
 test("an occurrence query needs a valid range and time zone", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const bad = [
     {},
     { ...WEEK, timeZone: "" },
@@ -137,7 +122,7 @@ test("an occurrence query needs a valid range and time zone", async () => {
 });
 
 test("every field of an event can be edited", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const event = await create(browser);
   const changes = {
     title: "Planning",
@@ -161,7 +146,7 @@ test("every field of an event can be edited", async () => {
 });
 
 test("an edit changes only the fields it names", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const event = await create(browser, { ...standUp, location: "Room 1" });
 
   const res = await api(browser, "PATCH", `/events/${event.id}`, { title: "Daily" });
@@ -170,7 +155,7 @@ test("an edit changes only the fields it names", async () => {
 });
 
 test("a deleted event is gone", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const event = await create(browser);
 
   const res = await api(browser, "DELETE", `/events/${event.id}`);
@@ -182,7 +167,7 @@ test("a deleted event is gone", async () => {
 });
 
 test("invalid events are refused and nothing is saved", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const bad = [
     { ...standUp, end: standUp.start },
     { ...standUp, end: "2026-06-16T08:00:00Z" },
@@ -207,7 +192,7 @@ test("invalid events are refused and nothing is saved", async () => {
 });
 
 test("an edit that would end the event before it starts is refused", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
   const event = await create(browser);
 
   const res = await api(browser, "PATCH", `/events/${event.id}`, { start: "2026-06-16T10:00:00Z" });
@@ -217,10 +202,10 @@ test("an edit that would end the event before it starts is refused", async () =>
 });
 
 test("another User can neither see nor change a User's events or calendars", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   const event = await create(ana.browser);
-  const anasCalendar = await defaultCalendarId(ana.browser);
+  const anasCalendar = await defaultCalendar(ana.browser);
 
   expect(await occurrences(ben.browser)).toEqual([]);
   expect((await api(ben.browser, "GET", `/events/${event.id}`)).status).toBe(404);
@@ -231,8 +216,8 @@ test("another User can neither see nor change a User's events or calendars", asy
 });
 
 test("an event can be created in a calendar the User names", async () => {
-  const { browser } = await signedIn("ana");
-  const calendarId = await defaultCalendarId(browser);
+  const { browser } = await signedIn(calendar, hub, "ana");
+  const calendarId = await defaultCalendar(browser);
 
   const event = await create(browser, { ...standUp, calendarId });
 
@@ -240,7 +225,7 @@ test("an event can be created in a calendar the User names", async () => {
 });
 
 test("unknown or malformed event ids are 404", async () => {
-  const { browser } = await signedIn("ana");
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   expect((await api(browser, "GET", "/events/not-a-uuid")).status).toBe(404);
   expect((await api(browser, "GET", "/events/00000000-0000-4000-8000-000000000000")).status).toBe(404);
@@ -255,11 +240,11 @@ test("the events API needs a session", async () => {
 });
 
 test("User Deletion erases the User's events and calendars", async () => {
-  const { sub, browser } = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
   await create(browser);
   await create(ben.browser);
-  const before = await defaultCalendarId(browser);
+  const before = await defaultCalendar(browser);
 
   hub.deleteUser(sub);
   expect((await hub.sendNotice(calendar, { type: "user.deleted", subject: sub })).status).toBe(204);
@@ -269,6 +254,6 @@ test("User Deletion erases the User's events and calendars", async () => {
   const again = calendar.browser();
   await signIn(calendar, hub, again, "ana");
   expect(await occurrences(again)).toEqual([]);
-  expect(await defaultCalendarId(again)).not.toBe(before);
+  expect(await defaultCalendar(again)).not.toBe(before);
   expect(await occurrences(ben.browser)).toHaveLength(1);
 });

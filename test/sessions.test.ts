@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { signedIn } from "./harness/people.ts";
 
 const MINUTE = 60 * 1000;
 // The Hub's access tokens last 15 minutes.
@@ -23,12 +24,6 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-async function signedIn(username = "ana"): Promise<{ sub: string; browser: Browser }> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  return { sub, browser };
-}
 
 function me(browser: Browser) {
   return browser.get(`${calendar.config.appUrl}/api/me`);
@@ -39,7 +34,7 @@ function refreshes() {
 }
 
 test("a session keeps working for days as access tokens run out", async () => {
-  const { browser } = await signedIn();
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   for (let day = 0; day < 3; day++) {
     calendar.clock.advance(24 * 60 * MINUTE);
@@ -50,7 +45,7 @@ test("a session keeps working for days as access tokens run out", async () => {
 });
 
 test("a session is not renewed while its access token is still good", async () => {
-  const { browser } = await signedIn();
+  const { browser } = await signedIn(calendar, hub, "ana");
 
   calendar.clock.advance(14 * MINUTE);
   expect((await me(browser)).status).toBe(200);
@@ -59,7 +54,7 @@ test("a session is not renewed while its access token is still good", async () =
 });
 
 test("a Restricted User is shut out at the next renewal", async () => {
-  const { sub, browser } = await signedIn();
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
   hub.restrict(sub);
   expect((await me(browser)).status).toBe(200);
 
@@ -71,7 +66,7 @@ test("a Restricted User is shut out at the next renewal", async () => {
 });
 
 test("a session ended by the Hub stays ended even after the Restriction is lifted", async () => {
-  const { sub, browser } = await signedIn();
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
   hub.restrict(sub);
   calendar.clock.advance(PAST_ACCESS_TOKEN);
   await me(browser);
@@ -82,7 +77,7 @@ test("a session ended by the Hub stays ended even after the Restriction is lifte
 });
 
 test("a deleted User is shut out at the next renewal", async () => {
-  const { sub, browser } = await signedIn();
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
   hub.deleteUser(sub);
 
   calendar.clock.advance(PAST_ACCESS_TOKEN);
@@ -91,7 +86,7 @@ test("a deleted User is shut out at the next renewal", async () => {
 });
 
 test("a Hub error during renewal keeps the session for the next try", async () => {
-  const { browser } = await signedIn();
+  const { browser } = await signedIn(calendar, hub, "ana");
   hub.failRefresh("server_error");
   calendar.clock.advance(PAST_ACCESS_TOKEN);
 
@@ -102,7 +97,7 @@ test("a Hub error during renewal keeps the session for the next try", async () =
 });
 
 test("a Hub that doesn't answer during renewal keeps the session for the next try", async () => {
-  const { browser } = await signedIn();
+  const { browser } = await signedIn(calendar, hub, "ana");
   hub.failRefresh("no_answer");
   calendar.clock.advance(PAST_ACCESS_TOKEN);
 
@@ -113,7 +108,7 @@ test("a Hub that doesn't answer during renewal keeps the session for the next tr
 });
 
 test("requests arriving together renew a session only once", async () => {
-  const { browser } = await signedIn();
+  const { browser } = await signedIn(calendar, hub, "ana");
   hub.refreshDelayMs = 100;
   calendar.clock.advance(PAST_ACCESS_TOKEN);
 
@@ -127,7 +122,7 @@ test("requests arriving together renew a session only once", async () => {
 });
 
 test("User Deletion erases the User's sessions at once", async () => {
-  const { sub, browser } = await signedIn();
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
   const other = calendar.browser();
   await signIn(calendar, hub, other, "ana");
 
@@ -139,8 +134,8 @@ test("User Deletion erases the User's sessions at once", async () => {
 });
 
 test("User Deletion leaves other Users signed in", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
 
   await hub.sendNotice(calendar, { type: "user.deleted", subject: ana.sub });
 
@@ -148,7 +143,7 @@ test("User Deletion leaves other Users signed in", async () => {
 });
 
 test("a repeated User Deletion Notice, or one for a User Calendar never saw, is confirmed", async () => {
-  const { sub } = await signedIn();
+  const { sub } = await signedIn(calendar, hub, "ana");
 
   const first = await hub.sendNotice(calendar, { type: "user.deleted", subject: sub });
   const again = await hub.sendNotice(calendar, { type: "user.deleted", subject: sub });
@@ -167,7 +162,7 @@ test("a test build with a short access-token lifetime renews after it, not after
     config: { testAccessTokenSeconds: 3 },
   });
   await calendar.ready;
-  const { sub, browser } = await signedIn();
+  const { sub, browser } = await signedIn(calendar, hub, "ana");
 
   calendar.clock.advance(2 * 1000);
   expect((await me(browser)).status).toBe(200);

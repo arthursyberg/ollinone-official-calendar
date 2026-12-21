@@ -1,11 +1,10 @@
 import type { Browser as Chromium, Page } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import type { Browser } from "./harness/browser.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
-import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { ok, signedIn, type Person } from "./harness/people.ts";
 
 // Out of office and focus time, in a real browser.
 
@@ -36,24 +35,7 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-interface Person {
-  sub: string;
-  browser: Browser;
-}
 
-async function signedIn(username: string): Promise<Person> {
-  const sub = hub.addUser(username);
-  const browser = calendar.browser();
-  await signIn(calendar, hub, browser, username);
-  await browser.json("PATCH", `${calendar.config.appUrl}/api/me`, { timeZone: ZONE });
-  return { sub, browser };
-}
-
-async function api(person: Person, method: string, path: string, body?: unknown) {
-  const res = await person.browser.json(method, `${calendar.config.appUrl}/api${path}`, body);
-  expect(res.status, `${method} ${path}: ${res.body}`).toBeLessThan(300);
-  return res.body ? JSON.parse(res.body) : null;
-}
 
 async function openWeek(person: Person): Promise<Page> {
   const { page } = await openPage(chromium, calendar, { signedIn: person.browser, timezoneId: ZONE });
@@ -64,13 +46,13 @@ async function openWeek(person: Person): Promise<Page> {
 }
 
 async function occurrences(person: Person) {
-  const { occurrences } = await api(person, "GET", `/occurrences?start=2026-06-15T00:00:00Z&end=2026-06-22T00:00:00Z&timeZone=${ZONE}`);
+  const { occurrences } = await ok(person, "GET", `/occurrences?start=2026-06-15T00:00:00Z&end=2026-06-22T00:00:00Z&timeZone=${ZONE}`);
   return occurrences as { eventId: string; title: string; kind: string; showAs: string }[];
 }
 
 test("the User marks a day out of office with a message from the event dialog, and an invitation that day is declined with it", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
   const page = await openWeek(ana);
 
   await page.keyboard.press("c");
@@ -90,7 +72,7 @@ test("the User marks a day out of office with a message from the event dialog, a
   // The view says what it is.
   await expect.poll(() => page.getByRole("button", { name: /^Vacation.*Out of office/ }).count()).toBe(1);
 
-  const planning = await api(ben, "POST", "/events", {
+  const planning = await ok(ben, "POST", "/events", {
     title: "Planning",
     start: "2026-06-17T10:00:00+02:00",
     end: "2026-06-17T11:00:00+02:00",
@@ -106,7 +88,7 @@ test("the User marks a day out of office with a message from the event dialog, a
 });
 
 test("the User blocks focus time that silences notifications", async () => {
-  const ana = await signedIn("ana");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
   const page = await openWeek(ana);
 
   await page.keyboard.press("c");
@@ -120,7 +102,7 @@ test("the User blocks focus time that silences notifications", async () => {
 
   await expect.poll(async () => (await occurrences(ana)).map((o) => [o.title, o.kind])).toEqual([["Deep work", "focusTime"]]);
   const { eventId } = (await occurrences(ana))[0]!;
-  expect(await api(ana, "GET", `/events/${eventId}`)).toMatchObject({ kind: "focusTime", silenceNotifications: true, showAs: "busy" });
+  expect(await ok(ana, "GET", `/events/${eventId}`)).toMatchObject({ kind: "focusTime", silenceNotifications: true, showAs: "busy" });
   await expect.poll(() => page.getByRole("button", { name: /^Deep work.*Focus time/ }).count()).toBe(1);
 
   // Reopened, the dialog shows what was chosen.
@@ -131,11 +113,11 @@ test("the User blocks focus time that silences notifications", async () => {
 });
 
 test("on a calendar shared with them, the User can only make ordinary events", async () => {
-  const ana = await signedIn("ana");
-  const ben = await signedIn("ben");
-  const { calendars } = await api(ana, "GET", "/calendars");
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
+  const ben = await signedIn(calendar, hub, "ben", { timeZone: ZONE });
+  const { calendars } = await ok(ana, "GET", "/calendars");
   const anas = calendars.find((c: { isDefault: boolean }) => c.isDefault).id;
-  await api(ana, "POST", `/calendars/${anas}/shares`, { username: "ben", role: "editor" });
+  await ok(ana, "POST", `/calendars/${anas}/shares`, { username: "ben", role: "editor" });
 
   const page = await openWeek(ben);
   await page.keyboard.press("c");

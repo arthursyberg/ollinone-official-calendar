@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api } from "./harness/people.ts";
 
 // The devices that get a User's notifications (Web Push subscriptions)
 // and the VAPID key browsers subscribe with.
@@ -35,12 +36,8 @@ async function signedIn(username: string, on = calendar): Promise<{ sub: string;
   return { sub, browser };
 }
 
-function api(browser: Browser, method: string, path: string, body?: unknown, on = calendar) {
-  return browser.json(method, `${on.config.appUrl}/api${path}`, body);
-}
-
 async function devices(browser: Browser, on = calendar) {
-  const res = await api(browser, "GET", "/devices", undefined, on);
+  const res = await api(browser, "GET", "/devices");
   expect(res.status).toBe(200);
   return JSON.parse(res.body) as { publicKey: string; devices: { id: string; name: string; endpoint: string }[] };
 }

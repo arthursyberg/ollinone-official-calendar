@@ -6,6 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { api, eventCreator } from "./harness/people.ts";
 
 // Repeating events in a real browser: choosing how an event repeats, and
 // changing or deleting one, following or all occurrences.
@@ -40,19 +41,11 @@ afterEach(async () => {
   await hub?.stop();
 });
 
-function api(method: string, path: string, body?: unknown) {
-  return ana.json(method, `${calendar.config.appUrl}/api${path}`, body);
-}
-
-async function createEvent(event: Record<string, unknown>) {
-  const res = await api("POST", "/events", { timeZone: "UTC", ...event });
-  expect(res.status, res.body).toBe(201);
-  return JSON.parse(res.body) as { id: string };
-}
+const createEvent = eventCreator({});
 
 async function occurrences(start = "2026-06-01T00:00:00Z", end = "2026-07-01T00:00:00Z") {
   const range = new URLSearchParams({ start, end, timeZone: "UTC" });
-  return JSON.parse((await api("GET", `/occurrences?${range}`)).body).occurrences as { eventId: string; title: string; start: string }[];
+  return JSON.parse((await api(ana, "GET", `/occurrences?${range}`)).body).occurrences as { eventId: string; title: string; start: string }[];
 }
 
 async function openWeek(date = "2026-06-16") {
@@ -98,7 +91,7 @@ test("a new event repeats weekly on chosen days, a number of times", async () =>
     "2026-06-22T09:00:00.000Z",
     "2026-06-24T09:00:00.000Z",
   ]);
-  const event = JSON.parse((await api("GET", `/events/${found[0]!.eventId}`)).body);
+  const event = JSON.parse((await api(ana, "GET", `/events/${found[0]!.eventId}`)).body);
   expect(event.rrule).toBe("FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4");
   await expect.poll(() => blocksOn("2026-06-17").count()).toBe(1);
 });
@@ -118,7 +111,7 @@ test("monthly on a weekday every two months until a date, and a custom rule", as
   await dialog.waitFor({ state: "hidden" });
 
   const [club] = await occurrences();
-  expect(JSON.parse((await api("GET", `/events/${club!.eventId}`)).body).rrule).toBe("FREQ=MONTHLY;INTERVAL=2;BYDAY=3TU;UNTIL=20261231");
+  expect(JSON.parse((await api(ana, "GET", `/events/${club!.eventId}`)).body).rrule).toBe("FREQ=MONTHLY;INTERVAL=2;BYDAY=3TU;UNTIL=20261231");
 
   await page.mouse.click((await day("2026-06-18").boundingBox())!.x + 20, await yAt("2026-06-18", "18:00"));
   const custom = page.getByRole("dialog", { name: "New event" });
@@ -132,7 +125,7 @@ test("monthly on a weekday every two months until a date, and a custom rule", as
 });
 
 test("changing one occurrence asks which ones, and changes only that one", async () => {
-  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
+  await createEvent(ana, { title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
   await openWeek();
 
   await blocksOn("2026-06-17").first().click();
@@ -151,7 +144,7 @@ test("changing one occurrence asks which ones, and changes only that one", async
 });
 
 test("changing the rule from an occurrence offers only this-and-following or all", async () => {
-  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
+  await createEvent(ana, { title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
   await openWeek();
 
   await blocksOn("2026-06-17").first().click();
@@ -170,7 +163,7 @@ test("changing the rule from an occurrence offers only this-and-following or all
 });
 
 test("deleting asks which occurrences: this and following ends the series", async () => {
-  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY" });
+  await createEvent(ana, { title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY" });
   await openWeek();
 
   await blocksOn("2026-06-18").first().click();
@@ -185,7 +178,7 @@ test("deleting asks which occurrences: this and following ends the series", asyn
 });
 
 test("cancelling the question changes nothing", async () => {
-  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
+  await createEvent(ana, { title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
   await openWeek();
 
   await blocksOn("2026-06-16").first().click();
@@ -200,7 +193,7 @@ test("cancelling the question changes nothing", async () => {
 const undoButton = () => page.getByRole("status").getByRole("button", { name: "Undo" });
 
 test("dragging one occurrence asks which ones move, and Undo puts the series back", async () => {
-  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T11:00:00Z", rrule: "FREQ=DAILY;COUNT=5" });
+  await createEvent(ana, { title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T11:00:00Z", rrule: "FREQ=DAILY;COUNT=5" });
   await openWeek();
 
   // Wednesday's, grabbed in its middle, two hours later.
@@ -227,9 +220,9 @@ test("dragging one occurrence asks which ones move, and Undo puts the series bac
 });
 
 test("Undo after this-and-following brings back the series as it was, changed occurrences included", async () => {
-  const { id } = await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
+  const { id } = await createEvent(ana, { title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=5" });
   const at = new URLSearchParams({ occurrence: "2026-06-19T10:00:00.000Z", scope: "this" });
-  expect((await api("PATCH", `/events/${id}?${at}`, { title: "Retro" })).status).toBe(200);
+  expect((await api(ana, "PATCH", `/events/${id}?${at}`, { title: "Retro" })).status).toBe(200);
   await openWeek();
 
   await blocksOn("2026-06-17").first().click();
@@ -262,7 +255,7 @@ test("Undo after this-and-following brings back the series as it was, changed oc
 });
 
 test("duplicating an occurrence copies the whole series", async () => {
-  await createEvent({ title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=3" });
+  await createEvent(ana, { title: "Standup", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z", rrule: "FREQ=DAILY;COUNT=3" });
   await openWeek();
 
   await blocksOn("2026-06-16").first().click();
