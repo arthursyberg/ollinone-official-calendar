@@ -4,6 +4,7 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { createEvent, ok, pushesTo, quiet, signedInWithDevice } from "./harness/people.ts";
 
 const PAST_ACCESS_TOKEN = 16 * 60 * 1000;
 
@@ -83,7 +84,7 @@ test("Sign out ends the session at once in that browser", async () => {
   expect(replay.status).toBe(401);
 });
 
-test("Sign out ends Calendar in every browser at their next renewal", async () => {
+test("Sign out ends Calendar at once in every browser the User has", async () => {
   hub.addUser("ana");
   const laptop = calendar.browser();
   const desktop = calendar.browser();
@@ -91,9 +92,59 @@ test("Sign out ends Calendar in every browser at their next renewal", async () =
   await signIn(calendar, hub, desktop, "ana");
 
   await signOut(laptop);
-  calendar.clock.advance(PAST_ACCESS_TOKEN);
 
-  expect((await desktop.get(`${calendar.config.appUrl}/api/me`)).status).toBe(401);
+  // No waiting for the desktop's access token to run out: "sign in
+  // required" at its next request (which also wipes its offline copy).
+  const me = await desktop.json("GET", `${calendar.config.appUrl}/api/me`);
+  expect(me.status).toBe(401);
+  expect(JSON.parse(me.body)).toEqual({ error: "sign_in_required" });
+});
+
+test("after Sign out no reminder is pushed to the User's devices, whichever browser signed out", async () => {
+  const ana = await signedInWithDevice(calendar, hub, "ana");
+  const desktop = calendar.browser();
+  await signIn(calendar, hub, desktop, "ana");
+  const event = await createEvent(ana, { title: "Dentist", start: "2026-06-15T10:00:00Z", end: "2026-06-15T10:30:00Z" });
+  await ok(ana, "PUT", `/events/${event.id}/reminders`, { reminders: [10] });
+
+  await signOut(desktop);
+  calendar.clock.set("2026-06-15T09:50:00Z");
+
+  await quiet();
+  expect(pushesTo(calendar, ana)).toEqual([]);
+});
+
+test("Sign out while the Hub can't be reached still ends every session, and shows the signed-out page", async () => {
+  hub.addUser("ana");
+  const laptop = calendar.browser();
+  const desktop = calendar.browser();
+  await signIn(calendar, hub, laptop, "ana");
+  await signIn(calendar, hub, desktop, "ana");
+  const cookies = [laptop, desktop].map((b) => b.cookie(calendar.config.appUrl, "calendar_session")!);
+  // Calendar restarts while the Hub is down: it can't look up the Hub's end-session address.
+  const database = calendar.config.databaseUrl;
+  await calendar.stop();
+  hub.discoveryDown = true;
+  calendar = await startCalendar({ hub, database });
+  await calendar.ready;
+  const signInsBefore = hub.authorizeRequests.length;
+
+  const res = await fetch(`${calendar.url}/auth/sign-out`, { method: "POST", headers: { cookie: `calendar_session=${cookies[0]}` }, redirect: "manual" });
+
+  expect(res.status).toBe(200);
+  const page = await res.text();
+  expect(page).toContain("signed out of Calendar");
+  expect(page).toContain("couldn't reach your Hub");
+  expect(page).toContain('href="/auth/sign-in');
+  expect(res.headers.getSetCookie().some((c) => c.startsWith("calendar_session=;"))).toBe(true);
+  expect(hub.endSessionRequests).toEqual([]);
+  expect(hub.authorizeRequests.length).toBe(signInsBefore);
+  // Both sessions ended, though the Hub wasn't told.
+  hub.discoveryDown = false;
+  for (const cookie of cookies) {
+    const me = await fetch(`${calendar.url}/api/me`, { headers: { cookie: `calendar_session=${cookie}` } });
+    expect(me.status).toBe(401);
+  }
 });
 
 test("Sign out leaves other Users signed in", async () => {

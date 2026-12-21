@@ -35,11 +35,13 @@ export function homePage(username: string): Html {
 }
 
 /** Shown at `/` after sign-out. Never redirects into sign-in on its own. */
-export function signedOutPage(): Html {
+/** `hubUnreachable`: sign-out ended Calendar's sessions but couldn't tell the Hub. */
+export function signedOutPage(options: { hubUnreachable?: boolean } = {}): Html {
   return layout(
     "Signed out of Calendar",
     html`<h1>You're signed out of Calendar</h1>
       <p>You're still signed in to your Hub.</p>
+      ${options.hubUnreachable ? html`<p>Calendar couldn't reach your Hub just now, but you're signed out of Calendar in every browser.</p>` : ""}
       <p><a href="/auth/sign-in?return_to=%2F">Sign in again</a></p>`,
   );
 }
