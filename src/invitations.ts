@@ -30,9 +30,14 @@ export interface Invitations {
   /**
    * Invites the User named `username` (the organizer side, or a guest when
    * the organizer lets guests invite others). Inviting someone already
-   * invited changes nothing. "organizer" for the calendar's owner.
+   * invited changes nothing. "organizer" for the calendar's owner,
+   * "not-a-meeting" for out of office and focus time (`src/away.ts`).
    */
-  invite(user: User, eventId: string, username: string): Promise<Guest | "not-found" | "forbidden" | "unknown-user" | "organizer">;
+  invite(
+    user: User,
+    eventId: string,
+    username: string,
+  ): Promise<Guest | "not-found" | "forbidden" | "unknown-user" | "organizer" | "not-a-meeting">;
   /** Removes a guest (the organizer side only). */
   uninvite(user: User, eventId: string, sub: string): Promise<"removed" | "not-found" | "forbidden">;
   /**
@@ -88,6 +93,7 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       const found = await access(user, eventId);
       if (!found) return "not-found";
       if (found.level !== "edit" && !(found.level === "guest" && found.row.guestsInvite)) return "forbidden";
+      if (found.row.kind !== "event") return "not-a-meeting";
       const person = await findUser(db, username);
       if (!person) return "unknown-user";
       if (person.sub === (await organizerOf(db, found.row.calendarId))?.sub) return "organizer";
@@ -112,7 +118,8 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
       const response = answer.response ?? (found.guest.response as GuestResponse);
       const hidden = response === "declined" ? (answer.hidden ?? found.guest.hidden) : false;
       if (answer.hidden && response !== "declined") return "invalid";
-      const [row] = await setGuest(eventId, user.sub, { response, hidden });
+      // Their own answer replaces an out-of-office decline's message.
+      const [row] = await setGuest(eventId, user.sub, { response, hidden, message: null });
       return row ? { response: row.response as GuestResponse, hidden: row.hidden } : "not-invited";
     },
 
@@ -145,7 +152,7 @@ export function createInvitations(db: NodePgDatabase, clock: Clock, calendars: C
         const target = guest.proposedFor ? { occurrence: guest.proposedFor, scope: "this" as const } : undefined;
         const updated = await events_.update(user, eventId, changes, target);
         if (typeof updated === "string") return updated;
-        await setGuest(eventId, sub, { ...cleared, response: "accepted" });
+        await setGuest(eventId, sub, { ...cleared, response: "accepted", message: null });
       } else {
         await setGuest(eventId, sub, cleared);
       }

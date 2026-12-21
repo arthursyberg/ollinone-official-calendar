@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { declineWhileAway } from "./away.ts";
 import { eventAccess, type Role } from "./calendars.ts";
 import { calendars, eventGuests, events, users } from "./db/schema.ts";
 
@@ -39,6 +40,8 @@ export interface Guest {
   sub: string;
   username: string;
   response: GuestResponse;
+  /** What their answer came with: the message of the out of office that declined it (#21); null for none. */
+  message: string | null;
   proposal: Proposal | null;
 }
 
@@ -137,6 +140,7 @@ export async function guestsFor(
       sub: guest.sub,
       username,
       response: guest.response as GuestResponse,
+      message: guest.message,
       proposal: level === "edit" || guest.sub === viewer ? proposalOf(guest) : null,
     }));
 }
@@ -160,13 +164,28 @@ export async function findUser(db: NodePgDatabase, username: string): Promise<{ 
   return person ?? null;
 }
 
-/** Invites `subs` to the event (unanswered); those already invited stay as they are. */
+/**
+ * Invites `subs` to the event (unanswered, or declined for those out of
+ * office then: `declineWhileAway`); those already invited stay as they are.
+ */
 export async function addGuests(db: NodePgDatabase, eventId: string, subs: string[], now: Date): Promise<void> {
   if (subs.length === 0) return;
-  await db
+  const added = await db
     .insert(eventGuests)
     .values(subs.map((sub) => ({ eventId, sub, createdAt: now })))
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ sub: eventGuests.sub });
+  await declineWhileAway(
+    db,
+    eventId,
+    added.map((g) => g.sub),
+  );
+}
+
+/** Whether anyone is invited to the event. */
+export async function hasGuests(db: NodePgDatabase, eventId: string): Promise<boolean> {
+  const [row] = await db.select({ sub: eventGuests.sub }).from(eventGuests).where(eq(eventGuests.eventId, eventId)).limit(1);
+  return row !== undefined;
 }
 
 /**
