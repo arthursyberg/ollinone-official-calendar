@@ -67,6 +67,8 @@ export interface StandInHub {
   failRefresh(mode: "server_error" | "no_answer" | null): void;
   /** Delay before answering each refresh grant, so concurrent renewals overlap. */
   refreshDelayMs: number;
+  /** While true, the discovery document answers 503 (the Hub is down or still starting). */
+  discoveryDown: boolean;
 
   /** What Apps sent to the authorization endpoint, oldest first. */
   authorizeRequests: URLSearchParams[];
@@ -185,6 +187,7 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     noticeKey: rawEd25519PublicKey(noticeKeys.publicKey).toString("base64"),
     clock,
     refreshDelayMs: 0,
+    discoveryDown: false,
     authorizeRequests: [],
     tokenRequests: [],
     endSessionRequests: [],
@@ -285,6 +288,7 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
 
   internalFace.get("/oidc/.well-known/openid-configuration", (c) => {
     hub.discoveryRequests++;
+    if (hub.discoveryDown) return c.text("starting", 503);
     return c.json({
       issuer,
       authorization_endpoint: `${issuer}/authorize`,

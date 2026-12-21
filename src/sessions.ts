@@ -23,10 +23,13 @@ export interface Sessions {
   create(tokens: HubTokens): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
-  /** The session's latest ID token, for the Hub's end-session. */
-  lastIdToken(cookie: string | undefined): Promise<string | null>;
-  /** Ends a session. */
-  end(cookie: string | undefined): Promise<void>;
+  /**
+   * Sign-out: ends every session of the cookie's User, in every browser
+   * (their next request needs sign-in, and with no session left no more
+   * pushes go to their devices). Answers this session's latest ID token,
+   * for the Hub's end-session; null for no or an unknown session.
+   */
+  endEverywhere(cookie: string | undefined): Promise<string | null>;
   /**
    * Erases the User (User Deletion), in one transaction: their People record,
    * every session, settings, tasks, and their unshared calendars with all
@@ -123,18 +126,12 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
       });
     },
 
-    async lastIdToken(cookie) {
+    async endEverywhere(cookie) {
       if (!cookie) return null;
-      const [found] = await db
-        .select({ idToken: sessions.idToken })
-        .from(sessions)
-        .where(eq(sessions.id, sessionId(cookie)));
-      return found?.idToken ?? null;
-    },
-
-    async end(cookie) {
-      if (!cookie) return;
-      await db.delete(sessions).where(eq(sessions.id, sessionId(cookie)));
+      const [ended] = await db.delete(sessions).where(eq(sessions.id, sessionId(cookie))).returning({ sub: sessions.sub, idToken: sessions.idToken });
+      if (!ended) return null;
+      await db.delete(sessions).where(eq(sessions.sub, ended.sub));
+      return ended.idToken;
     },
 
     async eraseUser(sub) {
