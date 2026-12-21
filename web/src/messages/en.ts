@@ -427,4 +427,10 @@ export const en = {
   "bookingDialog.needDuration": "Choose at least one length.",
   "bookingDialog.needWindow": "Choose at least one day you're available.",
   "bookingDialog.invalid": "Check the booking page's details.",
+  "notifications.kinds": "Notify me about",
+  "notifications.kind.reminders": "Reminders",
+  "notifications.kind.invitations": "New invitations",
+  "notifications.kind.changes": "Changes and cancellations",
+  "notifications.kind.answers": "Guests' answers",
+  "notifications.saveFailed": "Couldn't save your choice. Try again.",
 } satisfies Record<string, string | Plural>;

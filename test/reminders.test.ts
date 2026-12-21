@@ -212,11 +212,13 @@ test("an invited User is reminded by their own default calendar's defaults, unti
   expect(await ok(bo.browser, "GET", `/events/${meeting.id}/reminders`)).toEqual({ reminders: [30], useDefault: true });
   await ok(bo.browser, "PATCH", `/events/${lunch.id}/invitation`, { response: "declined" });
 
+  // Invitation notifications (test/invitation-notifications.test.ts) come too: only reminders count here.
+  const reminders = (person: Person) => pushesTo(person).filter((p) => p.type === "reminder");
   at("2026-06-15T11:30:00Z");
-  await expect.poll(() => pushesTo(bo).map((p) => p.title)).toEqual(["Planning"]);
+  await expect.poll(() => reminders(bo).map((p) => p.title)).toEqual(["Planning"]);
   await sleep(QUIET_MS);
-  expect(pushesTo(bo)).toHaveLength(1);
-  expect(pushesTo(ana)).toEqual([]);
+  expect(reminders(bo)).toHaveLength(1);
+  expect(reminders(ana)).toEqual([]);
 });
 
 test("a repeating event reminds before each occurrence, at its moved time, and not for a cancelled one", async () => {

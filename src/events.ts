@@ -36,6 +36,7 @@ import {
   type Master,
   type Stored,
 } from "./series.ts";
+import { guestsToTell, type InvitationNotifier } from "./invitation-notifications.ts";
 import type { User } from "./sessions.ts";
 import { canonicalTimeZone, DAY_MS, parseDate, parseInstant } from "./time.ts";
 import { MAX_EMAIL_GUESTS, normalizeEmail } from "./outside-guests.ts";
@@ -295,7 +296,7 @@ function columns(event: Omit<Master, "id" | "calendarId">) {
   };
 }
 
-export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars, outside: OutsideGuests): Events {
+export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars, outside: OutsideGuests, notifier?: InvitationNotifier): Events {
   /**
    * The full event as the User sees it at `level`: its creator's current
    * username, organizer, guest permissions, the guests they may see and
@@ -402,6 +403,21 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     return { row, stored: { master: toMaster(row), exceptions } satisfies Stored };
   }
 
+  /**
+   * Tells an event's guests it changed (and its organizer, when a guest
+   * allowed to change it did). `calendarId` is where the event was.
+   */
+  async function tellChanged(tx: NodePgDatabase, user: User, level: string, event: Master, calendarId: string, occurrence?: Date) {
+    if (!notifier) return;
+    const to = await guestsToTell(tx, event.id);
+    if (to.length === 0) return;
+    if (level === "guest") {
+      const organizer = await organizerOf(tx, calendarId);
+      if (organizer) to.push(organizer.sub);
+    }
+    await notifier.queue(tx, user, { type: "changed", event, to, ...(occurrence ? { occurrence } : {}) });
+  }
+
   const self: Events = {
     async create(user, input) {
       const calendarId = input.calendarId ?? (await calendars.defaultFor(user))?.id;
@@ -426,7 +442,8 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         const master = toMaster(row!);
         const exceptions = master.rrule ? (input.exceptions ?? []).filter((e) => isStartOf(master, e.originalStart)) : [];
         if (exceptions.length > 0) await store(tx, { master, exceptions });
-        await addGuests(tx, master.id, guests, now);
+        const invited = await addGuests(tx, master.id, guests, now);
+        await notifier?.queue(tx, user, { type: "invited", event: master, to: invited });
         if (outside.enabled && input.emailGuests) await outside.invite(tx, master.id, input.emailGuests);
         return present(user, { ...master, ...(master.rrule ? { exceptions } : {}) }, row!, "edit", null, tx);
       });
@@ -498,6 +515,9 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           const next = editOccurrence(stored, target!.occurrence, seriesChanges);
           if (!next) return "invalid";
           await store(tx, next);
+          const before = occurrenceAt(stored, target!.occurrence)!;
+          const after = occurrenceAt(next, target!.occurrence)!;
+          if (noticeable(before) !== noticeable(after)) await tellChanged(tx, user, level, after, row.calendarId, target!.occurrence);
           await outside.changed(tx, stored, next);
           return present(user, occurrenceAt(next, target!.occurrence)!, row, level, found.guest, tx);
         }
@@ -529,11 +549,13 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           await outside.split(tx, id, { master: toMaster(created!), exceptions: next.exceptions });
           // Still the same event to everyone: their reminders carry over.
           await copyReminders(tx, id, created!.id);
+          if (fingerprint(after) !== fingerprint(next)) await tellChanged(tx, user, level, toMaster(created!), row.calendarId, target!.occurrence);
           return present(user, toMaster(created!), created!, level, found.guest && (await guestRow(tx, created!.id, user.sub)), tx);
         }
         const next = editSeries(stored, seriesChanges, target?.occurrence);
         if (!next) return "invalid";
         await store(tx, next);
+        if (fingerprint(stored) !== fingerprint(next)) await tellChanged(tx, user, level, next.master, row.calendarId);
         await outside.changed(tx, stored, next);
         return present(user, next.master, row, level, found.guest, tx);
       });
@@ -551,15 +573,25 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         const { stored } = current;
         if (target && !occurrenceAt(stored, target.occurrence)) return "not-found";
         const first = target?.occurrence.getTime() === stored.master.start.getTime();
+        const to = await guestsToTell(tx, id);
+        const event = stored.master;
         let next: Stored | null = null;
         if (target?.scope === "this") next = cancelOccurrence(stored, target.occurrence);
         else if (target?.scope === "following" && !first) next = splitSeries(stored, target.occurrence).before;
         if (next) {
           await store(tx, next);
           await outside.changed(tx, stored, next);
+          await notifier?.queue(tx, user, {
+            type: "cancelled",
+            event,
+            to,
+            occurrence: occurrenceAt(stored, target!.occurrence)!.start,
+            ...(target!.scope === "following" ? { following: true } : {}),
+          });
         } else {
           await outside.deleting(tx, stored);
           await tx.delete(events).where(eq(events.id, id));
+          await notifier?.queue(tx, user, { type: "cancelled", event, to });
         }
         return "deleted";
       });
@@ -651,4 +683,14 @@ export function fromJson(json: unknown): Partial<OccurrenceFields> {
     ...(typeof start === "string" ? { start: new Date(start) } : {}),
     ...(typeof end === "string" ? { end: new Date(end) } : {}),
   };
+}
+
+/** What guests are told about when it changes: when, where and what, not how it shows or who sees it. */
+function noticeable(e: Master): string {
+  return JSON.stringify([e.title, e.allDay, e.start, e.end, e.timeZone, e.endTimeZone, e.location, e.description, e.rrule]);
+}
+
+/** `noticeable` for a whole series, its exceptions included. */
+function fingerprint(stored: Stored): string {
+  return JSON.stringify([noticeable(stored.master), stored.exceptions]);
 }
