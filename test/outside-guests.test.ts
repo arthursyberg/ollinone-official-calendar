@@ -145,3 +145,277 @@ test("an outside guest is emailed an invitation, opens its link without signing 
 
   expect((await event(ana, planning.id)).emailGuests).toEqual([{ id: guest.id, email: "zoe@example.org", response: "accepted" }]);
 });
+
+function bootOf(body: string) {
+  return JSON.parse(/<script id="boot" type="application\/json">(.*?)<\/script>/.exec(body)![1]!) as { mail: boolean };
+}
+
+test("without SMTP, inviting by email is refused and the browser app is told mail is off", async () => {
+  await start({ mail: false });
+  const ana = await signedIn("ana");
+  const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+
+  const res = await api(ana, "POST", `/events/${planning.id}/guests`, { email: "zoe@example.org" });
+
+  expect(res.status).toBe(400);
+  expect(JSON.parse(res.body)).toEqual({ error: "mail_not_set_up" });
+  expect((await event(ana, planning.id)).emailGuests).toEqual([]);
+  expect(bootOf((await ana.browser.get(`${calendar.config.appUrl}/`)).body).mail).toBe(false);
+  expect(smtp.messages).toEqual([]);
+});
+
+test("with SMTP the browser app is told mail is on, and mail goes through the Admin's mail account", async () => {
+  await start({ smtpAuth: true });
+  const ana = await signedIn("ana");
+  expect(bootOf((await ana.browser.get(`${calendar.config.appUrl}/`)).body).mail).toBe(true);
+
+  await createEvent(ana, { emailGuests: ["zoe@example.org", { email: "Yan@Example.org" }] });
+
+  expect((await mailTo("zoe@example.org")).auth).toEqual({ username: "mailer", password: "mail-secret" });
+  expect((await mailTo("yan@example.org")).subject).toBe("Invitation: Planning");
+});
+
+test("malformed addresses are refused; inviting an address again sends nothing new", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const planning = await createEvent(ana);
+
+  for (const email of ["", "zoe", "zoe@", "zoe@example", "a b@example.org", "zoe@example.org\r\nBcc: x@example.org", 42]) {
+    const res = await api(ana, "POST", `/events/${planning.id}/guests`, { email });
+    expect(res.status, String(email)).toBe(400);
+    expect(JSON.parse(res.body)).toEqual({ error: "invalid_invitation" });
+  }
+  const first = await inviteEmail(ana, planning.id, "zoe@example.org");
+  await mailTo("zoe@example.org");
+  expect(await inviteEmail(ana, planning.id, "ZOE@example.org")).toEqual(first);
+
+  await inviteEmail(ana, planning.id, "yan@example.org");
+  await mailTo("yan@example.org");
+  expect(smtp.to("zoe@example.org")).toHaveLength(1);
+  expect((await event(ana, planning.id)).emailGuests.map((g) => g.email).sort()).toEqual(["yan@example.org", "zoe@example.org"]);
+});
+
+test("each guest's link carries at least 128 random bits and shows only their event", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const planning = await createEvent(ana, { emailGuests: ["zoe@example.org", "yan@example.org"] });
+  await createEvent(ana, { title: "Secret retreat", location: "Island", emailGuests: ["xia@example.org"] });
+
+  const links = [await mailTo("zoe@example.org"), await mailTo("yan@example.org"), await mailTo("xia@example.org")].map(rsvpLink);
+  const tokens = links.map((l) => l.split("/rsvp/")[1]!);
+  expect(new Set(tokens).size).toBe(3);
+  for (const token of tokens) expect(Buffer.from(token, "base64url").length).toBeGreaterThanOrEqual(16);
+
+  const zoes = text(await outsider().get(links[0]!));
+  expect(zoes).toContain("Planning");
+  expect(zoes).toContain("zoe@example.org");
+  expect(zoes).not.toContain("Secret retreat");
+  expect(zoes).not.toContain("yan@example.org"); // nor the other guests
+
+  // A guessed or altered token finds nothing, and reveals nothing.
+  const altered = `${tokens[0]!.slice(0, -1)}${tokens[0]!.endsWith("A") ? "B" : "A"}`;
+  for (const bad of [altered, "x", planning.id]) {
+    const page = await outsider().get(`${calendar.config.appUrl}/rsvp/${bad}`);
+    expect(page.status).toBe(404);
+    expect(page.body).not.toContain("Planning");
+  }
+  const forged = await outsider().post(`${calendar.config.appUrl}/rsvp/${altered}`, { response: "accepted" });
+  expect(forged.status).toBe(404);
+  expect((await event(ana, planning.id)).emailGuests.map((g) => g.response)).toEqual(["needsAction", "needsAction"]);
+});
+
+test("a guest can change their answer, and a bad answer changes nothing", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+  const zoe = outsider();
+
+  expect(text(await zoe.get(link))).toContain("You haven't answered yet.");
+  expect(text(await zoe.post(link, { response: "tentative" }))).toContain("You might go.");
+  expect((await zoe.post(link, { response: "needsAction" })).status).toBe(400);
+  expect((await zoe.post(link, { response: "maybe" })).status).toBe(400);
+  expect(text(await zoe.post(link, { response: "declined" }))).toContain("You're not going.");
+
+  expect((await event(ana, planning.id)).emailGuests.map((g) => g.response)).toEqual(["declined"]);
+});
+
+test("outside guests are emailed when the event changes, with their link, but not for changes they can't see", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+
+  // What guests may do, and whether it shows as busy, aren't for outsiders;
+  // fields sent back unchanged change nothing.
+  expect((await api(ana, "PATCH", `/events/${planning.id}`, { guestPermissions: { seeGuests: false }, showAs: "free" })).status).toBe(200);
+  expect((await api(ana, "PATCH", `/events/${planning.id}`, { title: "Planning", start: "2027-01-04T09:00:00Z" })).status).toBe(200);
+  expect((await api(ana, "PATCH", `/events/${planning.id}`, { start: "2027-01-05T13:00:00Z", end: "2027-01-05T14:30:00Z", title: "Budget" })).status).toBe(200);
+
+  const updated = await mailTo("zoe@example.org", 2);
+  expect(updated.subject).toBe("Updated: Budget");
+  expect(updated.text).toContain("Tuesday, January 5, 2027, 14:00 – 15:30 (Europe/Prague)");
+  expect(rsvpLink(updated)).toBe(link);
+  expect(smtp.to("zoe@example.org")).toHaveLength(2);
+  expect(text(await outsider().get(link))).toContain("Budget");
+});
+
+test("outside guests are emailed when the event is cancelled, and their link stops working", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const planning = await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+
+  expect((await api(ana, "DELETE", `/events/${planning.id}`)).status).toBe(204);
+
+  const cancelled = await mailTo("zoe@example.org", 2);
+  expect(cancelled.subject).toBe("Cancelled: Planning");
+  expect(cancelled.text).toContain("Planning has been cancelled.");
+  expect(cancelled.text).not.toContain("/rsvp/");
+  expect((await outsider().get(link)).status).toBe(404);
+});
+
+test("an outside guest the organizer removes is emailed, and their link stops working", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const planning = await createEvent(ana, { guests: ["ben"] });
+  const zoe = await inviteEmail(ana, planning.id, "zoe@example.org");
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+
+  // A guest (even one who may invite) can't remove anyone.
+  expect((await api(ben, "DELETE", `/events/${planning.id}/email-guests/${zoe.id}`)).status).toBe(403);
+  expect((await api(ana, "DELETE", `/events/${planning.id}/email-guests/${zoe.id}`)).status).toBe(204);
+  expect((await api(ana, "DELETE", `/events/${planning.id}/email-guests/${zoe.id}`)).status).toBe(404);
+
+  const removed = await mailTo("zoe@example.org", 2);
+  expect(removed.subject).toBe("Uninvited: Planning");
+  expect(removed.text).toContain("ana removed you from the guests of Planning.");
+  expect((await outsider().get(link)).status).toBe(404);
+  expect((await event(ana, planning.id)).emailGuests).toEqual([]);
+});
+
+test("who may invite by email and see outside guests follows the guest permissions", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const ben = await signedIn("ben");
+  const cy = await signedIn("cy");
+  const planning = await createEvent(ana, { guests: ["ben"], guestPermissions: { invite: false } });
+
+  expect((await api(ben, "POST", `/events/${planning.id}/guests`, { email: "zoe@example.org" })).status).toBe(403);
+  expect((await api(cy, "POST", `/events/${planning.id}/guests`, { email: "zoe@example.org" })).status).toBe(404);
+  await api(ana, "PATCH", `/events/${planning.id}`, { guestPermissions: { invite: true } });
+  expect(await inviteEmail(ben, planning.id, "zoe@example.org")).toMatchObject({ email: "zoe@example.org" });
+  await mailTo("zoe@example.org");
+
+  expect((await event(ben, planning.id)).emailGuests.map((g) => g.email)).toEqual(["zoe@example.org"]);
+  await api(ana, "PATCH", `/events/${planning.id}`, { guestPermissions: { seeGuests: false } });
+  expect((await event(ben, planning.id)).emailGuests).toEqual([]);
+  expect((await event(ana, planning.id)).emailGuests.map((g) => g.email)).toEqual(["zoe@example.org"]);
+});
+
+const TEN_MINUTES = 10 * 60 * 1000;
+
+test("an RSVP link is rate limited per token: 30 requests in ten minutes", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+
+  // From many addresses, as a link shared around would be.
+  for (let i = 0; i < 30; i++) {
+    const res = i % 2 ? await outsider().get(link, { headers: { "cf-connecting-ip": `198.51.100.${i}` } }) : await outsider().post(link, { response: "accepted" }, { follow: false, headers: { "cf-connecting-ip": `198.51.100.${i}` } });
+    expect(res.status, `request ${i + 1}`).toBeLessThan(400);
+  }
+  const limited = await outsider().get(link, { headers: { "cf-connecting-ip": "203.0.113.9" } });
+  expect(limited.status).toBe(429);
+  expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+  expect(limited.body).not.toContain("Planning");
+
+  calendar.clock.advance(TEN_MINUTES);
+  expect((await outsider().get(link, { headers: { "cf-connecting-ip": "203.0.113.9" } })).status).toBe(200);
+});
+
+test("RSVP links are rate limited per IP: 100 requests in ten minutes, guessing included", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+  const from = (ip: string) => ({ headers: { "cf-connecting-ip": ip } });
+
+  for (let i = 0; i < 100; i++) {
+    const res = await outsider().get(`${calendar.config.appUrl}/rsvp/guess${i}`, from("192.0.2.1"));
+    expect(res.status, `request ${i + 1}`).toBe(404);
+  }
+  const limited = await outsider().get(link, from("192.0.2.1"));
+  expect(limited.status).toBe(429);
+  expect(limited.body).not.toContain("Planning");
+  // Others aren't held up.
+  expect((await outsider().get(link, from("192.0.2.2"))).status).toBe(200);
+});
+
+test("mail that fails to send is tried again later", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  smtp.failNext(1);
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  await expect.poll(() => smtp.failing(), { timeout: 10_000 }).toBe(0);
+  expect(smtp.to("zoe@example.org")).toEqual([]);
+
+  calendar.clock.advance(60_000);
+
+  expect((await mailTo("zoe@example.org")).subject).toBe("Invitation: Planning");
+});
+
+test("a repeating event's invitation lists its next occurrences; changing one occurrence emails the guests", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const weekly = await createEvent(ana, { rrule: "FREQ=WEEKLY;BYDAY=MO;COUNT=4", emailGuests: ["zoe@example.org"] });
+  const invitation = await mailTo("zoe@example.org");
+  expect(invitation.text).toContain("Repeats weekly on Monday, 4 times");
+  expect(invitation.text).toContain("Monday, January 11, 2027, 10:00 – 11:00 (Europe/Prague)");
+
+  const res = await api(ana, "DELETE", `/events/${weekly.id}?occurrence=2027-01-11T09:00:00.000Z&scope=this`);
+  expect(res.status).toBe(204);
+
+  const updated = await mailTo("zoe@example.org", 2);
+  expect(updated.subject).toBe("Updated: Planning");
+  expect(updated.text).toContain("Monday, January 18, 2027");
+  expect(updated.text).not.toContain("January 11");
+});
+
+test("splitting a repeating event gives its outside guests a link to the new series, keeping their answer", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  const weekly = await createEvent(ana, { rrule: "FREQ=WEEKLY;BYDAY=MO", emailGuests: ["zoe@example.org"] });
+  const oldLink = rsvpLink(await mailTo("zoe@example.org"));
+  await outsider().post(oldLink, { response: "accepted" });
+
+  const res = await api(ana, "PATCH", `/events/${weekly.id}?occurrence=2027-01-18T09:00:00.000Z&scope=following`, { title: "Planning v2" });
+  expect(res.status).toBe(200);
+  const series = JSON.parse(res.body) as EventJson;
+
+  await expect.poll(() => smtp.to("zoe@example.org").length, { timeout: 10_000 }).toBe(3);
+  const mails = smtp.to("zoe@example.org").slice(1);
+  const forNew = mails.find((m) => m.subject === "Updated: Planning v2")!;
+  const forOld = mails.find((m) => m.subject === "Updated: Planning")!;
+  expect(forOld.text).toContain("until");
+  expect(rsvpLink(forOld)).toBe(oldLink);
+  expect(rsvpLink(forNew)).not.toBe(oldLink);
+  expect(text(await outsider().get(rsvpLink(forNew)))).toContain("You're going.");
+  expect(series.emailGuests).toEqual([{ id: expect.any(String), email: "zoe@example.org", response: "accepted" }]);
+});
+
+test("the organizer's browsers hear when an outside guest answers", async () => {
+  await start();
+  const ana = await signedIn("ana");
+  await createEvent(ana, { emailGuests: ["zoe@example.org"] });
+  const link = rsvpLink(await mailTo("zoe@example.org"));
+  const stream = await ana.browser.events(`${calendar.config.appUrl}/api/updates`);
+  expect(await stream.nextOf("ready")).not.toBeNull();
+
+  await outsider().post(link, { response: "declined" });
+
+  expect(await stream.nextOf("change", 10_000)).not.toBeNull();
+  stream.close();
+});
