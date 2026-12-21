@@ -24,6 +24,7 @@ import { startNotificationWorker } from "./notifications.ts";
 import { createReminders } from "./reminders.ts";
 import { createHubSignIn } from "./hub-sign-in.ts";
 import { createInvitations } from "./invitations.ts";
+import { createInvitationNotifier } from "./invitation-notifications.ts";
 import { createLive } from "./live.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
@@ -56,7 +57,8 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   const hub = createHubSignIn(config, deps.clock);
   const sessions = createSessions(db, deps.clock, hub, config.defaultTimeZone);
   const calendars = createCalendars(db, deps.clock);
-  const events = createEvents(db, deps.clock, calendars);
+  const notifier = createInvitationNotifier(config.appUrl, deps.clock);
+  const events = createEvents(db, deps.clock, calendars, notifier);
   const settings = createSettings(db);
   const tasks = createTasks(db, deps.clock);
   const push = createPush({ appKey: config.appKey, contact: config.appUrl || "https://calendar.invalid", clock: deps.clock, fetch: deps.pushFetch, log: deps.log });
@@ -139,7 +141,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
   app.route("/api/people", peopleRoutes({ people }));
   app.route("/api/quick-add", quickAddRoutes({ clock: deps.clock, people }));
   app.route("/api", eventRoutes({ events }));
-  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events) }));
+  app.route("/api", invitationRoutes({ invitations: createInvitations(db, deps.clock, calendars, events, notifier) }));
   app.route("/api/search", searchRoutes({ search: createSearch(db, deps.clock, calendars) }));
   app.route("/api/settings", settingsRoutes({ settings }));
   app.route("/api/tasks", taskRoutes({ tasks }));
