@@ -25,7 +25,7 @@ A map: each module's own header comment has the detail (API shapes sit at the to
 
 Server core:
 
-- `src/main.ts`: entry point; SIGTERM must exit within 10 s. `src/server.ts`: listens first, then migrates in the background (`ready`); never exits because the Hub or the database is down (the Hub fails an install whose container exits).
+- `src/main.ts`: entry point; SIGTERM must exit within 10 s. `src/server.ts`: listens first, then migrates in the background (`ready`); never exits because the Hub or the database is down (the Hub fails an install whose container exits). The Hub calls Calendar healthy before the migrations finish, so until then every route but `/healthz` and Notices waits for `ready` (up to `startingWaitMs`, 10 s), then answers 503 with `Retry-After` (`{"error":"starting"}` under `/api/`).
 - `src/app.ts`: wires modules and mounts routers. Routes after `requireSession` read the User with `c.get("user")`. Public routes (`/rsvp`, `/book`, `/booking`, `/assets`, PWA files) are mounted before it.
 - `src/api/`: one JSON router per resource, mounted under `/api/` (401 `{"error":"sign_in_required"}` without a session). `src/api/http.ts` holds what they share: `jsonBody` (mutating requests must send `application/json`, which keeps cross-site forms out), `isObject`, and `NOT_FOUND`/`FORBIDDEN` refusals (`if (isRefusal(x)) return refuse(c, x)`). Errors are `{"error":"snake_case_code"}`; something the User can't see is 404, visible-but-not-allowed is 403 `forbidden`.
 - `src/config.ts` (the only place that reads env), `src/clock.ts` (domain code reads time through `Clock`), `src/time.ts` (zones, `instantAt`, `wallTime`), `src/db/` + `drizzle/` (schema and SQL migrations).

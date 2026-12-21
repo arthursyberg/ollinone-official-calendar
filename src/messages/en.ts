@@ -37,6 +37,8 @@ export const en = {
   "pages.signInFailedText": "Your Hub didn't complete the sign-in. Please try again.",
   "pages.hubUnavailableTitle": "Can't reach your Hub",
   "pages.hubUnavailableText": "Calendar needs your Hub to sign you in. Please try again in a moment.",
+  "pages.startingTitle": "Calendar is starting",
+  "pages.startingText": "Calendar is getting ready. Please try again in a moment.",
 
   // Invitation notifications (src/invitation-notifications.ts)
   "notify.invitedTitle": "Invitation: {title}",

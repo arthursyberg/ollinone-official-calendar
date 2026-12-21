@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,7 +27,34 @@ func calendarHub(t *testing.T, opts ...harness.Option) (*harness.Hub, *harness.C
 	t.Helper()
 	opts = append([]harness.Option{harness.WithCommunitySource(calendarSource(t))}, opts...)
 	hub := harness.Start(t, opts...)
+	// Registered after the harness's own cleanup, so it runs first, while
+	// Calendar's container is still there; the harness logs only the Hub's
+	// Compose services.
+	t.Cleanup(func() {
+		if t.Failed() {
+			logCalendarContainers(t, hub.Project())
+		}
+	})
 	return hub, setUpAdmin(t, hub, "ana")
+}
+
+// logCalendarContainers logs the tail of each Calendar container the Hub
+// started (App containers carry the Hub's instance and App labels).
+func logCalendarContainers(t *testing.T, project string) {
+	out, err := exec.Command("docker", "container", "ls", "--all", "--quiet",
+		"--filter", "label=ollinone.instance="+project,
+		"--filter", "label=ollinone.app="+calendarID).Output()
+	if err != nil {
+		t.Logf("listing Calendar's containers: %v", err)
+		return
+	}
+	for _, id := range strings.Fields(string(out)) {
+		logs, err := exec.Command("docker", "logs", "--tail", "200", id).CombinedOutput()
+		if err != nil {
+			t.Logf("logs of Calendar container %s: %v", id, err)
+		}
+		t.Logf("logs of Calendar container %s:\n%s", id, logs)
+	}
 }
 
 func installCalendar(t *testing.T, admin *harness.Client) *harness.Response {

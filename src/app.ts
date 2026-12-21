@@ -37,7 +37,7 @@ import { bookingPageRoutes } from "./api/booking-pages.ts";
 import { createBookingPages } from "./booking-pages.ts";
 import { noticeRoutes } from "./notices.ts";
 import { createPeople } from "./people.ts";
-import { homePage } from "./pages.ts";
+import { homePage, startingPage } from "./pages.ts";
 import { createSearch } from "./search.ts";
 import { createSessions } from "./sessions.ts";
 import { createSettings } from "./settings.ts";
@@ -58,6 +58,8 @@ export interface AppDeps {
   workerIntervalMs?: number;
   /** How Web Push requests reach the browsers' push services; `fetch` unless set (tests). */
   pushFetch?: typeof fetch;
+  /** How long a request that arrives before `ready` waits for it before answering 503; 10 s unless set. */
+  startingWaitMs?: number;
 }
 
 /** Calendar's HTTP surface. */
@@ -120,6 +122,32 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
       },
     }),
   );
+
+  // Everything from here on needs the migrated database (Notices are
+  // verified without it; the Hub retries a failed one). The Hub reports
+  // Calendar healthy as soon as it listens, so a browser can arrive while
+  // the migrations still run: it waits for them a while, then gets a 503 to
+  // retry, never a 500 from a missing table.
+  if (deps.ready) {
+    let migrated = false;
+    void deps.ready.then(() => (migrated = true));
+    const startingWaitMs = deps.startingWaitMs ?? 10_000;
+    app.use(async (c, next) => {
+      if (!migrated) {
+        let timer: NodeJS.Timeout | undefined;
+        const waited = await Promise.race([
+          deps.ready!.then(() => true),
+          new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), startingWaitMs))),
+        ]);
+        clearTimeout(timer);
+        if (!waited) {
+          c.header("retry-after", "5");
+          return c.req.path.startsWith("/api/") ? c.json({ error: "starting" }, 503) : c.html(startingPage(), 503);
+        }
+      }
+      await next();
+    });
+  }
 
   const auth: AuthDeps = {
     config,
