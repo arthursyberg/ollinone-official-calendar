@@ -5,7 +5,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startRecordingSmtpServer, type Mail, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
-import { api, defaultCalendar, eventCreator, ok, signedIn, type Person } from "./harness/people.ts";
+import { api, defaultCalendar, eventCreator, ok, quiet, signedIn, type Person } from "./harness/people.ts";
 
 // Booking pages (#19): a User publishes a page with durations, weekly
 // availability windows, buffers, minimum notice and a horizon; anyone with
@@ -255,6 +255,26 @@ test("the owner deleting a booking's event cancels the booking", async () => {
 
   expect(text(await booker().get(done.url))).toContain("This booking is cancelled.");
   expect(await bookingsOf(ana)).toEqual([]);
+});
+
+test("the owner deleting a booking's event emails the booker, when they gave an email", async () => {
+  await start({ mail: true });
+  const ana = await signedIn(calendar, hub, "ana", { timeZone: "Europe/Prague" });
+  const page = await createPage(ana);
+  await book(page, "2026-06-16T07:00:00Z", { email: "zoe@example.org" });
+  await book(page, "2026-06-17T07:00:00Z", { name: "Yan" });
+  await mailTo("zoe@example.org");
+  const [zoes, yans] = await bookingsOf(ana);
+
+  expect((await api(ana, "DELETE", `/events/${zoes!.eventId}`)).status).toBe(204);
+  expect((await api(ana, "DELETE", `/events/${yans!.eventId}`)).status).toBe(204);
+
+  const cancelled = await mailTo("zoe@example.org", 2);
+  expect(cancelled.subject).toBe("Cancelled: An hour with Ana");
+  expect(cancelled.text).toContain("ana cancelled your booking of An hour with Ana.");
+  expect(cancelled.text).toContain("Tuesday, June 16, 2026, 09:00 – 10:00 (Europe/Prague)");
+  await quiet();
+  expect(smtp.messages).toHaveLength(2);
 });
 
 test("approve-first: a booking waits, holds its slot, and becomes an event only once approved", async () => {

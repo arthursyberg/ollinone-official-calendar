@@ -56,6 +56,13 @@ export interface BookingPages {
   bookingByToken(token: string): Promise<BookerView | null>;
   /** The booker cancels; null for no such link, "too-late" once it has begun or isn't active. */
   cancel(token: string): Promise<BookerView | "too-late" | null>;
+  /**
+   * The event is about to be deleted by its owner (in `tx`): a confirmed
+   * booking it came from is cancelled and its booker emailed, when they
+   * gave an email. (Deletions that don't come through here, a calendar
+   * or the User going, cancel the booking by trigger without email.)
+   */
+  eventDeleting(tx: NodePgDatabase, eventId: string): Promise<void>;
 }
 
 export interface Window {
@@ -451,9 +458,10 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
     return event!.id;
   }
 
-  type MailKind = "confirmed" | "requested" | "approved" | "declined" | "cancelled";
+  type MailKind = "confirmed" | "requested" | "approved" | "declined" | "cancelled" | "ownerCancelled";
 
-  function bookerMail(row: PageRow, booking: BookingRow, kind: MailKind): OutgoingMail[] {
+  /** `owner`: the page owner's username, for "ownerCancelled". */
+  function bookerMail(row: PageRow, booking: BookingRow, kind: MailKind, owner?: string): OutgoingMail[] {
     if (!booking.email) return [];
     const title = oneLine(row.title);
     const subjects: Record<MailKind, string> = {
@@ -462,6 +470,7 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
       approved: `Confirmed: ${title}`,
       declined: `Declined: ${title}`,
       cancelled: `Cancelled: ${title}`,
+      ownerCancelled: `Cancelled: ${title}`,
     };
     const openings: Record<MailKind, string> = {
       confirmed: `Your booking of ${row.title} is confirmed.`,
@@ -469,6 +478,7 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
       approved: `Your booking of ${row.title} is confirmed.`,
       declined: `Your request to book ${row.title} was declined.`,
       cancelled: `Your booking of ${row.title} is cancelled.`,
+      ownerCancelled: `${owner ?? "The host"} cancelled your booking of ${row.title}.`,
     };
     const when = describeTime({ allDay: false, start: booking.startsAt, end: booking.endsAt, timeZone: row.timeZone, endTimeZone: row.timeZone });
     const lines = [openings[kind], "", `When: ${when}`, `Name: ${booking.name}`];
@@ -666,6 +676,20 @@ export function createBookingPages(db: NodePgDatabase, deps: { clock: Clock; cal
         status,
         cancellable: (status === "pending" || status === "confirmed") && booking.startsAt > clock.now(),
       };
+    },
+
+    async eventDeleting(tx, eventId) {
+      const [found] = await tx
+        .select({ booking: bookings, page: bookingPages })
+        .from(bookings)
+        .innerJoin(bookingPages, eq(bookings.pageId, bookingPages.id))
+        .where(and(eq(bookings.eventId, eventId), eq(bookings.status, "confirmed")))
+        .for("update", { of: bookings });
+      if (!found) return;
+      // The BEFORE DELETE trigger would cancel it too; here the booker is told.
+      const [updated] = await tx.update(bookings).set({ status: "cancelled" }).where(eq(bookings.id, found.booking.id)).returning();
+      const owner = await ownerOf(found.page.ownerSub);
+      await mail.enqueue(tx, bookerMail(found.page, updated!, "ownerCancelled", owner?.username));
     },
 
     async cancel(token) {

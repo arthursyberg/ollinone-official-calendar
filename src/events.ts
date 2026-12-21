@@ -24,6 +24,7 @@ import {
   type GuestRow,
   type Invitation,
 } from "./guests.ts";
+import type { BookingPages } from "./booking-pages.ts";
 import type { EmailGuest, OutsideGuests } from "./outside-guests.ts";
 import { expandOccurrences, isStartOf, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
 import { formatRule, parseRule } from "./recurrence.ts";
@@ -321,7 +322,15 @@ function columns(event: Omit<Master, "id" | "calendarId">) {
   };
 }
 
-export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars, outside: OutsideGuests, notifier?: InvitationNotifier): Events {
+/** `bookings`: told before an event is deleted, so a booking made from it is cancelled with an email (`src/booking-pages.ts`). */
+export function createEvents(
+  db: NodePgDatabase,
+  clock: Clock,
+  calendars: Calendars,
+  outside: OutsideGuests,
+  notifier?: InvitationNotifier,
+  bookings?: Pick<BookingPages, "eventDeleting">,
+): Events {
   /**
    * The full event as the User sees it at `level`: its creator's current
    * username, organizer, guest permissions, the guests they may see and
@@ -644,6 +653,7 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
           });
         } else {
           await outside.deleting(tx, stored);
+          await bookings?.eventDeleting(tx, id);
           await tx.delete(events).where(eq(events.id, id));
           await notifier?.queue(tx, user, { type: "cancelled", event, to });
         }
