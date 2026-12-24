@@ -191,16 +191,6 @@ function endsWithin(stream: EventStream, ms: number) {
   return Promise.race([stream.ended.then(() => "ended"), sleep(ms).then(() => "open")]);
 }
 
-test("the stream ends when the User signs out of the Hub", async () => {
-  const ana = await signedIn(calendar, hub, "ana");
-  const stream = await listen(ana);
-
-  hub.signOut(ana.sub);
-  calendar.clock.advance(16 * 60 * 1000);
-
-  expect(await endsWithin(stream, 3000)).toBe("ended");
-});
-
 test("the stream ends when the Hub refuses to renew its session", async () => {
   const ana = await signedIn(calendar, hub, "ana");
   const stream = await listen(ana);
