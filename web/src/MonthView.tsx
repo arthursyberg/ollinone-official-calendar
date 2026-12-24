@@ -1,4 +1,4 @@
-import type { MouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, MouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { canEditOccurrence, invitationNote, kindNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { atMinutes, dayOfWeek, formatDate, formatDay, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
@@ -7,7 +7,7 @@ import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 import { hhmmMinutes } from "./WeekView.tsx";
 
 /** Events listed in a cell before "+n more". */
-const MAX_CHIPS = 3;
+const MAX_CHIPS = 4;
 
 interface Props {
   /** The cells, in order: whole weeks, without weekends if the User hides them. */
@@ -53,7 +53,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
       data-view
       style={{ gridTemplateRows: `auto repeat(${weeks.length}, 1fr)` }}
     >
-      <div className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, 1fr)` }}>
+      <div className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, minmax(0, 1fr))` }}>
         {weeks[0]!.map((day) => (
           <div key={dayOfWeek(day)} className="month-head" role="columnheader" aria-label={weekdayName(dayOfWeek(day))}>
             {weekdayName(dayOfWeek(day), "short")}
@@ -61,14 +61,21 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
         ))}
       </div>
       {weeks.map((week) => (
-        <div key={isoDate(week[0]!)} className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, 1fr)` }}>
+        <div key={isoDate(week[0]!)} className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, minmax(0, 1fr))` }}>
           {week.map((day) => {
             const date = isoDate(day);
             const events = sorted.filter((o) => occursOn(o, day));
             const shown = events.length > MAX_CHIPS ? events.slice(0, MAX_CHIPS - 1) : events;
             const classes = ["month-cell", monthOf(day) !== monthOf(month) && "other-month", date === isoDate(now) && "today"];
             return (
-              <div key={date} className={classes.filter(Boolean).join(" ")} role="gridcell" data-date={date} onClick={(e) => createAt(e, day)}>
+              <div
+                key={date}
+                className={classes.filter(Boolean).join(" ")}
+                role="gridcell"
+                data-date={date}
+                data-weekend={dayOfWeek(day) === 0 || dayOfWeek(day) === 6 ? "" : undefined}
+                onClick={(e) => createAt(e, day)}
+              >
                 <button type="button" className="month-date" aria-label={formatDate(day)} onClick={() => onOpenDay(day)}>
                   {formatDay(day)}
                 </button>
@@ -79,11 +86,13 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                   const start = new Date(o.start);
                   const time = o.allDay || start < day ? "" : formatTime(start);
                   const when = o.allDay ? t("event.allDayLower") : t("event.range", { start: formatTime(start), end: formatTime(new Date(o.end)) });
+                  const banner = o.allDay || new Date(o.end).getTime() - start.getTime() >= 24 * 60 * 60 * 1000;
                   return (
                     <button
                       key={occurrenceKey(o)}
                       type="button"
-                      className="chip"
+                      className={banner ? "chip all-day-chip" : "chip"}
+                      style={{ "--c": calendars.get(o.calendarId)?.color ?? "#c4553b" } as CSSProperties}
                       data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
                       data-response={o.invitation?.response}
@@ -92,9 +101,10 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                       onClick={() => onOpen(o)}
                       onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
-                      <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
-                      <span className="chip-title">{title}</span>
-                      {time && <span className="chip-time">{" "}{time}</span>}
+                      {!banner && <span className="swatch" aria-hidden />}
+                      {/* Title first, as its name reads; the time shows before it (CSS order). */}
+                      <span className="chip-title">{title}</span>{" "}
+                      {time && !banner && <span className="chip-time">{time}</span>}
                     </button>
                   );
                 })}

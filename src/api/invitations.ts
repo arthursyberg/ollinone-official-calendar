@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import type { AuthEnv } from "../auth.ts";
 import { RESPONSES, type GuestResponse } from "../guests.ts";
 import type { Invitations } from "../invitations.ts";
-import { normalizeEmail } from "../outside-guests.ts";
 import { formatDate, parseDate, parseInstant } from "../time.ts";
 import { withTimes } from "./events.ts";
 import { isRefusal, jsonBody, refuse } from "./http.ts";
@@ -41,20 +40,6 @@ const INVALID = { error: "invalid_invitation" } as const;
  *   organizer or an out-of-office or focus-time event. Inviting someone again changes nothing.
  * - `DELETE /api/events/:id/guests/:sub`: uninvites (organizer side), 204.
  *
- * Guests outside the Hub (#18, `src/outside-guests.ts`), only when the
- * Admin set up SMTP (the browser's boot data says `mail`): event JSON
- * carries `emailGuests` `[{ id, email, response }]` (seen as `guests` is;
- * no proposals, no hiding). `POST /api/events` takes `emailGuests`
- * (addresses, or `{ email }` as listed; ignored when mail is off).
- *
- * - `POST /api/events/:id/guests` `{ email }`: invites by email (who may:
- *   as with `username`); the guest is emailed an invitation with their
- *   own answer link (`/rsvp/<token>`, see `src/rsvp.ts`). Answers
- *   `{ id, email, response }`; the address is lower-cased. 400
- *   `mail_not_set_up` without SMTP, `invalid_invitation` for a malformed
- *   address, `too_many_guests` past 100. Inviting again changes nothing.
- * - `DELETE /api/events/:id/email-guests/:guestId`: uninvites (organizer
- *   side; they're emailed), 204.
  * - `PATCH /api/events/:id/invitation` `{ response?, hidden? }`: the
  *   guest answers; `hidden: true` (only with `declined`) removes it from
  *   their views; answers `{ response, hidden }`. 404 `not_invited` for
@@ -73,17 +58,7 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
   const routes = new Hono<AuthEnv>();
 
   routes.post("/events/:id/guests", async (c) => {
-    const body = (await jsonBody(c)) as { username?: unknown; email?: unknown } | undefined;
-    if (body?.email !== undefined) {
-      const email = normalizeEmail(body.email);
-      if (!email) return c.json(INVALID, 400);
-      const result = await invitations.inviteEmail(c.get("user"), c.req.param("id"), email);
-      if (isRefusal(result)) return refuse(c, result);
-      if (result === "mail-off") return c.json({ error: "mail_not_set_up" }, 400);
-      if (result === "too-many") return c.json({ error: "too_many_guests" }, 400);
-      if (result === "not-a-meeting") return c.json(INVALID, 400);
-      return c.json(result);
-    }
+    const body = (await jsonBody(c)) as { username?: unknown } | undefined;
     const username = typeof body?.username === "string" ? body.username.trim() : "";
     if (username === "") return c.json(INVALID, 400);
     const result = await invitations.invite(c.get("user"), c.req.param("id"), username);
@@ -95,12 +70,6 @@ export function invitationRoutes(deps: { invitations: Invitations }): Hono<AuthE
 
   routes.delete("/events/:id/guests/:sub", async (c) => {
     const result = await invitations.uninvite(c.get("user"), c.req.param("id"), c.req.param("sub"));
-    if (isRefusal(result)) return refuse(c, result);
-    return c.body(null, 204);
-  });
-
-  routes.delete("/events/:id/email-guests/:guestId", async (c) => {
-    const result = await invitations.uninviteEmail(c.get("user"), c.req.param("id"), c.req.param("guestId"));
     if (isRefusal(result)) return refuse(c, result);
     return c.body(null, 204);
   });

@@ -62,12 +62,10 @@ test("an event created without a calendar lands in the default calendar with sen
     rrule: null,
     kind: "event",
     declineMessage: "",
-    silenceNotifications: false,
     createdBy: { sub, username: "ana" },
     organizer: { sub, username: "ana" },
     guestPermissions: { seeGuests: true, invite: true, modify: false },
     guests: [],
-    emailGuests: [],
   });
 });
 

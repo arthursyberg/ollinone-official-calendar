@@ -191,13 +191,14 @@ function endsWithin(stream: EventStream, ms: number) {
   return Promise.race([stream.ended.then(() => "ended"), sleep(ms).then(() => "open")]);
 }
 
-test("the stream ends when its session is signed out", async () => {
+test("the stream ends when the User signs out of the Hub", async () => {
   const ana = await signedIn(calendar, hub, "ana");
   const stream = await listen(ana);
 
-  await ana.browser.post(`${calendar.config.appUrl}/auth/sign-out`, {}, { follow: false });
+  hub.signOut(ana.sub);
+  calendar.clock.advance(16 * 60 * 1000);
 
-  expect(await endsWithin(stream, 2000)).toBe("ended");
+  expect(await endsWithin(stream, 3000)).toBe("ended");
 });
 
 test("the stream ends when the Hub refuses to renew its session", async () => {

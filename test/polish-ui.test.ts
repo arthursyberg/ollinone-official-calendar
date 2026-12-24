@@ -6,11 +6,10 @@ import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
-import { startRecordingSmtpServer, type RecordingSmtpServer } from "./harness/smtp.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
 import { ok } from "./harness/people.ts";
 
-// Polish, in a real browser: dark mode, the phone layout, locale formats,
+// Polish, in a real browser: dark mode, locale formats,
 // the string catalog, and automated accessibility checks (axe-core) on
 // every view and dialog.
 
@@ -26,7 +25,6 @@ let hub: StandInHub;
 let calendar: RunningCalendar;
 let ana: Browser;
 let page: Page | undefined;
-let smtp: RecordingSmtpServer;
 
 beforeAll(async () => {
   chromium = await launchChromium();
@@ -38,9 +36,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   hub = await startStandInHub();
-  // Mail is set up, so the event dialog offers inviting by email (#18).
-  smtp = await startRecordingSmtpServer();
-  calendar = await startCalendar({ hub, database: await createTestDatabase(), config: { smtp: { host: smtp.host, port: smtp.port, from: "calendar@hub.test" } } });
+  calendar = await startCalendar({ hub, database: await createTestDatabase() });
   await calendar.ready;
   hub.addUser("ana");
   ana = calendar.browser();
@@ -53,11 +49,16 @@ afterEach(async () => {
   page = undefined;
   await calendar?.stop();
   await hub?.stop();
-  await smtp?.stop();
 });
 
 async function newPage(options: { locale?: string; context?: BrowserContextOptions; pseudo?: boolean } = {}): Promise<Page> {
-  const opened = await openPage(chromium, calendar, { signedIn: ana, timezoneId: ZONE, locale: options.locale, context: options.context });
+  // Reduced motion: dialogs appear at once, so the checks never catch one mid fade-in.
+  const opened = await openPage(chromium, calendar, {
+    signedIn: ana,
+    timezoneId: ZONE,
+    locale: options.locale,
+    context: { reducedMotion: "reduce", ...options.context },
+  });
   if (options.pseudo) await opened.context.addInitScript(() => localStorage.setItem("calendar.pseudoLocale", "1"));
   page = opened.page;
   return page;
@@ -74,14 +75,14 @@ function named(text: string): RegExp {
 }
 
 function background(p: Page): Promise<string> {
-  return p.evaluate<string>("getComputedStyle(document.documentElement).backgroundColor");
+  return p.evaluate<string>("getComputedStyle(document.body).backgroundColor");
 }
 
 /** Walking every view and dialog takes a while on a busy machine. */
 const WALK_TIMEOUT_MS = 180_000;
 
-const LIGHT = "rgb(255, 255, 255)";
-const DARK = "rgb(31, 31, 31)";
+const LIGHT = "rgb(244, 238, 230)";
+const DARK = "rgb(23, 19, 16)";
 
 test("dark mode follows the device, and Settings can override it on this device", async () => {
   const p = await newPage({ context: { colorScheme: "dark" } });
@@ -90,7 +91,7 @@ test("dark mode follows the device, and Settings can override it on this device"
 
   await p.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = p.getByRole("dialog", { name: "Settings" });
-  await settings.getByLabel("Appearance").selectOption("light");
+  await settings.getByRole("radio", { name: "Light" }).check();
   await eventually(() => background(p)).toBe(LIGHT);
   await settings.getByRole("button", { name: "Cancel" }).click();
 
@@ -99,40 +100,11 @@ test("dark mode follows the device, and Settings can override it on this device"
   expect(await background(p)).toBe(LIGHT);
 
   await p.getByRole("button", { name: "Settings", exact: true }).click();
-  await p.getByRole("dialog", { name: "Settings" }).getByLabel("Appearance").selectOption("system");
+  await p.getByRole("dialog", { name: "Settings" }).getByRole("radio", { name: "Automatic" }).check();
   await eventually(() => background(p)).toBe(DARK);
-  await p.getByRole("dialog", { name: "Settings" }).getByLabel("Appearance").selectOption("dark");
+  await p.getByRole("dialog", { name: "Settings" }).getByRole("radio", { name: "Dark" }).check();
   await p.emulateMedia({ colorScheme: "light" });
   await eventually(() => background(p)).toBe(DARK);
-});
-
-test("on a phone the day view opens, the sidebar is a drawer, and nothing scrolls sideways", async () => {
-  // "Today" is pinned, so the event is on it whatever the real time of day.
-  await ok(ana, "POST", "/events", { title: "Standup", start: "2026-06-16T11:00:00+02:00", end: "2026-06-16T11:30:00+02:00", timeZone: ZONE });
-  const p = await newPage({ context: { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true } });
-  await p.clock.setFixedTime(new Date("2026-06-16T10:00:00+02:00"));
-  await p.goto(`${calendar.config.appUrl}/`);
-  await p.locator("[data-view]").waitFor();
-
-  await expect(p.locator("main [data-date]").count()).resolves.toBe(1);
-  expect(await p.evaluate<number>("document.documentElement.scrollWidth")).toBeLessThanOrEqual(375);
-
-  const calendars = p.getByRole("navigation", { name: "Calendars" });
-  expect(await calendars.isVisible()).toBe(false);
-  await p.getByRole("button", { name: "Menu" }).tap();
-  await calendars.waitFor();
-  expect(await p.evaluate<number>("document.documentElement.scrollWidth")).toBeLessThanOrEqual(375);
-  await p.getByRole("button", { name: "Menu" }).tap();
-  await calendars.waitFor({ state: "hidden" });
-
-  const event = p.getByRole("main").getByRole("button", { name: /^Standup,/ });
-  await event.scrollIntoViewIfNeeded();
-  await event.tap();
-  const dialog = p.getByRole("dialog", { name: "Edit event" });
-  await dialog.waitFor();
-  const box = (await dialog.boundingBox())!;
-  expect(box.x).toBeGreaterThanOrEqual(0);
-  expect(box.x + box.width).toBeLessThanOrEqual(375);
 });
 
 test("dates, times and the first day of the week follow the browser's locale", async () => {
@@ -151,25 +123,22 @@ test("dates, times and the first day of the week follow the browser's locale", a
 });
 
 /** Data the tests create: shown as it was written, not from the catalog. */
-const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning", "Away", "Focus", "zoe@example.org", "Office hours", "Zoe Booker", "Ask me anything."];
+const DATA = ["ana", "ben", "Review", "Trip", "Lunch", "Room 1", "Pay rent", "Call bank", "Work", "Ben's", "Standup", "Planning", "Away", "Focus"];
 
 /**
  * Two Users' data: ana's events, tasks and second calendar, and a
  * calendar ben shares with ana as a viewer, so every dialog can open;
  * ben is a guest of ana's Review (proposing a new time) and ana of ben's
- * Planning (unanswered); zoe@example.org, outside the Hub, is invited to
- * Review by email; ana has a booking page with a request from Zoe Booker.
+ * Planning (unanswered).
  */
 async function seed() {
-  const review = await ok(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1", emailGuests: ["zoe@example.org"] });
-  await ok(ana, "PUT", `/events/${review.id}/reminders`, { reminders: [30] });
+  const review = await ok(ana, "POST", "/events", { title: "Review", start: "2026-06-16T10:00:00+02:00", end: "2026-06-16T11:00:00+02:00", timeZone: ZONE, location: "Room 1" });
   await ok(ana, "POST", "/events", { title: "Trip", allDay: true, start: "2026-06-17", end: "2026-06-19", timeZone: ZONE });
   // Out of office and focus time (#21) are labelled in the views.
   await ok(ana, "POST", "/events", { title: "Away", kind: "outOfOffice", allDay: true, start: "2026-06-19", end: "2026-06-20", timeZone: ZONE });
   await ok(ana, "POST", "/events", {
     title: "Focus",
     kind: "focusTime",
-    silenceNotifications: true,
     start: "2026-06-18T13:00:00+02:00",
     end: "2026-06-18T15:00:00+02:00",
     timeZone: ZONE,
@@ -188,22 +157,7 @@ async function seed() {
   await ok(ana, "POST", `/events/${review.id}/guests`, { username: "ben" });
   await ok(ben, "PUT", `/events/${review.id}/proposal`, { start: "2026-06-16T16:00:00+02:00", end: "2026-06-16T17:00:00+02:00" });
   await ok(ben, "POST", "/events", { title: "Planning", start: "2026-06-16T14:00:00+02:00", end: "2026-06-16T15:00:00+02:00", timeZone: ZONE, guests: ["ana"] });
-  // A booking page (#19) with a request waiting for ana's approval.
-  const office = await ok(ana, "POST", "/booking-pages", {
-    title: "Office hours",
-    description: "Ask me anything.",
-    durations: [30, 60],
-    windows: [1, 2, 3, 4, 5].map((day) => ({ day, start: "09:00", end: "12:00" })),
-    horizonDays: 30,
-    requiresApproval: true,
-  });
-  const booked = await calendar.browser().post(office.url, { start: "2026-06-22T08:00:00.000Z", duration: "30", name: "Zoe Booker", email: "zoe.booker@example.org" });
-  expect(booked.status).toBe(200);
-  booking = { page: office.url, slot: `${office.url}/slot?duration=30&start=2026-06-22T09:00:00.000Z`, link: booked.url };
 }
-
-/** The seeded booking page's public link, one slot's form, and the booker's link. */
-let booking: { page: string; slot: string; link: string };
 
 /**
  * Opens every view and dialog in turn and runs `check` at each, naming
@@ -257,7 +211,7 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await dialog("New event", () => p.keyboard.press("c"), async (d) => {
     // Out of office and focus time show fields of their own.
     for (const kind of ["outOfOffice", "focusTime"]) {
-      await d.getByLabel(/^⟦?Type/).selectOption(kind);
+      await d.getByRole("radio", { name: named(kind === "outOfOffice" ? "Away" : "Focus time") }).check();
       await check(`new ${kind} dialog`);
     }
   });
@@ -304,39 +258,14 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
     await p.keyboard.press("Escape");
     await confirm.waitFor({ state: "detached" });
   });
-  await dialog("New task", () => p.getByRole("button", { name: named("New task") }).click());
-  await dialog("Edit task", () => p.getByRole("complementary").getByRole("button", { name: /^Call bank/ }).click());
-  // Booking pages (#19): the sidebar with a request, a new page, and the seeded one with its confirmations.
-  await p.getByRole("button", { name: named("Approve Zoe Booker's booking") }).waitFor();
-  await check("booking requests");
-  await dialog("New booking page", () => p.getByRole("button", { name: named("New booking page") }).click());
-  await dialog("Booking page", () => p.getByRole("button", { name: named("Edit Office hours") }).click(), async (d) => {
-    for (const [button, name] of [
-      ["Reset link", "reset link confirmation"],
-      ["Delete", "delete booking page confirmation"],
-    ]) {
-      await d.getByRole("button", { name: named(button!) }).click();
-      const confirm = p.getByRole("alertdialog");
-      await confirm.waitFor();
-      await check(name!);
-      await p.keyboard.press("Escape");
-      await confirm.waitFor({ state: "detached" });
-    }
-  });
-
+  await dialog("New to-do", () => p.getByRole("button", { name: named("Add a to-do") }).click());
+  await dialog("Edit to-do", () => p.getByRole("complementary").getByRole("button", { name: /^Call bank/ }).click());
   // The status bar, after moving an event with the keyboard.
   await event("Review").focus();
   await p.keyboard.press("ArrowDown");
   await p.getByRole("status").getByRole("button", { name: named("Undo") }).waitFor();
   await check("status bar");
 
-  // A reminder's in-page alert: Review (moved 15 minutes later above) reminds 30 minutes before.
-  calendar.clock.set("2026-06-16T07:45:00Z");
-  const alerts = p.getByRole("region", { name: named("Reminders") });
-  await alerts.getByRole("alert").waitFor();
-  await check("reminder alert");
-  await alerts.getByRole("button", { name: named("Dismiss") }).click();
-  await alerts.waitFor({ state: "detached" });
 }
 
 async function axeViolations(p: Page): Promise<string[]> {
@@ -355,30 +284,6 @@ for (const colorScheme of ["light", "dark"] as const) {
     await everywhere(p, async (where) => {
       for (const v of await axeViolations(p)) found.push(`${where}: ${v}`);
     });
-    // The page an outside guest's RSVP link opens (server-rendered, no session), before and after answering.
-    await eventually(() => smtp.to("zoe@example.org").length).toBeGreaterThanOrEqual(1);
-    const link = /https:\/\/calendar\.hub\.test\/rsvp\/[A-Za-z0-9_-]+/.exec(smtp.to("zoe@example.org")[0]!.text)![0];
-    const rsvp = (await openPage(chromium, calendar, { signedIn: "nobody", context: { colorScheme, bypassCSP: true } })).page;
-    try {
-      await rsvp.goto(link);
-      for (const v of await axeViolations(rsvp)) found.push(`RSVP page: ${v}`);
-      await rsvp.getByRole("button", { name: "Maybe" }).click();
-      await rsvp.getByRole("status").getByText("You might go.").waitFor();
-      for (const v of await axeViolations(rsvp)) found.push(`RSVP page, answered: ${v}`);
-      // The public booking pages (#19): slots, one slot's form, a form sent without a name, the booker's link.
-      await rsvp.goto(booking.page);
-      for (const v of await axeViolations(rsvp)) found.push(`booking page: ${v}`);
-      await rsvp.goto(booking.slot);
-      for (const v of await axeViolations(rsvp)) found.push(`booking form: ${v}`);
-      await rsvp.getByLabel("Your name").fill(" ");
-      await rsvp.getByRole("button", { name: "Book" }).click();
-      await rsvp.getByRole("alert").waitFor();
-      for (const v of await axeViolations(rsvp)) found.push(`booking form, no name: ${v}`);
-      await rsvp.goto(booking.link);
-      for (const v of await axeViolations(rsvp)) found.push(`booking link: ${v}`);
-    } finally {
-      await rsvp.context().close();
-    }
     expect(found).toEqual([]);
   }, WALK_TIMEOUT_MS);
 }
@@ -395,7 +300,8 @@ test("every string on every view and dialog comes from the catalog", async () =>
       const out = [];
       const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        if (n.parentElement && !n.parentElement.closest("script, style, kbd")) out.push(n.textContent);
+        // Avatars show a username's initial: data, like the username.
+        if (n.parentElement && !n.parentElement.closest("script, style, kbd, .avatar")) out.push(n.textContent);
       }
       for (const el of document.body.querySelectorAll("[aria-label], [placeholder], [title], [alt]")) {
         for (const a of ["aria-label", "placeholder", "title", "alt"]) if (el.hasAttribute(a)) out.push(el.getAttribute(a));

@@ -1,3 +1,4 @@
+import { Icon } from "./Icon.tsx";
 import { t } from "./i18n.ts";
 
 interface Props {
@@ -16,11 +17,12 @@ export function StatusBar({ message, onUndo, onDismiss }: Props) {
           <span>{message}</span>
           {onUndo && (
             <button type="button" onClick={onUndo}>
+              <Icon name="undo" size={15} />
               {t("status.undo")}
             </button>
           )}
-          <button type="button" aria-label={t("status.dismiss")} onClick={onDismiss}>
-            ×
+          <button type="button" className="icon" aria-label={t("status.dismiss")} onClick={onDismiss}>
+            <Icon name="close" size={15} />
           </button>
         </>
       )}

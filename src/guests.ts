@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { declineWhileAway } from "./away.ts";
 import { eventAccess, type Role } from "./calendars.ts";
-import { calendars, eventEmailGuests, eventGuests, events, users } from "./db/schema.ts";
+import { calendars, eventGuests, events, users } from "./db/schema.ts";
 
 /**
  * Guests of events (invitations): who is invited, what they answered and
@@ -187,10 +187,7 @@ export async function addGuests(db: NodePgDatabase, eventId: string, subs: strin
 /** Whether anyone is invited to the event. */
 export async function hasGuests(db: NodePgDatabase, eventId: string): Promise<boolean> {
   const [row] = await db.select({ sub: eventGuests.sub }).from(eventGuests).where(eq(eventGuests.eventId, eventId)).limit(1);
-  if (row) return true;
-  // Guests outside the Hub (#18) count too.
-  const [email] = await db.select({ id: eventEmailGuests.id }).from(eventEmailGuests).where(eq(eventEmailGuests.eventId, eventId)).limit(1);
-  return email !== undefined;
+  return row !== undefined;
 }
 
 /**

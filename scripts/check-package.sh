@@ -17,7 +17,7 @@ rendered="$(mktemp -d)"
 trap 'rm -rf "$rendered"' EXIT
 
 cp -R "$root/apps/calendar/." "$rendered/"
-sed -i.bak "s|{{IMAGE}}|${IMAGE}|" "$rendered/ollinone.yaml"
+sed -i.bak "/^ *image: /s|{{IMAGE}}|${IMAGE}|" "$rendered/ollinone.yaml"
 rm "$rendered/ollinone.yaml.bak"
 
 go run "$CHECKER" "$@" "$rendered"

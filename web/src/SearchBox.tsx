@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, occurrenceKey, type CalendarInfo, type Occurrence } from "./api.ts";
 import { formatDate, formatIsoDate, formatTime } from "./dates.ts";
+import { Icon } from "./Icon.tsx";
 import { t } from "./i18n.ts";
-import "./search.css";
 
 interface Props {
   calendars: Map<string, CalendarInfo>;
@@ -59,7 +59,10 @@ export function SearchBox({ calendars, onPick }: Props) {
           search();
         }}
       >
-        <input type="search" aria-label={t("search.label")} placeholder={t("search.placeholder")} value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
+        <div className="search-field">
+          <Icon name="search" size={16} />
+          <input type="search" aria-label={t("search.label")} placeholder={t("search.placeholder")} value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
+        </div>
       </form>
       {found && (
         <section className="search-results" role="region" aria-label={t("search.results")}>
@@ -77,13 +80,14 @@ export function SearchBox({ calendars, onPick }: Props) {
                     <button
                       type="button"
                       className="search-result"
+                      style={{ "--c": calendars.get(o.calendarId)?.color ?? "#c4553b" } as CSSProperties}
                       aria-label={[title, when, o.location].filter(Boolean).join(", ")}
                       onClick={() => {
                         close();
                         onPick(o);
                       }}
                     >
-                      <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
+                      <span className="swatch" aria-hidden />
                       <span className="search-title">{title}</span>{" "}
                       <span className="search-when">{when}</span>{" "}
                       {o.location && <span className="search-location">{o.location}</span>}

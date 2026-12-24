@@ -44,7 +44,6 @@ beforeAll(async () => {
     "-e", `OLLINONE_OIDC_ISSUER=${hub.issuer}`,
     "-e", "OLLINONE_OIDC_DISCOVERY_URL=http://hub.home.arpa:8082/oidc/.well-known/openid-configuration",
     "-e", `OLLINONE_NOTICE_KEY=${hub.noticeKey}`,
-    "-e", `OLLINONE_SECRET_APP_KEY=${"0".repeat(64)}`,
     IMAGE,
   );
   const mapped = await docker("port", calendar, String(manifest.web.port));

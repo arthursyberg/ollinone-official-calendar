@@ -92,11 +92,11 @@ test("the sidebar lists the User's calendars in their order, and a new one can b
   const dialog = page.getByRole("dialog", { name: "New calendar" });
   await dialog.getByLabel("Name").fill("Gym");
   await dialog.getByLabel("Description").fill("Mornings");
-  await dialog.getByRole("radio", { name: "#d50000" }).check();
+  await dialog.getByRole("radio", { name: "Plum" }).check();
   await dialog.getByRole("button", { name: "Save" }).click();
 
   await expect.poll(sidebarNames).toEqual(["ana", "Work", "Gym"]);
-  expect((await calendars())[2]).toMatchObject({ name: "Gym", description: "Mornings", color: "#d50000", isDefault: false });
+  expect((await calendars())[2]).toMatchObject({ name: "Gym", description: "Mornings", color: "#9b6a9c", isDefault: false });
 });
 
 test("unticking a calendar hides its events, and ticking it shows them again", async () => {
@@ -133,16 +133,16 @@ test("a calendar's settings rename, recolor, describe it and make it the default
   expect(await dialog.getByLabel("Name").inputValue()).toBe("Work");
   await dialog.getByLabel("Name").fill("Office");
   await dialog.getByLabel("Description").fill("9 to 5");
-  await dialog.getByRole("radio", { name: "#8e24aa" }).check();
+  await dialog.getByRole("radio", { name: "Teal" }).check();
   await dialog.getByLabel("Default for new events").check();
   await dialog.getByRole("button", { name: "Save" }).click();
 
   await expect.poll(sidebarNames).toEqual(["ana", "Office"]);
-  expect((await calendars())[1]).toMatchObject({ name: "Office", description: "9 to 5", color: "#8e24aa", isDefault: true });
+  expect((await calendars())[1]).toMatchObject({ name: "Office", description: "9 to 5", color: "#3f8f9b", isDefault: true });
   // Its events take the new color.
   await expect
     .poll(() => eventBlock("Review").getAttribute("style"))
-    .toMatch(/background: rgb\(142, 36, 170\)/);
+    .toMatch(/--c: #3f8f9b/);
 
   // A new event made in the grid lands in the new default.
   await page.getByRole("grid").waitFor();

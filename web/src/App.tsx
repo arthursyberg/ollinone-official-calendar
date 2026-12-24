@@ -6,38 +6,30 @@ import {
   canEditOccurrence,
   occurrenceKey,
   offlineState,
-  type Booking,
-  type BookingPage,
-  type BookingPageInput,
-  signOutStarted,
   type CalendarEvent,
   type CalendarInput,
   type EventInput,
   type Occurrence,
   type OccurrenceTarget,
-  type ReminderAlert,
   type QuickAddDraft,
   type Scope,
   type Task,
   type TaskInput,
   type ViewSettings,
 } from "./api.ts";
-import { BookingList } from "./BookingList.tsx";
-import { BookingPageDialog, type BookingDialogTarget } from "./BookingPageDialog.tsx";
 import { CalendarDialog, type CalendarDialogTarget } from "./CalendarDialog.tsx";
 import { CalendarList } from "./CalendarList.tsx";
 import { addDaysToIso, atMinutes, isoDate, minutesInto, parseIsoDate, setTimeZone, startOfDay, timeZones, yearOf } from "./dates.ts";
 import { t } from "./i18n.ts";
 import { ShortcutsDialog } from "./ShortcutsDialog.tsx";
 import { useShortcuts } from "./shortcuts.ts";
-import { useBookings, useCalendars, useOccurrences, useTasks } from "./data.ts";
+import { useCalendars, useOccurrences, useTasks } from "./data.ts";
 import { applyTheme, saveTheme, savedTheme, type Theme } from "./theme.ts";
 import { hhmmMinutes } from "./WeekView.tsx";
 import { EventDetails } from "./EventDetails.tsx";
-import { EventDialog, ZoneSelect, type DialogTarget } from "./EventDialog.tsx";
+import { EventDialog, type DialogTarget } from "./EventDialog.tsx";
 import { useEventDrag, withPreview } from "./eventDrag.ts";
 import { useLiveUpdates } from "./live.ts";
-import { ReminderAlerts } from "./ReminderAlerts.tsx";
 import { MiniMonth } from "./MiniMonth.tsx";
 import { MonthView } from "./MonthView.tsx";
 import { QuickAdd } from "./QuickAdd.tsx";
@@ -52,12 +44,12 @@ import { StatusBar } from "./StatusBar.tsx";
 import { undoable, type Change } from "./undo.ts";
 import { parseView, periodName, step, viewName, viewRange, VIEWS, viewTitle, type ViewKind } from "./views.ts";
 import { WeekView } from "./WeekView.tsx";
+import { Avatar } from "./Avatar.tsx";
+import { Icon } from "./Icon.tsx";
 import { YearView } from "./YearView.tsx";
 
 export interface Boot {
   user: { sub: string; username: string; timeZone: string };
-  /** Whether the Admin set up mail: only then can guests outside the Hub be invited by email. */
-  mail: boolean;
 }
 
 interface ScopeQuestion {
@@ -69,14 +61,19 @@ interface ScopeQuestion {
 /** How often the now line moves. */
 const TICK_MS = 30_000;
 
-/** Screens this narrow (phones) get the touch layout (styles.css) and open on the day view. */
-const PHONE = "(max-width: 640px)";
-
 /**
  * Single keys that work anywhere but in a text field or a dialog (listed
  * for the User by ShortcutsDialog.tsx). Ctrl+Z undoes.
  */
 const VIEW_KEYS: Record<string, ViewKind> = { d: "day", w: "week", m: "month", y: "year", a: "agenda", x: "custom" };
+const VIEW_KEY_OF = Object.fromEntries(Object.entries(VIEW_KEYS).map(([key, v]) => [v, key])) as Record<ViewKind, string>;
+
+/** "Good morning, ana": by the hour in the User's zone. */
+function greeting(now: Date, name: string): string {
+  const hour = Math.floor(minutesInto(startOfDay(now), now) / 60);
+  const key = hour < 5 ? "greeting.night" : hour < 12 ? "greeting.morning" : hour < 18 ? "greeting.afternoon" : "greeting.evening";
+  return t(key, { name });
+}
 
 /** Quick add's guests that name a User Calendar knows, as usernames to invite. */
 function knownGuests(guests: QuickAddDraft["guests"]): string[] {
@@ -85,14 +82,13 @@ function knownGuests(guests: QuickAddDraft["guests"]): string[] {
 
 /**
  * The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of
- * today, in the User's zone, without them; the day on a phone). The date
- * stays `YYYY-MM-DD` so a change of zone keeps the same day.
+ * today, in the User's zone, without them). The date stays `YYYY-MM-DD`
+ * so a change of zone keeps the same day.
  */
 function placeFromUrl(): { view: ViewKind; date: string } {
   const params = new URLSearchParams(window.location.search);
   const date = params.get("date");
-  const view = params.get("view") ?? (window.matchMedia?.(PHONE).matches ? "day" : null);
-  return { view: parseView(view), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
+  return { view: parseView(params.get("view")), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
 }
 
 export function App({ boot }: { boot: Boot }) {
@@ -110,8 +106,6 @@ export function App({ boot }: { boot: Boot }) {
   const [settings, setSettings] = useState<ViewSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  /** The sidebar, on a phone (always shown on wider screens). */
-  const [menuOpen, setMenuOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   useEffect(() => applyTheme(theme), [theme]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
@@ -153,36 +147,6 @@ export function App({ boot }: { boot: Boot }) {
   // showing a calendar again needs no request.
   const shown = useMemo(() => occurrences.filter((o) => calendars.get(o.calendarId)?.hidden === false), [occurrences, calendars]);
 
-  // Booking pages and the bookings waiting for approval (sidebar).
-  const { bookingPages, bookings, reloadBookings } = useBookings();
-  const [bookingDialog, setBookingDialog] = useState<BookingDialogTarget | null>(null);
-
-  async function saveBookingPage(input: BookingPageInput) {
-    if (bookingDialog?.kind === "edit") await api.updateBookingPage(bookingDialog.page.id, input);
-    else await api.createBookingPage(input);
-    setBookingDialog(null);
-    await reloadBookings();
-  }
-
-  async function deleteBookingPage() {
-    if (bookingDialog?.kind !== "edit") return;
-    await api.deleteBookingPage(bookingDialog.page.id);
-    setBookingDialog(null);
-    await reloadBookings();
-  }
-
-  async function resetBookingLink(): Promise<BookingPage> {
-    if (bookingDialog?.kind !== "edit") throw new Error("no page");
-    const page = await api.resetBookingLink(bookingDialog.page.id);
-    await reloadBookings();
-    return page;
-  }
-
-  async function decideBooking(booking: Booking, approve: boolean) {
-    await api.decideBooking(booking.id, approve);
-    await Promise.all([reloadBookings(), reload()]);
-  }
-
   const drag = useEventDrag({
     async onCommit(occurrence, start, end) {
       try {
@@ -206,23 +170,11 @@ export function App({ boot }: { boot: Boot }) {
   });
 
   // Someone (maybe this User elsewhere) changed something this User sees.
-  const [alerts, setAlerts] = useState<ReminderAlert[]>([]);
-  const live = useLiveUpdates(
-    () => {
-      reloadCalendars();
-      reload();
-      reloadTasks();
-      reloadBookings().catch(() => {});
-    },
-    (alert) => setAlerts((shown) => (shown.some((a) => a.tag === alert.tag) ? shown : [...shown, alert])),
-  );
-
-  /** Opens the event a reminder was for, on its day. */
-  async function openReminded(alert: ReminderAlert) {
-    setAlerts((shown) => shown.filter((a) => a.tag !== alert.tag));
-    goTo(new Date(alert.start), "day");
-    await open({ eventId: alert.eventId, originalStart: alert.occurrence } as Occurrence).catch(() => {});
-  }
+  const live = useLiveUpdates(() => {
+    reloadCalendars();
+    reload();
+    reloadTasks();
+  });
 
   useEffect(() => {
     const onPop = () => setPlace(placeFromUrl());
@@ -394,7 +346,7 @@ export function App({ boot }: { boot: Boot }) {
   // Keyboard shortcuts (VIEW_KEYS, ShortcutsDialog.tsx), unless the User is
   // typing or a dialog is open. Ctrl+Z (Cmd+Z) undoes.
   useShortcuts((e) => {
-    if (dialog || calendarDialog || taskDialog || bookingDialog || details || settingsOpen || shortcutsOpen || scopeQuestion) return false;
+    if (dialog || calendarDialog || taskDialog || details || settingsOpen || shortcutsOpen || scopeQuestion) return false;
     if (e.ctrlKey || e.metaKey) {
       if (e.key.toLowerCase() !== "z" || e.shiftKey || e.altKey || !lastChange) return false;
       undo();
@@ -461,91 +413,85 @@ export function App({ boot }: { boot: Boot }) {
   const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
   const period = settings ? periodName(view, settings) : "";
 
+  const nextLabel = t("nav.next", { period });
+  const previousLabel = t("nav.previous", { period });
+
   return (
     <div className="app" data-live={live}>
-      <header className="top">
-        <div className="nav">
-          <button
-            type="button"
-            className="icon menu-button"
-            aria-label={t("nav.menu")}
-            aria-expanded={menuOpen}
-            aria-controls="sidebar"
-            onClick={() => setMenuOpen(!menuOpen)}
-          >
-            ☰
-          </button>
-          <button type="button" onClick={() => goTo(new Date())}>
-            {t("nav.today")}
-          </button>
-          <button type="button" aria-label={t("nav.previous", { period })} disabled={!settings} onClick={() => goTo(step(view, date, -1, settings!))}>
-            ‹
-          </button>
-          <button type="button" aria-label={t("nav.next", { period })} disabled={!settings} onClick={() => goTo(step(view, date, 1, settings!))}>
-            ›
-          </button>
-          <h1>{range ? viewTitle(view, date, range) : ""}</h1>
+      <aside id="sidebar" className="sidebar">
+        <div className="brand">
+          <span className="brand-mark" aria-hidden>
+            <Icon name="home" size={20} />
+          </span>
+          <span>
+            <span className="brand-name">{t("app.title")}</span>
+            <span className="brand-greeting">{greeting(now, boot.user.username)}</span>
+          </span>
         </div>
+        <button type="button" className="primary create-button" onClick={createFromKeyboard} disabled={!settings}>
+          <Icon name="plus" size={18} />
+          {t("nav.create")}
+          <kbd aria-hidden>C</kbd>
+        </button>
         <QuickAdd onAdd={quickAdd} onMore={quickAddMore} />
-        {settings && (
-          <div className="views" role="group" aria-label={t("nav.views")}>
-            {VIEWS.map((v) => (
-              <button key={v} type="button" aria-pressed={v === view} onClick={() => goTo(date, v)}>
-                {viewName(v, settings)}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="account">
-          <SearchBox calendars={calendars} onPick={showFound} />
-          <ZoneSelect label={t("nav.timeZone")} zones={zones} value={timeZone} onChange={changeTimeZone} />
-          <button type="button" className="icon" aria-label={t("nav.shortcuts")} onClick={() => setShortcutsOpen(true)}>
-            ?
+        {settings && <MiniMonth date={date} weekStart={settings.weekStart} today={now} onPick={(d) => goTo(d)} />}
+        <CalendarList
+          calendars={calendarList}
+          onToggle={toggleCalendar}
+          onMove={moveCalendar}
+          onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
+          onNew={() => setCalendarDialog({ kind: "new" })}
+        />
+        <TaskList tasks={allTasks} onToggle={toggleTask} onOpen={openTask} onNew={() => setTaskDialog({ kind: "new", dueDate: null })} />
+        <div className="side-foot">
+          <span className="who">
+            <Avatar name={boot.user.username} />
+            <span className="username">{boot.user.username}</span>
+          </span>
+          <button type="button" className="icon" aria-label={t("nav.shortcuts")} title={t("nav.shortcuts")} onClick={() => setShortcutsOpen(true)}>
+            <Icon name="keyboard" />
           </button>
-          <button type="button" onClick={() => setSettingsOpen(true)} disabled={!settings}>
-            {t("nav.settings")}
-          </button>
-          <span className="username">{boot.user.username}</span>
-          <form method="post" action="/auth/sign-out" onSubmit={signOutStarted}>
-            <button type="submit">{t("nav.signOut")}</button>
-          </form>
         </div>
-      </header>
-      {offline && (
-        <p className="offline" role="status">
-          {t("offline.notice")}
-        </p>
-      )}
-      <div className="body">
-        <aside id="sidebar" className={menuOpen ? "sidebar open" : "sidebar"}>
+      </aside>
+      <div className="main">
+        <header className="top">
+          <div className="nav">
+            <button type="button" className="today-button" onClick={() => goTo(new Date())}>
+              {t("nav.today")}
+            </button>
+            <button type="button" className="icon" aria-label={previousLabel} title={previousLabel} disabled={!settings} onClick={() => goTo(step(view, date, -1, settings!))}>
+              <Icon name="chevronLeft" />
+            </button>
+            <button type="button" className="icon" aria-label={nextLabel} title={nextLabel} disabled={!settings} onClick={() => goTo(step(view, date, 1, settings!))}>
+              <Icon name="chevronRight" />
+            </button>
+          </div>
+          <div className="title-block">
+            <h1>{range ? viewTitle(view, date, range) : ""}</h1>
+          </div>
           {settings && (
-            <MiniMonth
-              date={date}
-              weekStart={settings.weekStart}
-              today={now}
-              onPick={(d) => {
-                setMenuOpen(false);
-                goTo(d);
-              }}
-            />
+            <div className="views" role="group" aria-label={t("nav.views")}>
+              {VIEWS.map((v) => (
+                <button key={v} type="button" aria-pressed={v === view} title={t("nav.viewKey", { key: VIEW_KEY_OF[v].toUpperCase() })} onClick={() => goTo(date, v)}>
+                  {viewName(v, settings)}
+                </button>
+              ))}
+            </div>
           )}
-          <CalendarList
-            calendars={calendarList}
-            onToggle={toggleCalendar}
-            onMove={moveCalendar}
-            onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
-            onNew={() => setCalendarDialog({ kind: "new" })}
-          />
-          <TaskList tasks={allTasks} onToggle={toggleTask} onOpen={openTask} onNew={() => setTaskDialog({ kind: "new", dueDate: null })} />
-          <BookingList
-            pages={bookingPages}
-            bookings={bookings}
-            onOpen={(page) => setBookingDialog({ kind: "edit", page })}
-            onNew={() => setBookingDialog({ kind: "new" })}
-            onDecide={decideBooking}
-          />
-        </aside>
-        <main>
+          <div className="top-tools">
+            <SearchBox calendars={calendars} onPick={showFound} />
+            <button type="button" className="icon" aria-label={t("nav.settings")} title={t("nav.settings")} onClick={() => setSettingsOpen(true)} disabled={!settings}>
+              <Icon name="settings" />
+            </button>
+          </div>
+        </header>
+        {offline && (
+          <p className="offline" role="status">
+            <Icon name="wifiOff" />
+            {t("offline.notice")}
+          </p>
+        )}
+        <main className="sheet">
           {settings && range && (view === "day" || view === "week" || view === "custom") && (
             <WeekView
               key={view}
@@ -581,11 +527,10 @@ export function App({ boot }: { boot: Boot }) {
             <YearView year={yearOf(date)} settings={settings} now={now} occurrences={shown} onOpenDay={openDay} />
           )}
           {range && view === "agenda" && (
-            <AgendaView start={range.start} end={range.end} occurrences={shown} calendars={calendars} onOpen={open} taskProps={taskProps} />
+            <AgendaView start={range.start} end={range.end} now={now} occurrences={shown} calendars={calendars} onOpen={open} taskProps={taskProps} />
           )}
         </main>
       </div>
-      <ReminderAlerts alerts={alerts} onOpen={openReminded} onDismiss={(alert) => setAlerts((shown) => shown.filter((a) => a.tag !== alert.tag))} />
       <p id="event-keys-help" hidden>
         {t("event.keysHelp")}
       </p>
@@ -598,6 +543,9 @@ export function App({ boot }: { boot: Boot }) {
             saveTheme(next);
             setTheme(next);
           }}
+          timeZone={timeZone}
+          zones={zones}
+          onTimeZone={changeTimeZone}
           onSave={saveSettings}
           onClose={() => setSettingsOpen(false)}
         />
@@ -629,19 +577,6 @@ export function App({ boot }: { boot: Boot }) {
           onSave={saveCalendar}
           onDelete={calendarDialog.kind === "edit" ? deleteCalendar : undefined}
           onClose={() => setCalendarDialog(null)}
-        />
-      )}
-      {bookingDialog && (
-        <BookingPageDialog
-          key={bookingDialog.kind === "edit" ? bookingDialog.page.id : "new"}
-          target={bookingDialog}
-          calendars={calendarList}
-          zones={zones}
-          timeZone={timeZone}
-          onSave={saveBookingPage}
-          onDelete={bookingDialog.kind === "edit" ? deleteBookingPage : undefined}
-          onResetLink={bookingDialog.kind === "edit" ? resetBookingLink : undefined}
-          onClose={() => setBookingDialog(null)}
         />
       )}
       {taskDialog && (

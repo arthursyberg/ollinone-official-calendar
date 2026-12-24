@@ -127,7 +127,7 @@ function minutesOf(hhmm: string): number {
 /**
  * The events that may take time in `range` among `calendarIds` and, with
  * `invitedSub`, that User's invitations they haven't declined, ready for
- * `busyBlocks`. Booking pages (`src/booking-pages.ts`) use it too.
+ * `busyBlocks`.
  */
 export async function eventRecords(
   db: NodePgDatabase,

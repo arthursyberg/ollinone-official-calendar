@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { passOnSharedCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
-import { pushDevices, sessions, users } from "./db/schema.ts";
+import { sessions, users } from "./db/schema.ts";
 import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
 
 /**
@@ -21,19 +21,12 @@ import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
 export interface Sessions {
   /**
    * Starts a session for a User who just signed in; returns the cookie
-   * value. `locale` (their browser's, null: unknown) becomes the User's for
-   * dates in pushes; an unknown one keeps what was there.
+   * value. `locale` (their browser's, null: unknown) becomes the User's;
+   * an unknown one keeps what was there.
    */
   create(tokens: HubTokens, locale?: string | null): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
-  /**
-   * Sign-out: ends every session of the cookie's User, in every browser
-   * (their next request needs sign-in, and with no session left no more
-   * pushes go to their devices). Answers this session's latest ID token,
-   * for the Hub's end-session; null for no or an unknown session.
-   */
-  endEverywhere(cookie: string | undefined): Promise<string | null>;
   /**
    * Erases the User (User Deletion), in one transaction: their People record,
    * every session, settings, tasks, and their unshared calendars with all
@@ -57,19 +50,8 @@ export interface User {
   timeZone: string;
 }
 
-/**
- * `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`).
- * `erasing` runs inside `eraseUser`'s transaction once shared calendars
- * have passed on, before the rest goes (e.g. to email the outside guests
- * of the events about to be deleted).
- */
-export function createSessions(
-  db: NodePgDatabase,
-  clock: Clock,
-  hub: HubSignIn,
-  defaultTimeZone: string,
-  erasing?: (tx: NodePgDatabase, sub: string) => Promise<void>,
-): Sessions {
+/** `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`). */
+export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn, defaultTimeZone: string): Sessions {
   return {
     async create(tokens, locale = null) {
       const now = clock.now();
@@ -127,8 +109,6 @@ export function createSessions(
         const renewal = await hub.renew(locked.refreshToken);
         if (renewal.outcome === "refused") {
           await tx.delete(sessions).where(eq(sessions.id, id));
-          // The Hub no longer accepts the User: no more pushes to their devices.
-          await tx.delete(pushDevices).where(eq(pushDevices.sub, locked.sub));
           return { status: "sign-in-required" };
         }
         if (renewal.outcome === "unavailable") return { status: "hub-unavailable" };
@@ -145,18 +125,9 @@ export function createSessions(
       });
     },
 
-    async endEverywhere(cookie) {
-      if (!cookie) return null;
-      const [ended] = await db.delete(sessions).where(eq(sessions.id, sessionId(cookie))).returning({ sub: sessions.sub, idToken: sessions.idToken });
-      if (!ended) return null;
-      await db.delete(sessions).where(eq(sessions.sub, ended.sub));
-      return ended.idToken;
-    },
-
     async eraseUser(sub) {
       await db.transaction(async (tx) => {
         await passOnSharedCalendars(tx, sub);
-        await erasing?.(tx, sub);
         // Sessions, settings, preferences, shares with them and their
         // remaining (unshared) calendars with all events go with the User
         // (ON DELETE CASCADE); events they made elsewhere lose `created_by`.
