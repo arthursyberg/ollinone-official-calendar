@@ -19,9 +19,6 @@ import { sessionId, type Sessions, type User } from "./sessions.ts";
  *   see changed (or stopped being visible to them); null means "anything".
  *   It carries no details: the browser fetches what it may see through the
  *   API, which decides access as always.
- * - `reminder` (data: the notification, `{ type: "reminder", title, body,
- *   url, tag, eventId, occurrence?, start, minutes }`): a reminder came due
- *   (`src/notifications.ts`), for an in-page alert.
  *
  * Only changes the User may see are sent: an event change reaches viewers
  * only when it changes what a viewer sees, and free/busy members only when
@@ -56,7 +53,7 @@ interface Subscriber {
   sub: string;
   session: string;
   ready: boolean;
-  send(event: "ready" | "change" | "reminder", data: unknown): void;
+  send(event: "ready" | "change", data: unknown): void;
   close(): void;
 }
 
@@ -95,7 +92,6 @@ export function createLive(deps: LiveDeps): Live {
       fresh.on("error", (error) => lost(fresh!, error));
       await fresh.query("LISTEN calendar_changes");
       await fresh.query("LISTEN calendar_sessions");
-      await fresh.query("LISTEN calendar_alerts");
     } catch (error) {
       connecting = false;
       fresh?.release(error as Error);
@@ -137,16 +133,6 @@ export function createLive(deps: LiveDeps): Live {
   async function onNotification(message: pg.Notification) {
     if (message.channel === "calendar_sessions") {
       for (const s of subscribers) if (s.session === message.payload) s.close();
-      return;
-    }
-    if (message.channel === "calendar_alerts" && message.payload) {
-      // A reminder for one User, from the notification worker (src/notifications.ts).
-      try {
-        const { sub, alert } = JSON.parse(message.payload) as { sub: string; alert: unknown };
-        for (const s of subscribers) if (s.ready && s.sub === sub) s.send("reminder", alert);
-      } catch (error) {
-        deps.log(`live updates: couldn't pass on an alert: ${(error as Error).message}`);
-      }
       return;
     }
     if (message.channel !== "calendar_changes" || !message.payload) return;

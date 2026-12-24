@@ -1,11 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { api, ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type EventKind, type GuestPermissions, type ShowAs, type Visibility } from "./api.ts";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
+import { ApiError, personName, type CalendarEvent, type CalendarInfo, type EventInput, type EventKind, type GuestPermissions, type ShowAs, type Visibility } from "./api.ts";
 import { FindTimeDialog } from "./FindTimeDialog.tsx";
 import { GuestsSection } from "./GuestsSection.tsx";
 import { addDaysToIso, fromLocalInput, timeZones, toLocalInput } from "./dates.ts";
 import { t } from "./i18n.ts";
 import { repeatFromRule, ruleFromRepeat } from "./recurrence.ts";
-import { EventReminderFields } from "./Reminders.tsx";
+import { Icon } from "./Icon.tsx";
 import { RepeatFields } from "./RepeatFields.tsx";
 
 /**
@@ -22,8 +22,7 @@ interface Props {
   calendars: CalendarInfo[];
   /**
    * Saves the fields; rejects with an ApiError to keep the dialog open.
-   * Resolves with the saved event's id (a split series: the new one), where
-   * the dialog then saves the User's reminders if they changed them.
+   * Resolves with the saved event's id (a split series: the new one).
    */
   onSave(fields: EventInput): Promise<string | void>;
   onDelete?(): Promise<void>;
@@ -71,15 +70,11 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const [visibility, setVisibility] = useState<Visibility>(initial?.visibility ?? "default");
   const [kind, setKind] = useState<EventKind>(initial?.kind ?? "event");
   const [declineMessage, setDeclineMessage] = useState(initial?.declineMessage ?? "");
-  const [silenceNotifications, setSilenceNotifications] = useState(initial?.silenceNotifications ?? false);
   const [repeat, setRepeat] = useState(() => repeatFromRule(initial?.rrule ?? draft?.rrule ?? null, start.slice(0, 10)));
   // An untouched rule is sent back as it came, so an edit doesn't rewrite it.
   const [repeatTouched, setRepeatTouched] = useState(false);
-  // The User's own reminders: undefined while untouched, null for the calendar's defaults.
-  const [reminders, setReminders] = useState<number[] | null | undefined>(undefined);
   /** Usernames to invite when a new event is saved. */
   const [pendingGuests, setPendingGuests] = useState<string[]>(draft?.guests ?? []);
-  const [pendingEmails, setPendingEmails] = useState<string[]>(draft?.emailGuests ?? []);
   const [permissions, setPermissions] = useState<GuestPermissions>(initial?.guestPermissions ?? { seeGuests: true, invite: true, modify: false });
   /** Find a time, open over these usernames. */
   const [finding, setFinding] = useState<string[] | null>(null);
@@ -121,7 +116,7 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
     setError(null);
     try {
       const rrule = repeatTouched || !initial ? ruleFromRepeat(repeat, start.slice(0, 10)) : initial.rrule;
-      const saved = await onSave({
+      await onSave({
         title,
         ...when,
         ...(calendarId && !guestMode ? { calendarId } : {}),
@@ -130,11 +125,10 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
         showAs: meeting ? showAs : "busy",
         visibility,
         rrule,
-        ...(canChooseKind ? { kind, declineMessage, silenceNotifications } : {}),
+        ...(canChooseKind ? { kind, declineMessage } : {}),
         ...(guestMode || !meeting ? {} : { guestPermissions: permissions }),
-        ...(initial || !meeting ? {} : { guests: pendingGuests, emailGuests: pendingEmails }),
+        ...(initial || !meeting ? {} : { guests: pendingGuests }),
       });
-      if (saved && reminders !== undefined) await api.setEventReminders(saved, reminders).catch(() => {});
     } catch (err) {
       setError(err instanceof ApiError && err.code === "invalid_event" ? t("eventDialog.invalid") : t("dialog.saveFailed"));
     } finally {
@@ -179,162 +173,229 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
   const dateOf = (value: string) => value.slice(0, 10);
   const withDate = (value: string, date: string) => `${date}${value.slice(10) || "T09:00"}`;
 
+  const calendarColor = calendars.find((c) => c.id === calendarId)?.color ?? "#c4553b";
+  const zonesDiffer = startZone !== timeZone || endZone !== timeZone;
+
   return (
-    <dialog ref={dialog} className="event-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
+    <dialog ref={dialog} className="event-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose} style={{ "--c": calendarColor } as CSSProperties}>
       <form onSubmit={submit}>
-        <h2 id={titleId}>{target.kind === "new" ? t("eventDialog.new") : t("eventDialog.edit")}</h2>
+        <h2 id={titleId} className="dialog-eyebrow">
+          <span className="swatch" aria-hidden />
+          {target.kind === "new" ? t("eventDialog.new") : t("eventDialog.edit")}
+        </h2>
         <label>
-          {t("dialog.title")}
-          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder={t("event.noTitle")} />
+          <span className="visually-hidden">{t("dialog.title")}</span>
+          <input
+            className="title-input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={1000}
+            autoFocus
+            placeholder={t("eventDialog.addTitle")}
+          />
         </label>
         {canChooseKind && (
-          <label>
-            {t("eventDialog.kind")}
-            <select value={kind} onChange={(e) => setKind(e.target.value as EventKind)}>
-              <option value="event">{t("kind.event")}</option>
-              <option value="outOfOffice">{t("kind.outOfOffice")}</option>
-              <option value="focusTime">{t("kind.focusTime")}</option>
-            </select>
-          </label>
-        )}
-        {effectiveKind === "outOfOffice" && (
-          <label>
-            {t("eventDialog.declineMessage")}
-            <textarea value={declineMessage} onChange={(e) => setDeclineMessage(e.target.value)} maxLength={2000} rows={2} aria-describedby={`${titleId}-decline`} />
-            <span id={`${titleId}-decline`} className="hint">
-              {t("eventDialog.declineHint")}
-            </span>
-          </label>
-        )}
-        {effectiveKind === "focusTime" && (
-          <label className="check">
-            <input type="checkbox" checked={silenceNotifications} onChange={(e) => setSilenceNotifications(e.target.checked)} />
-            {t("eventDialog.silenceNotifications")}
-          </label>
-        )}
-        <label className="check">
-          <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
-          {t("eventDialog.allDay")}
-        </label>
-        {allDay ? (
-          <div className="row">
-            <label>
-              {t("eventDialog.start")}
-              <input type="date" value={dateOf(start)} onChange={(e) => setStart(withDate(start, e.target.value))} required />
-            </label>
-            <label>
-              {t("eventDialog.end")}
-              <input type="date" value={dateOf(end)} onChange={(e) => setEnd(withDate(end, e.target.value))} required />
-            </label>
-          </div>
-        ) : (
-          <>
-            <div className="row">
-              <label>
-                {t("eventDialog.start")}
-                <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
-              </label>
-              <div className="field">
-                <span aria-hidden>{t("eventDialog.timeZone")}</span>
-                <ZoneSelect label={t("eventDialog.timeZone")} zones={zones} value={startZone} onChange={(zone) => {
-                  // Moving the start's zone moves the end's along, unless the end has its own.
-                  if (endZone === startZone) setEndZone(zone);
-                  setStartZone(zone);
-                }} />
-              </div>
-            </div>
-            <div className="row">
-              <label>
-                {t("eventDialog.end")}
-                <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
-              </label>
-              <div className="field">
-                <span aria-hidden>{t("eventDialog.endTimeZone")}</span>
-                <ZoneSelect label={t("eventDialog.endTimeZone")} zones={zones} value={endZone} onChange={setEndZone} />
-              </div>
-            </div>
-          </>
-        )}
-        <RepeatFields
-          repeat={repeat}
-          start={start.slice(0, 10)}
-          onChange={(next) => {
-            setRepeat(next);
-            setRepeatTouched(true);
-          }}
-        />
-        {!guestMode && (
-          <label>
-            {t("eventDialog.calendar")}
-            <select value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>
-              {calendars.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <EventReminderFields eventId={initial?.id} calendarId={calendarId} onChange={setReminders} />
-        <label>
-          {t("eventDialog.location")}
-          <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={1000} />
-        </label>
-        <label>
-          {t("dialog.description")}
-          <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={20000} rows={4} />
-        </label>
-        <div className="row">
-          {meeting && (
-            <label>
-              {t("eventDialog.showAs")}
-              <select value={showAs} onChange={(e) => setShowAs(e.target.value as ShowAs)}>
-                <option value="busy">{t("eventDialog.busy")}</option>
-                <option value="free">{t("eventDialog.free")}</option>
-              </select>
-            </label>
-          )}
-          <label>
-            {t("eventDialog.visibility")}
-            <select value={visibility} onChange={(e) => setVisibility(e.target.value as Visibility)}>
-              <option value="default">{t("eventDialog.visibilityDefault")}</option>
-              <option value="public">{t("eventDialog.visibilityPublic")}</option>
-              <option value="private">{t("eventDialog.visibilityPrivate")}</option>
-            </select>
-          </label>
-        </div>
-        {meeting && (
-          <GuestsSection
-            event={initial}
-            pending={pendingGuests}
-            onPendingChange={setPendingGuests}
-            pendingEmails={pendingEmails}
-            onPendingEmailsChange={setPendingEmails}
-            canInvite={!guestMode || permissions.invite}
-            manage={!guestMode}
-            onEventMoved={onEventMoved}
-            onFindTime={allDay ? undefined : setFinding}
-          />
-        )}
-        {!guestMode && meeting && (
-          <fieldset className="guest-permissions">
-            <legend>{t("guests.permissions")}</legend>
+          <div className="kinds" role="radiogroup" aria-label={t("eventDialog.kind")}>
             {(
               [
-                ["modify", t("guests.canModify")],
-                ["invite", t("guests.canInvite")],
-                ["seeGuests", t("guests.canSeeGuests")],
+                ["event", "calendar"],
+                ["outOfOffice", "plane"],
+                ["focusTime", "focus"],
               ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="check">
-                <input type="checkbox" checked={permissions[key]} onChange={(e) => setPermissions({ ...permissions, [key]: e.target.checked })} />
-                {label}
+            ).map(([value, icon]) => (
+              <label key={value}>
+                <input type="radio" name="kind" value={value} checked={kind === value} onChange={() => setKind(value)} />
+                <Icon name={icon} size={15} />
+                {t(`kind.${value}`)}
               </label>
             ))}
-          </fieldset>
+          </div>
         )}
-        {initial?.invitation && <p className="hint">{t("invitation.organizer", { name: personName(initial.organizer) })}</p>}
-        {initial && initial.createdBy?.sub !== me && <p className="hint">{t("dialog.createdBy", { name: personName(initial.createdBy) })}</p>}
+
+        <div className="field-row">
+          <Icon name="clock" />
+          <div className="field-body">
+            {allDay ? (
+              <div className="time-grid">
+                <label>
+                  {t("eventDialog.start")}
+                  <input type="date" value={dateOf(start)} onChange={(e) => setStart(withDate(start, e.target.value))} required />
+                </label>
+                <label>
+                  {t("eventDialog.end")}
+                  <input type="date" value={dateOf(end)} onChange={(e) => setEnd(withDate(end, e.target.value))} required />
+                </label>
+              </div>
+            ) : (
+              <div className="time-grid">
+                <label>
+                  {t("eventDialog.start")}
+                  <input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} required />
+                </label>
+                <label>
+                  {t("eventDialog.end")}
+                  <input type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} required />
+                </label>
+              </div>
+            )}
+            <div className="toggles">
+              <label className="check">
+                <input type="checkbox" checked={allDay} onChange={(e) => setAllDay(e.target.checked)} />
+                {t("eventDialog.allDay")}
+              </label>
+              {!allDay && zonesDiffer && (
+                <span className="hint">
+                  <Icon name="globe" size={14} /> {startZone.replace(/_/g, " ")}
+                  {endZone !== startZone ? ` → ${endZone.replace(/_/g, " ")}` : ""}
+                </span>
+              )}
+            </div>
+            <RepeatFields
+              repeat={repeat}
+              start={start.slice(0, 10)}
+              onChange={(next) => {
+                setRepeat(next);
+                setRepeatTouched(true);
+              }}
+            />
+          </div>
+        </div>
+
+        {!guestMode && (
+          <div className="field-row">
+            <Icon name="calendar" />
+            <div className="field-body">
+              <select aria-label={t("eventDialog.calendar")} value={calendarId} onChange={(e) => setCalendarId(e.target.value)}>
+                {calendars.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        <div className="field-row">
+          <Icon name="pin" />
+          <div className="field-body">
+            <label>
+              <span className="visually-hidden">{t("eventDialog.location")}</span>
+              <input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={1000} placeholder={t("eventDialog.addLocation")} />
+            </label>
+          </div>
+        </div>
+
+        {effectiveKind === "outOfOffice" && (
+          <div className="field-row">
+            <Icon name="plane" />
+            <div className="field-body">
+              <label>
+                {t("eventDialog.declineMessage")}
+                <textarea value={declineMessage} onChange={(e) => setDeclineMessage(e.target.value)} maxLength={2000} rows={2} aria-describedby={`${titleId}-decline`} />
+              </label>
+              <span id={`${titleId}-decline`} className="hint">
+                {t("eventDialog.declineHint")}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {meeting && (
+          <div className="field-row">
+            <Icon name="people" />
+            <div className="field-body">
+              <GuestsSection
+                event={initial}
+                pending={pendingGuests}
+                onPendingChange={setPendingGuests}
+                canInvite={!guestMode || permissions.invite}
+                manage={!guestMode}
+                onEventMoved={onEventMoved}
+                onFindTime={allDay ? undefined : setFinding}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="field-row">
+          <Icon name="notes" />
+          <div className="field-body">
+            <label>
+              <span className="visually-hidden">{t("dialog.description")}</span>
+              <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={20000} rows={3} placeholder={t("eventDialog.addNotes")} />
+            </label>
+          </div>
+        </div>
+
+        <details className="more-fields" open={zonesDiffer || undefined}>
+          <summary>
+            <Icon name="chevronDown" size={16} />
+            {t("eventDialog.moreOptions")}
+          </summary>
+          <div className="field-body">
+            {!allDay && (
+              <div className="row">
+                <div className="field">
+                  <span aria-hidden>{t("eventDialog.timeZone")}</span>
+                  <ZoneSelect
+                    label={t("eventDialog.timeZone")}
+                    zones={zones}
+                    value={startZone}
+                    onChange={(zone) => {
+                      // Moving the start's zone moves the end's along, unless the end has its own.
+                      if (endZone === startZone) setEndZone(zone);
+                      setStartZone(zone);
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <span aria-hidden>{t("eventDialog.endTimeZone")}</span>
+                  <ZoneSelect label={t("eventDialog.endTimeZone")} zones={zones} value={endZone} onChange={setEndZone} />
+                </div>
+              </div>
+            )}
+            <div className="row">
+              {meeting && (
+                <label>
+                  {t("eventDialog.showAs")}
+                  <select value={showAs} onChange={(e) => setShowAs(e.target.value as ShowAs)}>
+                    <option value="busy">{t("eventDialog.busy")}</option>
+                    <option value="free">{t("eventDialog.free")}</option>
+                  </select>
+                </label>
+              )}
+              <label>
+                {t("eventDialog.visibility")}
+                <select value={visibility} onChange={(e) => setVisibility(e.target.value as Visibility)}>
+                  <option value="default">{t("eventDialog.visibilityDefault")}</option>
+                  <option value="public">{t("eventDialog.visibilityPublic")}</option>
+                  <option value="private">{t("eventDialog.visibilityPrivate")}</option>
+                </select>
+              </label>
+            </div>
+            {!guestMode && meeting && (
+              <fieldset className="guest-permissions">
+                <legend>{t("guests.permissions")}</legend>
+                {(
+                  [
+                    ["modify", t("guests.canModify")],
+                    ["invite", t("guests.canInvite")],
+                    ["seeGuests", t("guests.canSeeGuests")],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key} className="check">
+                    <input type="checkbox" checked={permissions[key]} onChange={(e) => setPermissions({ ...permissions, [key]: e.target.checked })} />
+                    {label}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </div>
+        </details>
+
+        {initial?.invitation && <p className="meta">{t("invitation.organizer", { name: personName(initial.organizer) })}</p>}
+        {initial && initial.createdBy?.sub !== me && <p className="meta">{t("dialog.createdBy", { name: personName(initial.createdBy) })}</p>}
         {error && (
           <p className="error" role="alert">
             {error}
@@ -343,11 +404,13 @@ export function EventDialog({ target, timeZone, calendars, onSave, onDelete, onD
         <div className="actions">
           {onDelete && (
             <button type="button" className="danger" onClick={remove} disabled={busy}>
+              <Icon name="trash" size={16} />
               {t("dialog.delete")}
             </button>
           )}
           {onDuplicate && (
-            <button type="button" onClick={duplicate} disabled={busy}>
+            <button type="button" className="ghost" onClick={duplicate} disabled={busy}>
+              <Icon name="copy" size={16} />
               {t("eventDialog.duplicate")}
             </button>
           )}

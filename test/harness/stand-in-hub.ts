@@ -51,6 +51,11 @@ export interface StandInHub {
   /** Restricts the User out of every App: sign-in refused, refresh `invalid_grant`, tokens kept. */
   restrict(sub: string): void;
   unrestrict(sub: string): void;
+  /**
+   * The User signs out of the Hub: their Hub session ends and every App's
+   * tokens for them go, so an App's next renewal gets `invalid_grant`.
+   */
+  signOut(sub: string): void;
   /** Deletes the User, which deletes all their tokens at once. (The Notice comes later.) */
   deleteUser(sub: string): void;
   /**
@@ -69,6 +74,8 @@ export interface StandInHub {
   refreshDelayMs: number;
   /** While true, the discovery document answers 503 (the Hub is down or still starting). */
   discoveryDown: boolean;
+  /** For the local demo: a browser not signed in to the Hub goes through as this User, with no form. */
+  signInAs?: string;
 
   /** What Apps sent to the authorization endpoint, oldest first. */
   authorizeRequests: URLSearchParams[];
@@ -168,6 +175,8 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
   const codes = new Map<string, Code>();
   const refreshTokens = new Map<string, RefreshToken>();
   const accessTokens = new Map<string, AccessToken>();
+  /** Users who signed out of the Hub since their Hub session cookie was set. */
+  const signedOutOfHub = new Set<string>();
   let nextSub = 42;
   let refreshFailure: "server_error" | "no_answer" | null = null;
 
@@ -209,6 +218,10 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     },
     unrestrict(sub) {
       users.get(sub)!.restricted = false;
+    },
+    signOut(sub) {
+      signedOutOfHub.add(sub);
+      deleteTokens((t) => t.sub === sub);
     },
     deleteUser(sub) {
       users.delete(sub);
@@ -409,8 +422,11 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
   // Hub goes straight through; otherwise it shows a form.
   publicFace.get("/app-sign-in", (c) => {
     const id = c.req.query("request") ?? "";
-    const signedIn = users.get(getCookie(c, HUB_SESSION_COOKIE) ?? "");
+    const cookie = getCookie(c, HUB_SESSION_COOKIE) ?? "";
+    const signedIn = signedOutOfHub.has(cookie) ? undefined : users.get(cookie);
     if (signedIn) return approve(c, id, signedIn);
+    const preset = hub.signInAs && [...users.values()].find((u) => u.username === hub.signInAs);
+    if (preset) return approve(c, id, preset);
     return c.html(html`<!doctype html>
       <title>Sign in to your Hub</title>
       <form method="post" action="/app-sign-in?request=${id}">
@@ -424,6 +440,7 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     const username = (await c.req.parseBody()).username;
     const user = [...users.values()].find((u) => u.username === username);
     if (!user) return c.text("unknown user", 401);
+    signedOutOfHub.delete(user.sub);
     setCookie(c, HUB_SESSION_COOKIE, user.sub, { path: "/", httpOnly: true, sameSite: "Lax" });
     return approve(c, id, user);
   });

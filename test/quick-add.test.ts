@@ -113,6 +113,10 @@ test("times: am/pm, 24-hour, words and ranges; an hour unless said otherwise", a
     ["Dinner tonight", { title: "Dinner", start: "2026-06-15T19:00:00.000Z" }],
     ["Dinner tonight at 8", { title: "Dinner", start: "2026-06-15T20:00:00.000Z" }],
     ["Run tomorrow morning", { title: "Run", start: "2026-06-16T09:00:00.000Z" }],
+    // "night" before a date is part of the name; after one, or after "at", it's 19:00.
+    ["Movie night Fri 8pm", { title: "Movie night", start: "2026-06-19T20:00:00.000Z" }],
+    ["Party Sat night", { title: "Party", start: "2026-06-20T19:00:00.000Z" }],
+    ["Walk the dog tomorrow at night", { title: "Walk the dog", start: "2026-06-16T19:00:00.000Z" }],
     // A time alone: today if still ahead (it is 09:00), else tomorrow.
     ["Standup 9:30am", { title: "Standup", start: "2026-06-15T09:30:00.000Z" }],
     ["Standup 8am", { title: "Standup", start: "2026-06-16T08:00:00.000Z" }],

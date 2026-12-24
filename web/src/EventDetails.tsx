@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { api, personName, responseName, type CalendarEvent, type CalendarInfo, type GuestResponse } from "./api.ts";
 import { addDaysToIso, currentTimeZone, formatDate, formatIsoDate, formatTime, fromLocalInput, toLocalInput } from "./dates.ts";
 import { describeProposal, GuestsSection } from "./GuestsSection.tsx";
+import { Icon } from "./Icon.tsx";
 import { t } from "./i18n.ts";
 import { describeRule } from "./recurrence.ts";
-import { SavedReminders } from "./Reminders.tsx";
 import { useAction } from "./useAction.ts";
 
 const LONG: Intl.DateTimeFormatOptions = { weekday: "long", day: "numeric", month: "long" };
@@ -59,17 +59,46 @@ export function EventDetails({ event, calendar, onClose, onChanged, me }: Props)
     }, t("invitation.withdrawFailed"));
 
   return (
-    <dialog ref={dialog} className="event-dialog event-details" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
-      <h2 id={titleId}>{event.title || t("event.noTitle")}</h2>
-      <p>
+    <dialog
+      ref={dialog}
+      className="event-details"
+      aria-labelledby={titleId}
+      onCancel={onClose}
+      onClose={onClose}
+      style={{ "--c": calendar?.color ?? "#c4553b" } as CSSProperties}
+    >
+      <div className="dialog-body">
+      <button type="button" className="icon dialog-close" aria-label={t("dialog.close")} onClick={onClose} autoFocus>
+        <Icon name="close" />
+      </button>
+      <div className="details-title">
+        <span className="swatch" aria-hidden />
+        <h2 id={titleId}>{event.title || t("event.noTitle")}</h2>
+      </div>
+      <p className="details-line">
+        <Icon name="clock" />
         {event.allDay
           ? t("eventDetails.allDay", { dates: event.end > addDaysToIso(event.start, 1) ? t("event.range", { start: formatIsoDate(event.start, LONG), end: formatIsoDate(addDaysToIso(event.end, -1), LONG) }) : formatIsoDate(event.start, LONG) })
           : t("eventDetails.timed", { date: formatDate(start, LONG), start: formatTime(start), end: formatTime(end) })}
       </p>
-      {event.rrule && <p>{describeRule(event.rrule, event.start.slice(0, 10))}</p>}
-      {event.location && <p>{event.location}</p>}
-      {event.description && <p className="description">{event.description}</p>}
-      <SavedReminders eventId={event.id} />
+      {event.rrule && (
+        <p className="details-line">
+          <Icon name="repeat" />
+          {describeRule(event.rrule, event.start.slice(0, 10))}
+        </p>
+      )}
+      {event.location && (
+        <p className="details-line">
+          <Icon name="pin" />
+          {event.location}
+        </p>
+      )}
+      {event.description && (
+        <p className="details-line description">
+          <Icon name="notes" />
+          <span>{event.description}</span>
+        </p>
+      )}
       {invitation && (
         <>
           <p className="hint">{t("invitation.organizer", { name: personName(event.organizer) })}</p>
@@ -119,9 +148,9 @@ export function EventDetails({ event, calendar, onClose, onChanged, me }: Props)
       {(event.guests.length > 0 || (invitation && event.guestPermissions.invite)) && (
         <GuestsSection event={event} canInvite={Boolean(invitation) && event.guestPermissions.invite} manage={false} />
       )}
-      <p className="hint">{t("dialog.createdBy", { name: personName(event.createdBy) })}</p>
+      <p className="meta">{t("dialog.createdBy", { name: personName(event.createdBy) })}</p>
       {calendar && !invitation && (
-        <p className="hint">
+        <p className="meta">
           {t("eventDetails.calendar", { calendar: calendar.name, owner: personName(calendar.owner), showAs: event.showAs === "free" ? t("eventDialog.free") : t("eventDialog.busy") })}
         </p>
       )}
@@ -130,11 +159,6 @@ export function EventDetails({ event, calendar, onClose, onChanged, me }: Props)
           {error}
         </p>
       )}
-      <div className="actions">
-        <span className="spacer" />
-        <button type="button" onClick={onClose} autoFocus>
-          {t("dialog.close")}
-        </button>
       </div>
     </dialog>
   );

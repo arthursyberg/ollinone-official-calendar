@@ -94,10 +94,14 @@ test("the week shows times in the User's zone, not the browser's, and follows a 
 
   await eventBlock("Stand-up").waitFor();
   expect((await boxOf(eventBlock("Stand-up"))).y).toBeCloseTo(await yAt("2026-06-16", "10:00"), -1);
-  expect(await page.getByLabel("Time zone", { exact: true }).inputValue()).toBe(USER_ZONE);
+  // The zone lives in Settings, and applies as soon as it's picked.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  expect(await settings.getByLabel("Time zone", { exact: true }).inputValue()).toBe(USER_ZONE);
 
   // In Tokyo (UTC+9) it is 23:00 the same day.
-  await page.getByLabel("Time zone", { exact: true }).selectOption("Asia/Tokyo");
+  await settings.getByLabel("Time zone", { exact: true }).selectOption("Asia/Tokyo");
+  await settings.getByRole("button", { name: "Cancel" }).click();
 
   await expect
     .poll(async () => (await boxOf(eventBlock("Stand-up"))).y - (await yAt("2026-06-16", "23:00")))
@@ -192,6 +196,8 @@ test("the dialog writes start and end in their own zones", async () => {
   await page.mouse.click((await boxOf(day("2026-06-16"))).x + 20, await yAt("2026-06-16", "09:00"));
   const dialog = page.getByRole("dialog", { name: "New event" });
   await dialog.waitFor();
+  // Zones sit under "More options".
+  await dialog.getByText("More options").click();
   expect(await dialog.getByLabel("Time zone", { exact: true }).inputValue()).toBe(USER_ZONE);
 
   await dialog.getByLabel("Title").fill("Flight to London");
