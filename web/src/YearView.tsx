@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { Occurrence, ViewSettings } from "./api.ts";
 import { datesOf } from "./all-day.ts";
-import { addDaysToIso, dateOn, formatDate, formatYear } from "./dates.ts";
+import { addDaysToIso, dateOn, formatDate, formatYear, yearOf } from "./dates.ts";
 import { MonthTable } from "./MonthTable.tsx";
 
 interface Props {
@@ -31,7 +31,12 @@ export function YearView({ year, settings, now, occurrences, onOpenDay }: Props)
       {Array.from({ length: 12 }, (_, m) => {
         const month = dateOn(year, m, 1);
         return (
-          <section key={m} className="year-month" aria-labelledby={`year-month-${m}`}>
+          <section
+            key={m}
+            className="year-month"
+            aria-labelledby={`year-month-${m}`}
+            data-current={yearOf(now) === year && now.getTime() >= month.getTime() && now.getTime() < dateOn(year, m + 1, 1).getTime() ? "" : undefined}
+          >
             <h2 id={`year-month-${m}`}>{formatDate(month, { month: "long" })}</h2>
             <MonthTable month={month} weekStart={settings.weekStart} today={now} counts={counts} dataDates onPick={onOpenDay} />
           </section>

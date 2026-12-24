@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CALENDAR_COLORS, type CalendarInfo, type CalendarInput } from "./api.ts";
-import { SavedReminders } from "./Reminders.tsx";
+import { ColorPicker } from "./ColorPicker.tsx";
 import { t } from "./i18n.ts";
 import { SharingSection } from "./SharingSection.tsx";
 
@@ -79,21 +79,7 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
           {t("calendarDialog.name")}
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoFocus required />
         </label>
-        <fieldset className="colors">
-          <legend>{t("calendarDialog.color")}</legend>
-          {CALENDAR_COLORS.map((c) => (
-            <input
-              key={c}
-              type="radio"
-              name="color"
-              value={c}
-              aria-label={t("color.name", { color: c })}
-              checked={color === c}
-              onChange={() => setColor(c)}
-              style={{ background: c }}
-            />
-          ))}
-        </fieldset>
+        <ColorPicker legend={t("calendarDialog.color")} value={color} onChange={setColor} />
         <label>
           {t("dialog.description")}
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={5000} rows={3} />
@@ -109,7 +95,6 @@ export function CalendarDialog({ target, onSave, onDelete, onClose }: Props) {
             {t("calendarDialog.default")}
           </label>
         )}
-        {initial && <SavedReminders calendarId={initial.id} label={t("reminders.defaults")} />}
         {initial?.isDefault && <p className="hint">{t("calendarDialog.defaultHint")}</p>}
         {error && (
           <p className="error" role="alert">

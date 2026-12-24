@@ -22,9 +22,7 @@ import { DAY_MS, startOfDateIn } from "./time.ts";
  *   only a bounded series, looked at up to `HORIZON_MS` ahead): declining
  *   the series for an absence covering some occurrences would decline the
  *   ones the User can attend too.
- * - Focus time with `silenceNotifications`: the notification worker holds
- *   back the User's pushes while it lasts (`focusSilences`); in-page alerts
- *   still show.
+ * - Focus time: a busy block of the User's own, shown in its own style.
  */
 export const EVENT_KINDS = ["event", "outOfOffice", "focusTime"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
@@ -139,11 +137,4 @@ export async function declineInvitationsWhileAway(db: NodePgDatabase, sub: strin
     .from(eventGuests)
     .where(and(eq(eventGuests.sub, sub), eq(eventGuests.response, "needsAction")));
   for (const { eventId } of waiting) await declineWhileAway(db, eventId, [sub]);
-}
-
-/** Whether the User is in focus time that silences notifications at `at`. */
-export async function focusSilences(db: NodePgDatabase, sub: string, at: Date): Promise<boolean> {
-  const focus = await ownEventsOf(db, sub, "focusTime", at.getTime(), at.getTime() + 1, eq(events.silenceNotifications, true));
-  if (focus.length === 0) return false;
-  return expandOccurrences(focus, { start: at, end: new Date(at.getTime() + 1), timeZone: await zoneOf(db, sub) }).length > 0;
 }

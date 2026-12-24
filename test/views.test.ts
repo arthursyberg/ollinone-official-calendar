@@ -134,7 +134,8 @@ test("each view shows the User's events, and the view is kept in the address", a
   await event("Retro").waitFor();
   expect(await event("Design review").count()).toBe(1);
   expect(await event("Offsite").count()).toBe(0); // more than 30 days ahead
-  expect(await main().getByRole("heading").allTextContents()).toEqual([
+  // Each day's heading is named with its full date (the big date shown is short).
+  expect(await main().getByRole("heading").evaluateAll((hs) => hs.map((h) => h.getAttribute("aria-label")))).toEqual([
     expect.stringMatching(/16 June/),
     expect.stringMatching(/23 June/),
   ]);

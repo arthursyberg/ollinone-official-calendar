@@ -105,51 +105,16 @@ test("recently viewed ranges stay readable offline", async () => {
   await expect.poll(() => eventTitles()).toEqual([]);
 });
 
-test("signing out wipes the offline copy", async () => {
+test("signing out of the Hub wipes the offline copy at the next API call", async () => {
   await seenOnline();
+  const refused = page.waitForResponse((res) => new URL(res.url()).pathname.startsWith("/api/") && res.status() === 401);
+  hub.signOut(anaSub);
+  calendar.clock.advance(PAST_ACCESS_TOKEN);
+  await refused;
 
-  // Back at the signed-out page, through the Hub's end-session endpoint.
-  await Promise.all([
-    page.waitForURL(`${calendar.config.appUrl}/`, { waitUntil: "load" }),
-    page.getByRole("button", { name: "Sign out" }).click(),
-  ]);
-  await signedOutPage();
-
-  expect(await savedCopies()).toEqual([]);
+  await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
   await goOffline();
   await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
-});
-
-test("an API answer fetched while sign-out is on its way is not kept", async () => {
-  await seenOnline();
-  const kept = (await savedCopies()).find((path) => path.startsWith("/api/occurrences"))!;
-  // Another tab of Calendar on this device.
-  const other = await context.newPage();
-  await other.goto(`${calendar.config.appUrl}/healthz`);
-  // Hold the sign-out on its way to Calendar: the session is still alive.
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let reachedCalendar!: () => void;
-  const signOutSent = new Promise<void>((resolve) => (reachedCalendar = resolve));
-  await context.route(`${calendar.config.appUrl}/auth/sign-out`, async (route) => {
-    reachedCalendar();
-    await released;
-    await route.fallback();
-  });
-
-  const signedOut = page.waitForURL(`${calendar.config.appUrl}/`, { waitUntil: "load" });
-  // Submitted from the page, so nothing waits for the held navigation.
-  await page.locator('form[action="/auth/sign-out"]').evaluate((form) => (form as unknown as { requestSubmit(): void }).requestSubmit());
-  await signOutSent;
-  // A refetch (the live stream reconnecting, say) starts after the wipe but
-  // before the session ends, and succeeds.
-  const status = await other.evaluate(async (path) => (await fetch(path)).status, kept);
-  expect(status).toBe(200);
-  release();
-  await signedOut;
-  await signedOutPage();
-
-  expect(await savedCopies()).toEqual([]);
 });
 
 test("a session the Hub ends wipes the offline copy at the next API call", async () => {
@@ -224,11 +189,6 @@ async function newEvent(title: string, start: string, end: string) {
 /** Every request to Calendar fails from now on, as without a connection. */
 async function goOffline() {
   await context.route(`${new URL(calendar.config.appUrl).origin}/**`, (route) => route.abort("internetdisconnected"));
-}
-
-/** Waits for the page shown after sign-out. */
-async function signedOutPage() {
-  await page.getByRole("heading", { name: "You're signed out of Calendar" }).waitFor();
 }
 
 /** The titles of the events shown in the view. */

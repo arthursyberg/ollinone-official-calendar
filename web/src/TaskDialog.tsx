@@ -55,12 +55,14 @@ export function TaskDialog({ target, onSave, onDelete, onClose }: Props) {
   }
 
   return (
-    <dialog ref={dialog} className="event-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
+    <dialog ref={dialog} className="calendar-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
-        <h2 id={titleId}>{target.kind === "new" ? t("taskDialog.new") : t("taskDialog.edit")}</h2>
+        <h2 id={titleId} className="dialog-eyebrow">
+          {target.kind === "new" ? t("taskDialog.new") : t("taskDialog.edit")}
+        </h2>
         <label>
-          {t("dialog.title")}
-          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder={t("event.noTitle")} />
+          <span className="visually-hidden">{t("dialog.title")}</span>
+          <input className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={1000} autoFocus placeholder={t("taskDialog.placeholder")} />
         </label>
         <div className="row">
           <label>

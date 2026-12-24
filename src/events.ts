@@ -24,11 +24,8 @@ import {
   type GuestRow,
   type Invitation,
 } from "./guests.ts";
-import type { BookingPages } from "./booking-pages.ts";
-import type { EmailGuest, OutsideGuests } from "./outside-guests.ts";
 import { expandOccurrences, isStartOf, type EventException, type Occurrence, type OccurrenceFields, type OccurrenceRange } from "./occurrences.ts";
 import { formatRule, parseRule } from "./recurrence.ts";
-import { copyReminders } from "./reminders.ts";
 import {
   cancelOccurrence,
   editOccurrence,
@@ -39,10 +36,8 @@ import {
   type Master,
   type Stored,
 } from "./series.ts";
-import { guestsToTell, type InvitationNotifier } from "./invitation-notifications.ts";
 import type { User } from "./sessions.ts";
 import { canonicalTimeZone, DAY_MS, parseDate, parseInstant } from "./time.ts";
-import { MAX_EMAIL_GUESTS, normalizeEmail } from "./outside-guests.ts";
 
 /**
  * Events: creating, reading, editing and deleting them, and the
@@ -101,8 +96,6 @@ export interface Event extends Master {
   guests: Guest[];
   /** Set when the User is a guest: their answer. */
   invitation?: Invitation;
-  /** Guests outside the Hub (by email), as the User may see them (see `OutsideGuests.listFor`). */
-  emailGuests: EmailGuest[];
 }
 
 /** One occurrence of a repeating event, and which occurrences an edit means. */
@@ -113,15 +106,13 @@ export interface OccurrenceTarget {
 
 /** A new event; without `calendarId` it goes to the User's default calendar. */
 export interface NewEvent
-  extends Omit<Event, "id" | "calendarId" | "createdBy" | "originalStart" | "exceptions" | "organizer" | "guestPermissions" | "guests" | "invitation" | "emailGuests"> {
+  extends Omit<Event, "id" | "calendarId" | "createdBy" | "originalStart" | "exceptions" | "organizer" | "guestPermissions" | "guests" | "invitation"> {
   /** A repeating event's exceptions (putting a deleted series back). */
   exceptions?: EventException[];
   calendarId?: string;
   guestPermissions?: Partial<GuestPermissions>;
   /** Usernames to invite (unanswered). */
   guests?: string[];
-  /** Email addresses of guests outside the Hub to invite (ignored when mail is off). */
-  emailGuests?: string[];
 }
 
 /** Changes to an event (see `Changes` in `src/series.ts`), and to what its guests may do. */
@@ -178,10 +169,6 @@ export function parseEventChanges(body: unknown): Parsed<EventChanges> {
     if (typeof b.declineMessage !== "string" || b.declineMessage.length > MAX.declineMessage) return { ok: false };
     changes.declineMessage = b.declineMessage;
   }
-  if (b.silenceNotifications !== undefined) {
-    if (typeof b.silenceNotifications !== "boolean") return { ok: false };
-    changes.silenceNotifications = b.silenceNotifications;
-  }
   if (b.rrule !== undefined) {
     const rule = b.rrule === null ? null : parseRule(b.rrule);
     if (b.rrule !== null && !rule) return { ok: false };
@@ -235,12 +222,9 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
   if (dates?.start !== allDay || dates?.end !== allDay || end <= start) return { ok: false };
   const guests = parseGuestNames((body as Record<string, unknown>).guests);
   if (!guests) return { ok: false };
-  const emailGuests = parseEmailGuests((body as Record<string, unknown>).emailGuests);
-  if (!emailGuests) return { ok: false };
-  // Out of office and focus time are the User's own: no guests (from the Hub
-  // or by email), always busy.
+  // Away and focus time are the User's own: no guests, always busy.
   const away = rest.kind !== undefined && rest.kind !== "event";
-  if (away && (guests.length > 0 || emailGuests.length > 0)) return { ok: false };
+  if (away && guests.length > 0) return { ok: false };
   return {
     ok: true,
     value: {
@@ -252,7 +236,6 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
       rrule: null,
       kind: "event",
       declineMessage: "",
-      silenceNotifications: false,
       ...rest,
       ...(away ? { showAs: "busy" as const } : {}),
       allDay,
@@ -262,7 +245,6 @@ export function parseNewEvent(body: unknown): Parsed<NewEvent> {
       endTimeZone,
       ...(calendarId === undefined ? {} : { calendarId }),
       ...(guests.length > 0 ? { guests } : {}),
-      ...(emailGuests.length > 0 ? { emailGuests } : {}),
     },
   };
 }
@@ -285,23 +267,6 @@ function parseGuestNames(value: unknown): string[] | null {
   return names;
 }
 
-/**
- * A new event's `emailGuests`: addresses, or outside guests as an event
- * lists them (`{ email }`, so a deleted event can be put back); null if
- * malformed.
- */
-function parseEmailGuests(value: unknown): string[] | null {
-  if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > MAX_EMAIL_GUESTS) return null;
-  const emails: string[] = [];
-  for (const item of value) {
-    const email = normalizeEmail(typeof item === "string" ? item : (item as { email?: unknown } | null)?.email);
-    if (!email) return null;
-    emails.push(email);
-  }
-  return emails;
-}
-
 /** The columns an event's fields are stored in. */
 function columns(event: Omit<Master, "id" | "calendarId">) {
   return {
@@ -318,19 +283,10 @@ function columns(event: Omit<Master, "id" | "calendarId">) {
     rrule: event.rrule,
     kind: event.kind,
     declineMessage: event.declineMessage,
-    silenceNotifications: event.silenceNotifications,
   };
 }
 
-/** `bookings`: told before an event is deleted, so a booking made from it is cancelled with an email (`src/booking-pages.ts`). */
-export function createEvents(
-  db: NodePgDatabase,
-  clock: Clock,
-  calendars: Calendars,
-  outside: OutsideGuests,
-  notifier?: InvitationNotifier,
-  bookings?: Pick<BookingPages, "eventDeleting">,
-): Events {
+export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calendars): Events {
   /**
    * The full event as the User sees it at `level`: its creator's current
    * username, organizer, guest permissions, the guests they may see and
@@ -356,7 +312,6 @@ export function createEvents(
       organizer: await organizerOf(tx, row.calendarId),
       guestPermissions,
       guests: await guestsFor(tx, row.id, user.sub, level, guestPermissions),
-      emailGuests: await outside.listFor(tx, row.id, level, guestPermissions),
       // Only for the guest's view: an editor of the calendar who is also
       // invited sees the event as the calendar has it.
       ...(guest && level === "guest" ? { invitation: { response: guest.response as Invitation["response"], hidden: guest.hidden } } : {}),
@@ -438,21 +393,6 @@ export function createEvents(
   }
 
   /**
-   * Tells an event's guests it changed (and its organizer, when a guest
-   * allowed to change it did). `calendarId` is where the event was.
-   */
-  async function tellChanged(tx: NodePgDatabase, user: User, level: string, event: Master, calendarId: string, occurrence?: Date) {
-    if (!notifier) return;
-    const to = await guestsToTell(tx, event.id);
-    if (to.length === 0) return;
-    if (level === "guest") {
-      const organizer = await organizerOf(tx, calendarId);
-      if (organizer) to.push(organizer.sub);
-    }
-    await notifier.queue(tx, user, { type: "changed", event, to, ...(occurrence ? { occurrence } : {}) });
-  }
-
-  /**
    * After an edit: out of office (always the editing owner's) declines the
    * owner's invitations it now covers; another event declines its guests
    * now away all through it (see `src/away.ts`).
@@ -488,11 +428,9 @@ export function createEvents(
         const master = toMaster(row!);
         const exceptions = master.rrule ? (input.exceptions ?? []).filter((e) => isStartOf(master, e.originalStart)) : [];
         if (exceptions.length > 0) await store(tx, { master, exceptions });
-        const invited = await addGuests(tx, master.id, guests, now);
-        await notifier?.queue(tx, user, { type: "invited", event: master, to: invited });
+        await addGuests(tx, master.id, guests, now);
         // Only the calendar's owner makes out of office (checked above).
         if (master.kind === "outOfOffice") await declineInvitationsWhileAway(tx, user.sub);
-        if (outside.enabled && input.emailGuests) await outside.invite(tx, master.id, input.emailGuests);
         return present(user, { ...master, ...(master.rrule ? { exceptions } : {}) }, row!, "edit", null, tx);
       });
     },
@@ -520,12 +458,8 @@ export function createEvents(
       // The copy is the duplicating User's: create records them as its
       // creator. Guests aren't copied: a copy shouldn't invite anyone by
       // surprise (and a guest's copy lands on their own calendar).
-      const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, guests: _guests, invitation: _invitation, emailGuests: _emailGuests, ...fields } =
-        found;
-      const copy = await self.create(user, fields);
-      // The copy is theirs: it keeps their own reminders, nobody else's.
-      if (typeof copy === "object") await copyReminders(db, found.id, copy.id, user.sub);
-      return copy;
+      const { id: _id, createdBy: _createdBy, originalStart: _originalStart, organizer: _organizer, guests: _guests, invitation: _invitation, ...fields } = found;
+      return self.create(user, fields);
     },
 
     async update(user, id, input, target) {
@@ -574,10 +508,6 @@ export function createEvents(
           const next = editOccurrence(stored, target!.occurrence, seriesChanges);
           if (!next) return "invalid";
           await store(tx, next);
-          const before = occurrenceAt(stored, target!.occurrence)!;
-          const after = occurrenceAt(next, target!.occurrence)!;
-          if (noticeable(before) !== noticeable(after)) await tellChanged(tx, user, level, after, row.calendarId, target!.occurrence);
-          await outside.changed(tx, stored, next);
           await declineForAbsences(tx, user, next.master);
           return present(user, occurrenceAt(next, target!.occurrence)!, row, level, found.guest, tx);
         }
@@ -590,7 +520,6 @@ export function createEvents(
           const next = editSeries(after, rrule === stored.master.rrule ? rest : seriesChanges, target!.occurrence);
           if (!next) return "invalid";
           await store(tx, before);
-          await outside.changed(tx, stored, before);
           const now = clock.now();
           const [created] = await tx
             .insert(events)
@@ -606,10 +535,6 @@ export function createEvents(
           await store(tx, { master: toMaster(created!), exceptions: next.exceptions });
           // The new series is the same meeting going on: see `copyGuestsToSplit`.
           await copyGuestsToSplit(tx, id, created!.id, target!.occurrence);
-          await outside.split(tx, id, { master: toMaster(created!), exceptions: next.exceptions });
-          // Still the same event to everyone: their reminders carry over.
-          await copyReminders(tx, id, created!.id);
-          if (fingerprint(after) !== fingerprint(next)) await tellChanged(tx, user, level, toMaster(created!), row.calendarId, target!.occurrence);
           await declineForAbsences(tx, user, before.master);
           await declineForAbsences(tx, user, toMaster(created!));
           return present(user, toMaster(created!), created!, level, found.guest && (await guestRow(tx, created!.id, user.sub)), tx);
@@ -617,8 +542,6 @@ export function createEvents(
         const next = editSeries(stored, seriesChanges, target?.occurrence);
         if (!next) return "invalid";
         await store(tx, next);
-        if (fingerprint(stored) !== fingerprint(next)) await tellChanged(tx, user, level, next.master, row.calendarId);
-        await outside.changed(tx, stored, next);
         await declineForAbsences(tx, user, next.master);
         return present(user, next.master, row, level, found.guest, tx);
       });
@@ -636,26 +559,13 @@ export function createEvents(
         const { stored } = current;
         if (target && !occurrenceAt(stored, target.occurrence)) return "not-found";
         const first = target?.occurrence.getTime() === stored.master.start.getTime();
-        const to = await guestsToTell(tx, id);
-        const event = stored.master;
         let next: Stored | null = null;
         if (target?.scope === "this") next = cancelOccurrence(stored, target.occurrence);
         else if (target?.scope === "following" && !first) next = splitSeries(stored, target.occurrence).before;
         if (next) {
           await store(tx, next);
-          await outside.changed(tx, stored, next);
-          await notifier?.queue(tx, user, {
-            type: "cancelled",
-            event,
-            to,
-            occurrence: occurrenceAt(stored, target!.occurrence)!.start,
-            ...(target!.scope === "following" ? { following: true } : {}),
-          });
         } else {
-          await outside.deleting(tx, stored);
-          await bookings?.eventDeleting(tx, id);
           await tx.delete(events).where(eq(events.id, id));
-          await notifier?.queue(tx, user, { type: "cancelled", event, to });
         }
         return "deleted";
       });
@@ -733,7 +643,6 @@ export function toMaster(row: typeof events.$inferSelect): Master {
     rrule: row.rrule,
     kind: row.kind as EventKind,
     declineMessage: row.declineMessage,
-    silenceNotifications: row.silenceNotifications,
   };
 }
 
@@ -750,14 +659,4 @@ export function fromJson(json: unknown): Partial<OccurrenceFields> {
     ...(typeof start === "string" ? { start: new Date(start) } : {}),
     ...(typeof end === "string" ? { end: new Date(end) } : {}),
   };
-}
-
-/** What guests are told about when it changes: when, where and what, not how it shows or who sees it. */
-function noticeable(e: Master): string {
-  return JSON.stringify([e.title, e.allDay, e.start, e.end, e.timeZone, e.endTimeZone, e.location, e.description, e.rrule]);
-}
-
-/** `noticeable` for a whole series, its exceptions included. */
-function fingerprint(stored: Stored): string {
-  return JSON.stringify([noticeable(stored.master), stored.exceptions]);
 }

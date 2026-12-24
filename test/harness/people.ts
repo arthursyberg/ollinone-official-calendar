@@ -1,7 +1,6 @@
 import { expect } from "vitest";
 import type { Browser } from "./browser.ts";
 import type { RunningCalendar } from "./calendar.ts";
-import type { BrowserSubscription } from "./push-service.ts";
 import { signIn } from "./sign-in.ts";
 import type { StandInHub } from "./stand-in-hub.ts";
 
@@ -37,37 +36,6 @@ export async function signedIn(
   const person = { sub, username, browser };
   if (options.timeZone) await ok(person, "PATCH", "/me", { timeZone: options.timeZone });
   return person;
-}
-
-export interface PersonWithDevice extends Person {
-  /** Their device's push subscription, registered with Calendar; `calendar.push.received` holds what it got. */
-  device: BrowserSubscription;
-}
-
-/** Registers a device for Web Push ("{username}'s laptop") for `person`. */
-export async function withDevice(calendar: RunningCalendar, person: Person): Promise<PersonWithDevice> {
-  const device = calendar.push.subscribe();
-  const res = await api(person, "POST", "/devices", { ...device, name: `${person.username}'s laptop` });
-  expect(res.status, res.body).toBe(201);
-  return { ...person, device };
-}
-
-/** `signedIn`, then `withDevice`. */
-export async function signedInWithDevice(
-  calendar: RunningCalendar,
-  hub: StandInHub,
-  username: string,
-  options: { language?: string } = {},
-): Promise<PersonWithDevice> {
-  return withDevice(calendar, await signedIn(calendar, hub, username, options));
-}
-
-/** The payloads `person`'s device has received so far; only those of `type` if given. */
-// The payload's shape is the test's to know.
-export function pushesTo(calendar: RunningCalendar, person: PersonWithDevice, type?: string): any[] {
-  return calendar.push.received
-    .filter((p) => p.endpoint === person.device.endpoint && (type === undefined || p.payload.type === type))
-    .map((p) => p.payload);
 }
 
 function browserOf(who: Who): Browser {
@@ -129,9 +97,8 @@ export async function defaultCalendar(who: Who): Promise<string> {
 }
 
 /**
- * How long a test waits to show that something did *not* happen (a push,
- * an email, a live update): long enough for the workers (every 50 ms in
- * tests) and the live streams to have acted several times. These are the
+ * How long a test waits to show that something did *not* happen (a live
+ * update): long enough for the live streams to have acted several times. These are the
  * only fixed sleeps in the suite; use `quiet()`, never a literal.
  */
 export const QUIET_MS = 600;

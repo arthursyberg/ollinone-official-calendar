@@ -8,7 +8,7 @@ import type { Config } from "./config.ts";
 import { signIns } from "./db/schema.ts";
 import { CALLBACK_PATH, SignInFailed, type HubSignIn } from "./hub-sign-in.ts";
 import { localeFrom } from "./i18n.ts";
-import { hubUnavailablePage, signedOutPage, signInFailedPage } from "./pages.ts";
+import { hubUnavailablePage, signInFailedPage } from "./pages.ts";
 import type { Sessions, User } from "./sessions.ts";
 
 /** `user` is the signed-in User; `session` their session cookie (e.g. to tie a stream to the session). */
@@ -16,7 +16,6 @@ export type AuthEnv = { Variables: { user: User; session: string } };
 
 const SESSION_COOKIE = "calendar_session";
 const SIGN_IN_COOKIE = "calendar_sign_in";
-const SIGNED_OUT_COOKIE = "calendar_signed_out";
 const SIGN_IN_MS = 10 * 60 * 1000;
 // The session lives as long as the Hub keeps renewing it; the cookie just
 // has to outlast a refresh token (30 days from last use), so it slides.
@@ -35,8 +34,10 @@ export interface AuthDeps {
 }
 
 /**
- * Sign-in, its callback and sign-out. These work without a session; every
- * other route goes through `requireSession`.
+ * Sign-in and its callback. These work without a session; every other
+ * route goes through `requireSession`. There is no sign-out: Calendar
+ * signs a User out when the Hub does (it refuses the session's renewal,
+ * or a Notice ends the User).
  */
 export function authRoutes(deps: AuthDeps): Hono {
   const { config, clock, db, hub, sessions } = deps;
@@ -93,29 +94,7 @@ export function authRoutes(deps: AuthDeps): Hono {
     const session = await sessions.create(tokens, localeFrom(c.req.header("accept-language")));
     await deps.onSignIn?.({ sub: tokens.sub, username: tokens.username });
     setCookie(c, SESSION_COOKIE, session, { ...cookies, maxAge: SESSION_COOKIE_SECONDS });
-    deleteCookie(c, SIGNED_OUT_COOKIE, cookies);
     return c.redirect(pending.returnTo, 302);
-  });
-
-  // Ends Calendar in every browser: every session of the User goes at
-  // once, before anything that could fail, so a shared computer is never
-  // left signed in. Then the Hub's end-session deletes the tokens Calendar
-  // holds there; when the Hub can't be reached for its address, the
-  // signed-out page says so. It doesn't sign the User out of the Hub, and
-  // never starts a sign-in on its own.
-  routes.post("/auth/sign-out", async (c) => {
-    const idToken = await sessions.endEverywhere(getCookie(c, SESSION_COOKIE));
-    deleteCookie(c, SESSION_COOKIE, cookies);
-    setCookie(c, SIGNED_OUT_COOKIE, "1", cookies);
-    if (!idToken) return c.redirect("/", 303);
-    let endSession: string;
-    try {
-      endSession = await hub.endSessionUrl(idToken);
-    } catch (error) {
-      deps.log(`sign-out: can't reach the Hub: ${(error as Error).message}`);
-      return c.html(signedOutPage({ hubUnreachable: true }));
-    }
-    return c.redirect(endSession, 303);
   });
 
   return routes;
@@ -124,8 +103,8 @@ export function authRoutes(deps: AuthDeps): Hono {
 /**
  * Lets a request through only with a live session, renewing it with the
  * Hub first if its access token has run out. Without one, the JSON API
- * answers 401 `{"error":"sign_in_required"}`, `/` shows the signed-out page
- * after a sign-out, and other pages start sign-in and come back afterwards.
+ * answers 401 `{"error":"sign_in_required"}`, and pages start sign-in and
+ * come back afterwards.
  */
 export function requireSession(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
   const cookies = cookieOptions(deps.config);
@@ -148,7 +127,6 @@ export function requireSession(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
     if (cookie) deleteCookie(c, SESSION_COOKIE, cookies);
     if (api) return c.json({ error: "sign_in_required" }, 401);
     if (c.req.method !== "GET") return c.text("sign in required", 401);
-    if (c.req.path === "/" && getCookie(c, SIGNED_OUT_COOKIE)) return c.html(signedOutPage());
     return startSignIn(c);
   };
 }

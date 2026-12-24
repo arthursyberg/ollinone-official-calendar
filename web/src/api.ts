@@ -49,7 +49,7 @@ export interface CalendarInput {
 }
 
 /** Colors offered for calendars (the server's CALENDAR_COLORS). */
-export const CALENDAR_COLORS = ["#4f6bed", "#0b8043", "#d50000", "#f4511e", "#8e24aa", "#039be5", "#e67c73", "#616161"];
+export const CALENDAR_COLORS = ["#c8553d", "#5b8e7d", "#e0a458", "#4a6fa5", "#9b6a9c", "#d98c9a", "#3f8f9b", "#7d8a4e"];
 
 export type ShowAs = "busy" | "free";
 export type Visibility = "default" | "public" | "private";
@@ -75,8 +75,6 @@ export interface CalendarEvent {
   kind: EventKind;
   /** Out of office: what invitations during it are declined with. */
   declineMessage: string;
-  /** Focus time: hold back pushes while it lasts. */
-  silenceNotifications: boolean;
   /** Who created it; null once they were erased ("deleted user"). */
   createdBy: Person | null;
   /** Set when this is one occurrence of a repeating event: the start its rule gave it, which names it. */
@@ -93,15 +91,6 @@ export interface CalendarEvent {
   guests: Guest[];
   /** Set when the User is a guest. */
   invitation?: { response: GuestResponse; hidden: boolean };
-  /** Guests outside the Hub, invited by email (only when mail is set up; `features.mail`). */
-  emailGuests: EmailGuest[];
-}
-
-/** A guest outside the Hub: an email address and their answer (given through their emailed link). */
-export interface EmailGuest {
-  id: string;
-  email: string;
-  response: GuestResponse;
 }
 
 /** A guest's answer; `needsAction` is unanswered, `tentative` maybe. */
@@ -195,12 +184,10 @@ export interface Occurrence {
   invitation?: { response: GuestResponse };
 }
 
-export type EventInput = Partial<Omit<CalendarEvent, "id" | "organizer" | "guests" | "invitation" | "guestPermissions" | "emailGuests">> & {
+export type EventInput = Partial<Omit<CalendarEvent, "id" | "organizer" | "guests" | "invitation" | "guestPermissions">> & {
   guestPermissions?: Partial<GuestPermissions>;
   /** For a new event: usernames to invite. */
   guests?: string[];
-  /** For a new event: email addresses of guests outside the Hub to invite. */
-  emailGuests?: string[];
 };
 
 /** A guest quick add read: as typed, and the User Calendar knows by that username (null: nobody). */
@@ -305,19 +292,6 @@ export const offlineState = {
   get: () => offline,
 };
 
-/** Set once sign-out is under way: its navigation must not be cut short. */
-let signingOut = false;
-
-/**
- * Called as the User submits sign-out. Ending the session ends the live
- * updates stream, and the refetch that follows is answered 401 before the
- * browser has left for the Hub's end-session; reloading then would cancel
- * that trip and leave the User signed in at the Hub.
- */
-export function signOutStarted(): void {
-  signingOut = true;
-}
-
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -333,9 +307,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   setOffline(res.headers.has("x-calendar-offline"));
   if (res.status === 401) {
-    // The session ended: reloading sends the browser through sign-in
-    // (unless the User is signing out, and already on their way).
-    if (!signingOut) window.location.reload();
+    // The session ended (the Hub signed the User out): reloading sends
+    // the browser through sign-in.
+    window.location.reload();
     throw new ApiError(401, "sign_in_required");
   }
   if (res.status === 204) return undefined as T;
@@ -373,9 +347,6 @@ export const api = {
   /** Invites `username`; rejects with `unknown_user` if they never opened Calendar. */
   invite: (eventId: string, username: string) => call<Guest>("POST", `${eventPath(eventId)}/guests`, { username }),
   uninvite: (eventId: string, sub: string) => call<void>("DELETE", `${eventPath(eventId)}/guests/${encodeURIComponent(sub)}`),
-  /** Invites a guest outside the Hub by email (they get a link to answer). */
-  inviteEmail: (eventId: string, email: string) => call<EmailGuest>("POST", `${eventPath(eventId)}/guests`, { email }),
-  uninviteEmail: (eventId: string, guestId: string) => call<void>("DELETE", `${eventPath(eventId)}/email-guests/${encodeURIComponent(guestId)}`),
   /** The User's answer to an invitation; `hidden` (declined only) removes it from their views. */
   respond: (eventId: string, answer: { response?: Exclude<GuestResponse, "needsAction">; hidden?: boolean }) =>
     call<{ response: GuestResponse; hidden: boolean }>("PATCH", `${eventPath(eventId)}/invitation`, answer),
@@ -412,111 +383,4 @@ export const api = {
   createTask: (input: TaskInput) => call<Task>("POST", "/tasks", input),
   updateTask: (id: string, changes: TaskInput) => call<Task>("PATCH", `/tasks/${encodeURIComponent(id)}`, changes),
   deleteTask: (id: string) => call<void>("DELETE", `/tasks/${encodeURIComponent(id)}`),
-  /** The User's own reminders for an event (minutes before); `useDefault`: the calendar's defaults. */
-  eventReminders: (id: string) => call<EventReminders>("GET", `${eventPath(id)}/reminders`),
-  /** Sets them; `null` goes back to the calendar's defaults. */
-  setEventReminders: (id: string, reminders: number[] | null) => call<EventReminders>("PUT", `${eventPath(id)}/reminders`, { reminders }),
-  calendarReminders: (calendarId: string) =>
-    call<{ reminders: number[] }>("GET", `/calendars/${encodeURIComponent(calendarId)}/reminders`).then((r) => r.reminders),
-  setCalendarReminders: (calendarId: string, reminders: number[]) =>
-    call<{ reminders: number[] }>("PUT", `/calendars/${encodeURIComponent(calendarId)}/reminders`, { reminders }).then((r) => r.reminders),
-  devices: () => call<{ publicKey: string; devices: Device[] }>("GET", "/devices"),
-  /** Registers this browser's push subscription (`PushSubscription.toJSON()`). */
-  addDevice: (subscription: PushSubscriptionJSON, name: string) => call<Device>("POST", "/devices", { ...subscription, name }),
-  removeDevice: (id: string) => call<void>("DELETE", `/devices/${encodeURIComponent(id)}`),
-  bookingPages: () => call<{ bookingPages: BookingPage[] }>("GET", "/booking-pages").then((r) => r.bookingPages),
-  createBookingPage: (input: BookingPageInput) => call<BookingPage>("POST", "/booking-pages", input),
-  updateBookingPage: (id: string, changes: Partial<BookingPageInput>) => call<BookingPage>("PATCH", `/booking-pages/${encodeURIComponent(id)}`, changes),
-  deleteBookingPage: (id: string) => call<void>("DELETE", `/booking-pages/${encodeURIComponent(id)}`),
-  /** A new public link; the old one stops working. */
-  resetBookingLink: (id: string) => call<BookingPage>("POST", `/booking-pages/${encodeURIComponent(id)}/reset-link`, {}),
-  /** Pending and confirmed bookings that haven't ended, soonest first. */
-  bookings: () => call<{ bookings: Booking[] }>("GET", "/bookings").then((r) => r.bookings),
-  decideBooking: (id: string, approve: boolean) => call<Booking>("POST", `/bookings/${encodeURIComponent(id)}/${approve ? "approve" : "decline"}`, {}),
-  notificationPreferences: () => call<NotificationPreferences>("GET", "/notification-preferences"),
-  updateNotificationPreferences: (changes: Partial<NotificationPreferences>) =>
-    call<NotificationPreferences>("PATCH", "/notification-preferences", changes),
 };
-
-/** Which kinds of notification the User gets. */
-export interface NotificationPreferences {
-  reminders: boolean;
-  invitations: boolean;
-  changes: boolean;
-  answers: boolean;
-}
-
-/** A weekly availability window of a booking page: `day` as `Date#getDay`, times `HH:MM` on the page's zone. */
-export interface BookingWindow {
-  day: number;
-  start: string;
-  end: string;
-}
-
-/** A booking page (src/api/booking-pages.ts on the server). Durations, buffers and notice are minutes. */
-export interface BookingPageInput {
-  title: string;
-  description: string;
-  durations: number[];
-  windows: BookingWindow[];
-  timeZone: string;
-  bufferBefore: number;
-  bufferAfter: number;
-  minimumNotice: number;
-  horizonDays: number;
-  /** Calendars whose busy time keeps slots off. */
-  calendarIds: string[];
-  /** Where bookings land; null: the default calendar. */
-  calendarId: string | null;
-  requiresApproval: boolean;
-  enabled: boolean;
-}
-
-export interface BookingPage extends BookingPageInput {
-  id: string;
-  /** The public link. */
-  url: string;
-}
-
-export interface Booking {
-  id: string;
-  pageId: string;
-  pageTitle: string;
-  start: string;
-  end: string;
-  name: string;
-  email: string | null;
-  status: "pending" | "confirmed";
-  eventId: string | null;
-}
-
-export interface EventReminders {
-  reminders: number[];
-  useDefault: boolean;
-}
-
-/** A browser that gets the User's notifications. */
-export interface Device {
-  id: string;
-  name: string;
-  endpoint: string;
-  createdAt: string;
-  lastUsedAt: string | null;
-}
-
-/** A reminder that came due, as the live updates stream and Web Push carry it. */
-export interface ReminderAlert {
-  type: "reminder";
-  title: string;
-  body: string;
-  url: string;
-  tag: string;
-  eventId: string;
-  occurrence?: string;
-  /** When the occurrence starts and ends (an all-day one: midnights in the User's zone). */
-  start: string;
-  end: string;
-  allDay: boolean;
-  location: string;
-  minutes: number;
-}
