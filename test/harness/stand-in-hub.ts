@@ -52,10 +52,14 @@ export interface StandInHub {
   restrict(sub: string): void;
   unrestrict(sub: string): void;
   /**
-   * The User signs out of the Hub: their Hub session ends and every App's
-   * tokens for them go, so an App's next renewal gets `invalid_grant`.
+   * The User signs out of the Hub in every browser. As on the real Hub,
+   * only the Hub's own sessions end: tokens it gave Apps keep working
+   * (renewal still succeeds), so an App finds out only by asking the Hub
+   * to sign the browser in again.
    */
   signOut(sub: string): void;
+  /** How many refresh tokens the Hub still holds for the User (Apps drop theirs by revoking them). */
+  refreshTokensFor(sub: string): number;
   /** Deletes the User, which deletes all their tokens at once. (The Notice comes later.) */
   deleteUser(sub: string): void;
   /**
@@ -161,7 +165,8 @@ interface AccessToken {
 const ACCESS_TOKEN_MS = 15 * 60 * 1000;
 const ID_TOKEN_MS = 60 * 60 * 1000;
 const SIGN_IN_REQUEST_MS = 10 * 60 * 1000;
-const HUB_SESSION_COOKIE = "hub_session";
+/** The Hub's own session cookie, on its public origin (`openPage` carries it into a real browser). */
+export const HUB_SESSION_COOKIE = "hub_session";
 
 export async function startStandInHub(options: { clock?: TestClock } = {}): Promise<StandInHub> {
   const clock = options.clock ?? new TestClock();
@@ -221,7 +226,9 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     },
     signOut(sub) {
       signedOutOfHub.add(sub);
-      deleteTokens((t) => t.sub === sub);
+    },
+    refreshTokensFor(sub) {
+      return [...refreshTokens.values()].filter((t) => t.sub === sub).length;
     },
     deleteUser(sub) {
       users.delete(sub);
@@ -433,6 +440,17 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
         <input name="username" />
         <button>Sign in</button>
       </form>`);
+  });
+
+  // Signing in at the Hub itself, not on the way to an App (as when another
+  // User signs in at the Hub in the same browser).
+  publicFace.post("/sign-in", async (c) => {
+    const username = (await c.req.parseBody()).username;
+    const user = [...users.values()].find((u) => u.username === username);
+    if (!user) return c.text("unknown user", 401);
+    signedOutOfHub.delete(user.sub);
+    setCookie(c, HUB_SESSION_COOKIE, user.sub, { path: "/", httpOnly: true, sameSite: "Lax" });
+    return c.html(html`<!doctype html><title>Your Hub</title><p>Signed in as ${user.username}</p>`);
   });
 
   publicFace.post("/app-sign-in", async (c) => {
