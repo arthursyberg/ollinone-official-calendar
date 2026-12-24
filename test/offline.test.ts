@@ -105,16 +105,35 @@ test("recently viewed ranges stay readable offline", async () => {
   await expect.poll(() => eventTitles()).toEqual([]);
 });
 
-test("signing out of the Hub wipes the offline copy at the next API call", async () => {
+test("after signing out of the Hub, opening Calendar wipes the offline copy", async () => {
   await seenOnline();
-  const refused = page.waitForResponse((res) => new URL(res.url()).pathname.startsWith("/api/") && res.status() === 401);
   hub.signOut(anaSub);
-  calendar.clock.advance(PAST_ACCESS_TOKEN);
-  await refused;
+  // The page load goes to the Hub, which now shows its sign-in form. (The
+  // navigation the service worker answers with a redirect reports aborted.)
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+  await page.waitForURL((url) => url.pathname === "/app-sign-in");
 
   await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
   await goOffline();
   await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
+});
+
+test("after another User signs in at the Hub, opening Calendar shows them, with none of the first User's copy", async () => {
+  hub.addUser("ben");
+  await seenOnline();
+  // Ben signs in at the Hub in the same browser.
+  await context.request.post(`${hub.publicOrigin}/sign-in`, { form: { username: "ben" } });
+
+  // The trip to the Hub ends Ana's session, and her page, still open while
+  // this one loads, may reload itself into the same trip, aborting ours.
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+  await page.locator("[data-view]").waitFor();
+
+  await expect.poll(() => page.evaluate(() => JSON.parse((globalThis as any).document.getElementById("boot").textContent).user.username)).toBe("ben");
+  await expect.poll(() => eventTitles()).toEqual([]);
+  await goOffline();
+  await open("view=week&date=2026-06-15");
+  await expect.poll(() => eventTitles()).toEqual([]);
 });
 
 test("a session the Hub ends wipes the offline copy at the next API call", async () => {

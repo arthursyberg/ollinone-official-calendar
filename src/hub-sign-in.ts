@@ -20,6 +20,8 @@ export interface HubSignIn {
   finish(callbackUrl: URL, pending: PendingSignIn): Promise<HubTokens>;
   /** Renews with a refresh token. */
   renew(refreshToken: string): Promise<RenewResult>;
+  /** Asks the Hub to drop a refresh token Calendar no longer uses. Throws if the Hub can't be reached. */
+  revoke(refreshToken: string): Promise<void>;
 }
 
 export interface PendingSignIn {
@@ -163,6 +165,12 @@ export function createHubSignIn(config: Config, clock: Clock): HubSignIn {
         if (error instanceof oauth.ResponseBodyError && error.error === "invalid_grant") return { outcome: "refused" };
         return { outcome: "unavailable" };
       }
+    },
+
+    async revoke(refreshToken) {
+      const as = await hub();
+      const res = await oauth.revocationRequest(as, client(), clientAuth, refreshToken, options);
+      await oauth.processRevocationResponse(res);
     },
   };
 }

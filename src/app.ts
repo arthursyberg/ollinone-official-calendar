@@ -12,7 +12,7 @@ import { searchRoutes } from "./api/search.ts";
 import { settingsRoutes } from "./api/settings.ts";
 import { taskRoutes } from "./api/tasks.ts";
 import { shareRoutes } from "./api/shares.ts";
-import { authRoutes, requireSession, type AuthDeps, type AuthEnv } from "./auth.ts";
+import { authRoutes, followHub, requireSession, type AuthDeps, type AuthEnv } from "./auth.ts";
 import { createCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
 import type { Config } from "./config.ts";
@@ -129,7 +129,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
 
   // The browser app. Its state (the date, later the view) lives in the
   // query string, so `/` is its only page.
-  app.get("/", async (c) => {
+  app.get("/", followHub(auth), async (c) => {
     const { sub, username, timeZone } = c.get("user");
     const shell = await web.shell({ user: { sub, username, timeZone } });
     c.header("cache-control", "no-store");

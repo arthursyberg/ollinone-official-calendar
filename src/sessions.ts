@@ -20,11 +20,14 @@ import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
  */
 export interface Sessions {
   /**
-   * Starts a session for a User who just signed in; returns the cookie
-   * value. `locale` (their browser's, null: unknown) becomes the User's;
+   * A User just signed in through the Hub in a browser holding `cookie`
+   * (its session cookie, if any); returns the cookie to keep. The same User
+   * keeps their session with the new tokens; anyone else's session ends and
+   * a new one starts. Tokens no longer used go back to the Hub, without
+   * waiting. `locale` (their browser's, null: unknown) becomes the User's;
    * an unknown one keeps what was there.
    */
-  create(tokens: HubTokens, locale?: string | null): Promise<string>;
+  signedIn(cookie: string | undefined, tokens: HubTokens, locale?: string | null): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
   /**
@@ -53,10 +56,11 @@ export interface User {
 /** `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`). */
 export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn, defaultTimeZone: string): Sessions {
   return {
-    async create(tokens, locale = null) {
+    async signedIn(current, tokens, locale = null) {
       const now = clock.now();
       const cookie = randomBytes(32).toString("base64url");
-      await db.transaction(async (tx) => {
+      const dropped: string[] = [];
+      const kept = await db.transaction(async (tx) => {
         await tx
           .insert(users)
           .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, locale, createdAt: now })
@@ -70,6 +74,18 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
               locale: sql`coalesce(${locale}, ${users.locale})`,
             },
           });
+        if (current) {
+          const [had] = await tx.select().from(sessions).where(eq(sessions.id, sessionId(current))).for("update");
+          if (had) dropped.push(had.refreshToken);
+          if (had?.sub === tokens.sub) {
+            await tx
+              .update(sessions)
+              .set({ refreshToken: tokens.refreshToken, idToken: tokens.idToken, accessExpiresAt: tokens.accessExpiresAt, hubCheckedAt: now })
+              .where(eq(sessions.id, had.id));
+            return current;
+          }
+          if (had) await tx.delete(sessions).where(eq(sessions.id, had.id));
+        }
         await tx.insert(sessions).values({
           id: sessionId(cookie),
           sub: tokens.sub,
@@ -79,8 +95,11 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
           createdAt: now,
           hubCheckedAt: now,
         });
+        return cookie;
       });
-      return cookie;
+      // Best effort: an unused refresh token also runs out at the Hub by itself.
+      for (const token of dropped) hub.revoke(token).catch(() => {});
+      return kept;
     },
 
     async currentUser(cookie) {
