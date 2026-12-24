@@ -40,9 +40,7 @@ export const sessions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
     /**
      * When the Hub last accepted this session's refresh token (sign-in or
-     * renewal). Pushes go out only to Users the Hub still accepts: a User
-     * whose newest session is a day old gets a background renewal
-     * (`src/notifications.ts`).
+     * renewal).
      */
     hubCheckedAt: timestamp("hub_checked_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -107,8 +105,6 @@ export const calendarPreferences = pgTable(
     hidden: boolean("hidden").notNull().default(false),
     /** The User's own color for a calendar shared with them (`#rrggbb`); null means the calendar's. */
     color: text("color"),
-    /** The User's default reminders for events in this calendar, minutes before the start. */
-    defaultReminders: integer("default_reminders").array().notNull().default(sql`'{}'::integer[]`),
   },
   (t) => [primaryKey({ columns: [t.sub, t.calendarId] }), index("calendar_preferences_calendar_idx").on(t.calendarId)],
 );
@@ -179,8 +175,6 @@ export const events = pgTable(
     kind: text("kind").notNull().default("event"),
     /** Out of office: the message invitations during it are declined with. */
     declineMessage: text("decline_message").notNull().default(""),
-    /** Focus time: hold back the owner's pushes while it lasts. */
-    silenceNotifications: boolean("silence_notifications").notNull().default(false),
     /** Who created it; null once that User is erased ("deleted user"). */
     createdBy: text("created_by").references(() => users.sub, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
@@ -242,49 +236,6 @@ export const eventGuests = pgTable(
 );
 
 /**
- * Guests outside the Hub, invited by email (#18; only when the Admin set
- * up SMTP). They answer through `/rsvp/<token>`: the token (256 random
- * bits, base64url) is their only credential and reveals only this event.
- * Kept in plain text so every change email can carry the link again.
- * Emails are stored lower-cased; one row per address per event.
- */
-export const eventEmailGuests = pgTable(
-  "event_email_guests",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    eventId: uuid("event_id")
-      .notNull()
-      .references(() => events.id, { onDelete: "cascade" }),
-    email: text("email").notNull(),
-    token: text("token").notNull(),
-    response: text("response").notNull().default("needsAction"),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-  },
-  (t) => [uniqueIndex("event_email_guests_token_idx").on(t.token), uniqueIndex("event_email_guests_event_email_idx").on(t.eventId, t.email)],
-);
-
-/**
- * Email waiting to go out (the mail worker in `src/mail.ts` claims rows
- * with `FOR UPDATE SKIP LOCKED`, sends, and deletes them; a failure waits
- * until `next_attempt_at` and counts `attempts`). Written in the same
- * transaction as the change it tells of, so a rolled-back change sends
- * nothing.
- */
-export const mailOutbox = pgTable(
-  "mail_outbox",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    to: text("to").notNull(),
-    subject: text("subject").notNull(),
-    text: text("text").notNull(),
-    attempts: integer("attempts").notNull().default(0),
-    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-  },
-  (t) => [index("mail_outbox_next_attempt_idx").on(t.nextAttemptAt)],
-);
-
-/**
  * How a User likes their views laid out. No row means the defaults (see
  * `src/settings.ts`). `weekStart` and `workingDays` count days as
  * JavaScript does: 0 is Sunday. Working hours are minutes since midnight,
@@ -330,165 +281,3 @@ export const tasks = pgTable(
   (t) => [index("tasks_owner_due_idx").on(t.ownerSub, t.dueDate)],
 );
 
-/**
- * The browsers that get a User's notifications: Web Push subscriptions
- * (`PushSubscription.toJSON()`). `endpoint` is the push service's address
- * for that browser, unique: a browser that subscribes again for another
- * User moves to them. Erased with the User by cascade, and removed when
- * the Hub refuses the User (`invalid_grant`) or the push service says the
- * subscription is gone (404/410).
- */
-export const pushDevices = pgTable(
-  "push_devices",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    sub: text("sub")
-      .notNull()
-      .references(() => users.sub, { onDelete: "cascade" }),
-    endpoint: text("endpoint").notNull(),
-    /** The browser's P-256 public key, base64url. */
-    p256dh: text("p256dh").notNull(),
-    /** The browser's 16-byte authentication secret, base64url. */
-    auth: text("auth").notNull(),
-    /** What the User calls it ("Firefox on Linux"). */
-    name: text("name").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-    /** When a push last reached it. */
-    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
-  },
-  (t) => [uniqueIndex("push_devices_endpoint_idx").on(t.endpoint), index("push_devices_sub_idx").on(t.sub)],
-);
-
-/**
- * A User's own reminders for one event (a whole series), overriding their
- * default reminders for its calendar (`calendar_preferences.default_reminders`).
- * No row means the defaults; an empty array means none. Minutes before
- * each occurrence's start.
- */
-export const eventReminders = pgTable(
-  "event_reminders",
-  {
-    eventId: uuid("event_id")
-      .notNull()
-      .references(() => events.id, { onDelete: "cascade" }),
-    sub: text("sub")
-      .notNull()
-      .references(() => users.sub, { onDelete: "cascade" }),
-    minutes: integer("minutes").array().notNull(),
-  },
-  (t) => [primaryKey({ columns: [t.eventId, t.sub] }), index("event_reminders_sub_idx").on(t.sub)],
-);
-
-/**
- * Notifications waiting to go out (reminders now; invitations later).
- * Claimed with `FOR UPDATE SKIP LOCKED`, so any number of Calendar
- * processes can deliver; deleted once delivered. `key` names what the job
- * is for, so the same reminder is never queued twice.
- */
-export const notificationJobs = pgTable(
-  "notification_jobs",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    sub: text("sub")
-      .notNull()
-      .references(() => users.sub, { onDelete: "cascade" }),
-    key: text("key").notNull(),
-    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
-    /** What the notification says: `{ title, body, url, tag }`. */
-    payload: jsonb("payload").notNull(),
-    attempts: integer("attempts").notNull().default(0),
-  },
-  (t) => [uniqueIndex("notification_jobs_key_idx").on(t.key), index("notification_jobs_due_idx").on(t.dueAt)],
-);
-
-/**
- * One row (`id` 1): how far the reminder sweep has got. Locked by the
- * process that sweeps, so only one does at a time.
- */
-export const reminderSweep = pgTable("reminder_sweep", {
-  id: integer("id").primaryKey(),
-  sweptUntil: timestamp("swept_until", { withTimezone: true }).notNull(),
-});
-
-/**
- * Booking pages (#19): a User's public page where anyone with the link
- * books a free slot. `token` (256 random bits, base64url) is the link;
- * resetting it shuts out a leaked one. `windows` are weekly availability
- * windows `[{day, start, end}]` (day as `Date#getDay`, times `HH:MM` on
- * `time_zone`'s wall clock). Busy time comes from `calendar_ids` (checked
- * against the owner's access at every lookup) and the calendar bookings
- * land in, `calendar_id` (null once deleted: the default calendar then).
- * Durations, buffers and notice are minutes. Erased with the User.
- */
-export const bookingPages = pgTable(
-  "booking_pages",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    ownerSub: text("owner_sub")
-      .notNull()
-      .references(() => users.sub, { onDelete: "cascade" }),
-    token: text("token").notNull(),
-    title: text("title").notNull(),
-    description: text("description").notNull().default(""),
-    durations: integer("durations").array().notNull(),
-    windows: jsonb("windows").notNull(),
-    timeZone: text("time_zone").notNull(),
-    bufferBefore: integer("buffer_before").notNull().default(0),
-    bufferAfter: integer("buffer_after").notNull().default(0),
-    minimumNotice: integer("minimum_notice").notNull().default(0),
-    horizonDays: integer("horizon_days").notNull(),
-    calendarIds: uuid("calendar_ids").array().notNull(),
-    calendarId: uuid("calendar_id").references(() => calendars.id, { onDelete: "set null" }),
-    requiresApproval: boolean("requires_approval").notNull().default(false),
-    enabled: boolean("enabled").notNull().default(true),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-  },
-  (t) => [uniqueIndex("booking_pages_token_idx").on(t.token), index("booking_pages_owner_idx").on(t.ownerSub)],
-);
-
-/**
- * Bookings made through a booking page. `status`: `pending` (waiting for
- * the owner's approval), `confirmed` (it has an event, `event_id`),
- * `declined` (by the owner) or `cancelled` (by the booker, or by the owner
- * deleting its event: `event_id` goes null). `token` (256 random bits) is
- * the booker's link to see and cancel it. `email` only when mail is set up.
- * Erased with the page.
- */
-export const bookings = pgTable(
-  "bookings",
-  {
-    id: uuid("id").primaryKey().defaultRandom(),
-    pageId: uuid("page_id")
-      .notNull()
-      .references(() => bookingPages.id, { onDelete: "cascade" }),
-    token: text("token").notNull(),
-    startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
-    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
-    name: text("name").notNull(),
-    email: text("email"),
-    /** The booker's `Accept-Language` locale when they booked, for later emails; null: unknown. */
-    locale: text("locale"),
-    status: text("status").notNull(),
-    eventId: uuid("event_id").references(() => events.id, { onDelete: "set null" }),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-  },
-  (t) => [
-    uniqueIndex("bookings_token_idx").on(t.token),
-    index("bookings_page_starts_idx").on(t.pageId, t.startsAt),
-    index("bookings_event_idx").on(t.eventId),
-  ],
-);
-
-/**
- * Which kinds of notification a User gets (#17); no row means all of
- * them. See `src/notification-preferences.ts`.
- */
-export const notificationPreferences = pgTable("notification_preferences", {
-  sub: text("sub")
-    .primaryKey()
-    .references(() => users.sub, { onDelete: "cascade" }),
-  reminders: boolean("reminders").notNull().default(true),
-  invitations: boolean("invitations").notNull().default(true),
-  changes: boolean("changes").notNull().default(true),
-  answers: boolean("answers").notNull().default(true),
-});

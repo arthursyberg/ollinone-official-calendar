@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type ReminderAlert } from "./api.ts";
+import { api } from "./api.ts";
 
 export type LiveState = "connecting" | "connected";
 
@@ -12,17 +12,14 @@ const RECONNECT_MS = 5000;
  * Follows `/api/updates` (src/live.ts on the server) and calls `refresh`
  * whenever something this User can see may have changed: on each `change`,
  * and on each `ready` (the stream (re)connected, so anything fetched before
- * may be stale), and `onReminder` on each `reminder` (an in-page alert).
- * `EventSource` reconnects by itself when the stream ends;
+ * may be stale). `EventSource` reconnects by itself when the stream ends;
  * when the server refuses it, a 401 sends the page through sign-in (via
  * `api`), anything else is retried later.
  */
-export function useLiveUpdates(refresh: () => void, onReminder?: (alert: ReminderAlert) => void): LiveState {
+export function useLiveUpdates(refresh: () => void): LiveState {
   const [state, setState] = useState<LiveState>("connecting");
   const latest = useRef(refresh);
   latest.current = refresh;
-  const reminded = useRef(onReminder);
-  reminded.current = onReminder;
 
   useEffect(() => {
     let source: EventSource | null = null;
@@ -42,14 +39,6 @@ export function useLiveUpdates(refresh: () => void, onReminder?: (alert: Reminde
         changed();
       });
       source.addEventListener("change", changed);
-      // A reminder came due (src/notifications.ts): an in-page alert.
-      source.addEventListener("reminder", (e) => {
-        try {
-          reminded.current?.(JSON.parse((e as MessageEvent).data) as ReminderAlert);
-        } catch {
-          // Not one this page understands.
-        }
-      });
       source.addEventListener("error", () => {
         setState("connecting");
         if (source?.readyState !== EventSource.CLOSED || stopped) return;

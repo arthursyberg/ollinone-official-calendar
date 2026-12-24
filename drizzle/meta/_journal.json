@@ -134,6 +134,13 @@
       "when": 1797890159151,
       "tag": "0018_reader_locales",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798088255398,
+      "tag": "0019_household",
+      "breakpoints": true
     }
   ]
 }

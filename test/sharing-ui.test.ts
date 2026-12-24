@@ -116,11 +116,11 @@ test("a shared calendar shows its owner; the recipient picks a color and leaves 
   expect(await dialog.textContent()).toMatch(/Shared with you by ana/);
   // Only the owner renames it.
   expect(await dialog.getByLabel("Name").count()).toBe(0);
-  await dialog.getByRole("radio", { name: "#8e24aa" }).check();
+  await dialog.getByRole("radio", { name: "Teal" }).check();
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect
     .poll(() => p.getByRole("button", { name: /^Review/ }).getAttribute("style"))
-    .toMatch(/background: rgb\(142, 36, 170\)/);
+    .toMatch(/--c: #3f8f9b/);
 
   await sidebar(p).getByRole("button", { name: "Settings for Work" }).click();
   await p.getByRole("dialog", { name: "Calendar settings" }).getByRole("button", { name: "Leave" }).click();

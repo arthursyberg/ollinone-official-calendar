@@ -20,8 +20,6 @@ export interface HubSignIn {
   finish(callbackUrl: URL, pending: PendingSignIn): Promise<HubTokens>;
   /** Renews with a refresh token. */
   renew(refreshToken: string): Promise<RenewResult>;
-  /** The Hub's end-session URL that signs the User out of Calendar in every browser. */
-  endSessionUrl(idToken: string): Promise<string>;
 }
 
 export interface PendingSignIn {
@@ -165,15 +163,6 @@ export function createHubSignIn(config: Config, clock: Clock): HubSignIn {
         if (error instanceof oauth.ResponseBodyError && error.error === "invalid_grant") return { outcome: "refused" };
         return { outcome: "unavailable" };
       }
-    },
-
-    async endSessionUrl(idToken) {
-      const as = await hub();
-      if (!as.end_session_endpoint) throw new Error("the Hub has no end-session endpoint");
-      const url = new URL(as.end_session_endpoint);
-      url.searchParams.set("id_token_hint", idToken);
-      url.searchParams.set("post_logout_redirect_uri", `${config.appUrl}/`);
-      return url.toString();
     },
   };
 }

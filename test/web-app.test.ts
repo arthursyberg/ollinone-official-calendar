@@ -26,7 +26,7 @@ test("a signed-in User gets the browser app, told who they are, never cached", a
 
   expect(page.headers.get("cache-control")).toBe("no-store");
   const boot = page.body.match(/<script id="boot" type="application\/json">(.*?)<\/script>/)?.[1];
-  expect(JSON.parse(boot!)).toEqual({ user: { sub, username: "ana", timeZone: "UTC" }, mail: false });
+  expect(JSON.parse(boot!)).toEqual({ user: { sub, username: "ana", timeZone: "UTC" } });
   const script = page.body.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
   expect(script).toBeTruthy();
 });

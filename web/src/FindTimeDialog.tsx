@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from "react";
 import { api, type FreeBusyAnswer, type PersonFreeBusy } from "./api.ts";
 import { addDays, addDaysToIso, formatDate, formatTime, fromLocalInput } from "./dates.ts";
+import { Icon } from "./Icon.tsx";
 import { t } from "./i18n.ts";
-import "./find-time.css";
 
 interface Props {
   /** The guests (and organizer), by username; the signed-in User always comes too. */
@@ -76,16 +76,17 @@ export function FindTimeDialog({ usernames, date: firstDate, minutes, onPick, on
 
   return (
     <dialog ref={dialog} className="find-time-dialog" aria-labelledby={titleId} aria-describedby={hintId} onCancel={close} onClose={close}>
+      <div className="dialog-body">
       <h2 id={titleId}>{t("findTime.title")}</h2>
       <div className="find-time-nav">
-        <button type="button" onClick={() => setDate(addDaysToIso(date, -1))}>
-          {t("findTime.previousDay")}
+        <button type="button" className="icon" aria-label={t("findTime.previousDay")} onClick={() => setDate(addDaysToIso(date, -1))}>
+          <Icon name="chevronLeft" />
         </button>
         <span className="find-time-date" aria-live="polite">
           {formatDate(dayStart, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}
         </span>
-        <button type="button" onClick={() => setDate(addDaysToIso(date, 1))}>
-          {t("findTime.nextDay")}
+        <button type="button" className="icon" aria-label={t("findTime.nextDay")} onClick={() => setDate(addDaysToIso(date, 1))}>
+          <Icon name="chevronRight" />
         </button>
       </div>
       <p className="hint" id={hintId}>
@@ -142,6 +143,7 @@ export function FindTimeDialog({ usernames, date: firstDate, minutes, onPick, on
         <button type="button" onClick={onClose}>
           {t("dialog.cancel")}
         </button>
+      </div>
       </div>
     </dialog>
   );

@@ -99,7 +99,7 @@ export function viewTitle(view: ViewKind, date: Date, range: ViewRange): string 
     case "year":
       return formatYear(date);
     case "agenda":
-      return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "long", year: "numeric", timeZone: currentTimeZone() }).formatRange(
+      return new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: currentTimeZone() }).formatRange(
         range.start,
         addDays(range.end, -1),
       );

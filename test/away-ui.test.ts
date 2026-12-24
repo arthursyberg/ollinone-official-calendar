@@ -58,19 +58,19 @@ test("the User marks a day out of office with a message from the event dialog, a
   await page.keyboard.press("c");
   const dialog = page.getByRole("dialog", { name: "New event" });
   await dialog.getByLabel("Title").fill("Vacation");
-  await dialog.getByLabel("Type").selectOption({ label: "Out of office" });
+  await dialog.getByRole("radio", { name: "Away" }).check();
   // Out of office is always busy and has no guests.
   expect(await dialog.getByLabel("Show as").count()).toBe(0);
   expect(await dialog.getByRole("combobox", { name: "Invite" }).count()).toBe(0);
   await dialog.getByLabel("All day").check();
   await dialog.getByLabel("Start", { exact: true }).fill("2026-06-17");
   await dialog.getByLabel("End", { exact: true }).fill("2026-06-17");
-  await dialog.getByLabel("Decline message").fill("Away today, back Thursday.");
+  await dialog.getByLabel("Message for invitations").fill("Away today, back Thursday.");
   await dialog.getByRole("button", { name: "Save" }).click();
 
   await expect.poll(async () => (await occurrences(ana)).map((o) => [o.title, o.kind, o.showAs])).toEqual([["Vacation", "outOfOffice", "busy"]]);
   // The view says what it is.
-  await expect.poll(() => page.getByRole("button", { name: /^Vacation.*Out of office/ }).count()).toBe(1);
+  await expect.poll(() => page.getByRole("button", { name: /^Vacation.*Away/ }).count()).toBe(1);
 
   const planning = await ok(ben, "POST", "/events", {
     title: "Planning",
@@ -87,29 +87,27 @@ test("the User marks a day out of office with a message from the event dialog, a
   expect(planning.guests[0].response).toBe("declined");
 });
 
-test("the User blocks focus time that silences notifications", async () => {
+test("the User blocks focus time", async () => {
   const ana = await signedIn(calendar, hub, "ana", { timeZone: ZONE });
   const page = await openWeek(ana);
 
   await page.keyboard.press("c");
   const dialog = page.getByRole("dialog", { name: "New event" });
   await dialog.getByLabel("Title").fill("Deep work");
-  await dialog.getByLabel("Type").selectOption({ label: "Focus time" });
+  await dialog.getByRole("radio", { name: "Focus time" }).check();
   await dialog.getByLabel("Start", { exact: true }).fill("2026-06-16T13:00");
   await dialog.getByLabel("End", { exact: true }).fill("2026-06-16T15:00");
-  await dialog.getByLabel("Silence notifications").check();
   await dialog.getByRole("button", { name: "Save" }).click();
 
   await expect.poll(async () => (await occurrences(ana)).map((o) => [o.title, o.kind])).toEqual([["Deep work", "focusTime"]]);
   const { eventId } = (await occurrences(ana))[0]!;
-  expect(await ok(ana, "GET", `/events/${eventId}`)).toMatchObject({ kind: "focusTime", silenceNotifications: true, showAs: "busy" });
+  expect(await ok(ana, "GET", `/events/${eventId}`)).toMatchObject({ kind: "focusTime", showAs: "busy" });
   await expect.poll(() => page.getByRole("button", { name: /^Deep work.*Focus time/ }).count()).toBe(1);
 
   // Reopened, the dialog shows what was chosen.
   await page.getByRole("button", { name: /^Deep work/ }).click();
   const edit = page.getByRole("dialog", { name: "Edit event" });
-  expect(await edit.getByLabel("Type").inputValue()).toBe("focusTime");
-  expect(await edit.getByLabel("Silence notifications").isChecked()).toBe(true);
+  expect(await edit.getByRole("radio", { name: "Focus time" }).isChecked()).toBe(true);
 });
 
 test("on a calendar shared with them, the User can only make ordinary events", async () => {
@@ -122,7 +120,7 @@ test("on a calendar shared with them, the User can only make ordinary events", a
   const page = await openWeek(ben);
   await page.keyboard.press("c");
   const dialog = page.getByRole("dialog", { name: "New event" });
-  await dialog.getByLabel("Type").waitFor();
-  await dialog.getByLabel("Calendar").selectOption({ value: anas });
-  expect(await dialog.getByLabel("Type").count()).toBe(0);
+  await dialog.getByRole("radiogroup", { name: "Type" }).waitFor();
+  await dialog.getByLabel("Calendar", { exact: true }).selectOption({ value: anas });
+  expect(await dialog.getByRole("radiogroup", { name: "Type" }).count()).toBe(0);
 });

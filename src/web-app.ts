@@ -24,8 +24,6 @@ const PWA_FILES = new Set(["/sw.js", "/manifest.webmanifest", "/icons/icon-192.p
 /** What the server tells the browser app at load, in `<script id="boot">`. */
 export interface Boot {
   user: User;
-  /** Whether the Admin set up mail (SMTP): inviting guests outside the Hub by email is hidden otherwise. */
-  mail: boolean;
 }
 
 /**

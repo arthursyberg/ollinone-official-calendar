@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { invitationNote, kindNote, occurrenceKey, type CalendarInfo, type Occurrence, type Task } from "./api.ts";
 import { byStart, occursOn } from "./all-day.ts";
 import { addDays, formatDate, formatTime, isoDate } from "./dates.ts";
@@ -8,6 +9,8 @@ interface Props {
   /** The first day and the day after the last. */
   start: Date;
   end: Date;
+  /** Today is marked. */
+  now: Date;
   occurrences: Occurrence[];
   calendars: Map<string, CalendarInfo>;
   onOpen(occurrence: Occurrence): void;
@@ -16,7 +19,7 @@ interface Props {
 }
 
 /** The events and tasks of a run of days as a list, grouped by day; days without either are left out. */
-export function AgendaView({ start, end, occurrences, calendars, onOpen, taskProps }: Props) {
+export function AgendaView({ start, end, now, occurrences, calendars, onOpen, taskProps }: Props) {
   const sorted = [...occurrences].sort(byStart);
   const days: { day: Date; events: Occurrence[]; tasks: Task[] }[] = [];
   for (let day = start; day < end; day = addDays(day, 1)) {
@@ -29,8 +32,18 @@ export function AgendaView({ start, end, occurrences, calendars, onOpen, taskPro
     <div className="agenda" data-view>
       {days.length === 0 && <p className="empty">{t("agenda.empty")}</p>}
       {days.map(({ day, events, tasks }) => (
-        <section key={isoDate(day)} className="agenda-day" aria-labelledby={`agenda-${isoDate(day)}`}>
-          <h2 id={`agenda-${isoDate(day)}`}>{formatDate(day, { weekday: "long", day: "numeric", month: "long" })}</h2>
+        <section
+          key={isoDate(day)}
+          className="agenda-day"
+          aria-labelledby={`agenda-${isoDate(day)}`}
+          data-today={isoDate(day) === isoDate(now) ? "" : undefined}
+        >
+          <h2 id={`agenda-${isoDate(day)}`} aria-label={formatDate(day, { weekday: "long", day: "numeric", month: "long" })}>
+            <span aria-hidden>{formatDate(day, { weekday: "long" })}</span>
+            <span className="big" aria-hidden>
+              {formatDate(day, { day: "numeric", month: "short" })}
+            </span>
+          </h2>
           <ul>
             {taskProps &&
               tasks.map((task) => (
@@ -46,12 +59,13 @@ export function AgendaView({ start, end, occurrences, calendars, onOpen, taskPro
                   <button
                     type="button"
                     className="agenda-event"
+                    style={{ "--c": calendars.get(o.calendarId)?.color ?? "#c4553b" } as CSSProperties}
                     data-response={o.invitation?.response}
                     data-kind={o.kind}
                     aria-label={[title, time, o.location, kindNote(o), invitationNote(o)].filter(Boolean).join(", ")}
                     onClick={() => onOpen(o)}
                   >
-                    <span className="swatch" style={{ background: calendars.get(o.calendarId)?.color ?? "#4f6bed" }} aria-hidden />
+                    <span className="swatch" aria-hidden />
                     <span className="agenda-title">{title}</span>{" "}
                     <span className="agenda-time">{time}</span>{" "}
                     {o.location && <span className="agenda-location">{o.location}</span>}

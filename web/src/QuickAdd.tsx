@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api, type QuickAddDraft } from "./api.ts";
 import { addDaysToIso, formatDate, formatIsoDate, formatTime, toLocalInput } from "./dates.ts";
+import { Icon } from "./Icon.tsx";
 import { t } from "./i18n.ts";
 import { describeRule } from "./recurrence.ts";
 
@@ -96,7 +97,9 @@ export function QuickAdd({ onAdd, onMore }: Props) {
   const shown = text.trim() !== "" ? preview?.draft : undefined;
   return (
     <form className="quick-add" onSubmit={submit}>
-      <input
+      <div className="quick-add-field">
+        <Icon name="sparkle" size={16} />
+        <input
         type="text"
         aria-label={t("quickAdd.label")}
         placeholder={t("quickAdd.placeholder")}
@@ -105,17 +108,18 @@ export function QuickAdd({ onAdd, onMore }: Props) {
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         aria-describedby={shown ? previewId : undefined}
-      />
+        />
+      </div>
       {(shown || error) && (
         <div className="quick-add-preview" role="region" aria-label={t("quickAdd.preview")} id={previewId}>
           {shown && <DraftSummary draft={shown} />}
           {error && <p role="alert">{error}</p>}
           <div className="buttons">
-            <button type="submit" disabled={busy || !shown}>
-              {t("quickAdd.add")}
-            </button>
-            <button type="button" disabled={busy || !shown} onClick={more}>
+            <button type="button" className="ghost" disabled={busy || !shown} onClick={more}>
               {t("quickAdd.more")}
+            </button>
+            <button type="submit" className="primary" disabled={busy || !shown}>
+              {t("quickAdd.add")}
             </button>
           </div>
         </div>
