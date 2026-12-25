@@ -133,4 +133,64 @@ void main() {
 
     expect(find.text('Busy'), findsOneWidget);
   });
+
+  for (final brightness in const [Brightness.light, Brightness.dark]) {
+    testWidgets(
+      'EventBlock applies OKLab pressed Event Tint in ${brightness.name} mode',
+      (tester) async {
+        const calColor = Color(0xFF3D56D6);
+        final paper = brightness == Brightness.dark
+            ? StudioPaperTheme.dark
+            : StudioPaperTheme.light;
+        final restingBg = EventTintColors.resolve(calColor, paper).background;
+        final pressedBg = mixOklab(
+          calColor,
+          paper.surface,
+          brightness == Brightness.dark ? 0.32 : 0.23,
+        );
+        expect(pressedBg, isNot(restingBg));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StudioPaperTheme.themeData(brightness),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 200,
+                  height: 60,
+                  child: EventBlock(
+                    occurrence: sampleOccurrence,
+                    calendarColor: calColor,
+                    onTap: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        BoxDecoration decoration() {
+          final container = tester.widget<Container>(
+            find.descendant(
+              of: find.byType(EventBlock),
+              matching: find.byType(Container),
+            ),
+          );
+          return container.decoration! as BoxDecoration;
+        }
+
+        expect(decoration().color, restingBg);
+
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.byType(EventBlock)),
+        );
+        await tester.pump();
+        expect(decoration().color, pressedBg);
+
+        await gesture.up();
+        await tester.pump();
+        expect(decoration().color, restingBg);
+      },
+    );
+  }
 }

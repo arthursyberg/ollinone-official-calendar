@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ollinone_calendar/api/calendar_api.dart';
+import 'package:ollinone_calendar/dates/date_utils.dart';
 import 'package:ollinone_calendar/theme/studio_paper_theme.dart';
 
 /// Tight-cornered Studio Paper modal sheet for viewing, creating,
@@ -10,11 +11,13 @@ class TasksSheet extends StatefulWidget {
     required this.api,
     required this.initialTasks,
     required this.onTasksChanged,
+    this.isOffline = false,
   });
 
   final CalendarApiClient api;
   final List<CalendarTask> initialTasks;
   final ValueChanged<List<CalendarTask>> onTasksChanged;
+  final bool isOffline;
 
   @override
   State<TasksSheet> createState() => _TasksSheetState();
@@ -48,9 +51,7 @@ class _TasksSheetState extends State<TasksSheet> {
       lastDate: DateTime(2100),
     );
     if (picked == null) return;
-    final m = picked.month.toString().padLeft(2, '0');
-    final d = picked.day.toString().padLeft(2, '0');
-    setState(() => _dueDate = '${picked.year}-$m-$d');
+    setState(() => _dueDate = formatYmd(picked));
   }
 
   Future<void> _createTask() async {
@@ -179,6 +180,7 @@ class _TasksSheetState extends State<TasksSheet> {
                       child: TextField(
                         key: const Key('task-title-input'),
                         controller: _titleController,
+                        enabled: !widget.isOffline,
                         decoration: InputDecoration(
                           hintText: 'New task...',
                           isDense: true,
@@ -186,7 +188,7 @@ class _TasksSheetState extends State<TasksSheet> {
                             borderRadius: BorderRadius.circular(paper.r),
                           ),
                         ),
-                        onSubmitted: (_) => _createTask(),
+                        onSubmitted: widget.isOffline ? null : (_) => _createTask(),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -196,13 +198,14 @@ class _TasksSheetState extends State<TasksSheet> {
                         color: _dueDate != null ? paper.accent : paper.ink3,
                         size: 20,
                       ),
-                      onPressed: _pickDueDate,
+                      onPressed: widget.isOffline ? null : _pickDueDate,
                       tooltip: _dueDate ?? 'Set due date',
                     ),
                     const SizedBox(width: 4),
                     ElevatedButton(
                       key: const Key('task-add-button'),
-                      onPressed: _busy ? null : _createTask,
+                      onPressed:
+                          (_busy || widget.isOffline) ? null : _createTask,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: paper.accent,
                         foregroundColor: paper.accentInk,
@@ -258,7 +261,9 @@ class _TasksSheetState extends State<TasksSheet> {
                               children: [
                                 InkWell(
                                   key: Key('task-toggle-${task.id}'),
-                                  onTap: () => _toggleTask(task),
+                                  onTap: widget.isOffline
+                                      ? null
+                                      : () => _toggleTask(task),
                                   borderRadius: BorderRadius.circular(paper.rXs),
                                   child: Padding(
                                     padding: const EdgeInsets.all(4),
@@ -314,7 +319,9 @@ class _TasksSheetState extends State<TasksSheet> {
                                     color: paper.ink3,
                                     size: 18,
                                   ),
-                                  onPressed: () => _deleteTask(task),
+                                  onPressed: widget.isOffline
+                                      ? null
+                                      : () => _deleteTask(task),
                                   tooltip: 'Delete task',
                                 ),
                               ],
