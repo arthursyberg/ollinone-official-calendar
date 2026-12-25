@@ -38,3 +38,9 @@ oidc:
 
 notices:
   endpoint: /ollinone/notices
+
+sisterApp:
+  id: fyi.ollinone.calendar.mobile
+  stores:
+    appStore: https://apps.apple.com/app/ollinone-calendar/id000000000
+    playStore: https://play.google.com/store/apps/details?id=fyi.ollinone.calendar.mobile
