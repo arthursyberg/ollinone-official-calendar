@@ -1,0 +1,169 @@
+import { and, eq } from "drizzle-orm";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { isUuid, type Calendars } from "./calendars.ts";
+import type { Clock } from "./clock.ts";
+import { eventGuests, events } from "./db/schema.ts";
+import { toMaster, type Event, type Events } from "./events.ts";
+import {
+  addGuests,
+  findUser,
+  guestRow,
+  guestsFor,
+  levelOf,
+  organizerOf,
+  permissionsOf,
+  type Guest,
+  type GuestResponse,
+  type Invitation,
+  type Proposal,
+} from "./guests.ts";
+import type { User } from "./sessions.ts";
+
+/**
+ * Invitations: the organizer's side (adding and removing guests, accepting
+ * or declining proposed times) and the guest's (answering, hiding a
+ * declined invitation, proposing a new time). Who may do what is decided
+ * by `levelOf` (`src/guests.ts`); the event itself is read and changed
+ * through `Events`, so accepting a proposal is an ordinary edit.
+ */
+export interface Invitations {
+  /**
+   * Invites the User named `username` (the organizer side, or a guest when
+   * the organizer lets guests invite others). Inviting someone already
+   * invited changes nothing. "organizer" for the calendar's owner,
+   * "not-a-meeting" for out of office and focus time (`src/away.ts`).
+   */
+  invite(
+    user: User,
+    eventId: string,
+    username: string,
+  ): Promise<Guest | "not-found" | "forbidden" | "unknown-user" | "organizer" | "not-a-meeting">;
+  /** Removes a guest (the organizer side only). */
+  uninvite(user: User, eventId: string, sub: string): Promise<"removed" | "not-found" | "forbidden">;
+  /**
+   * The User's answer, and whether a declined invitation is hidden from
+   * their views ("invalid": hiding one not declined). Answering anything
+   * but "declined" shows it again.
+   */
+  respond(user: User, eventId: string, answer: { response?: GuestResponse; hidden?: boolean }): Promise<Invitation | "not-invited" | "invalid">;
+  /**
+   * A guest proposes a new time (replacing an earlier proposal). A
+   * repeating event's proposal names one occurrence. "invalid": times of
+   * the wrong kind (dates for all-day events, instants otherwise), an end
+   * before the start, or an occurrence missing or not the event's.
+   */
+  propose(user: User, eventId: string, proposal: Proposal & { dates: boolean }): Promise<Guest | "not-invited" | "invalid">;
+  withdraw(user: User, eventId: string): Promise<"withdrawn" | "not-invited">;
+  /**
+   * The organizer side accepts (the event, or that occurrence alone, moves
+   * to the proposed time and the guest's answer becomes "accepted") or
+   * declines (the proposal goes) a guest's proposal.
+   */
+  decide(user: User, eventId: string, sub: string, accept: boolean): Promise<Event | "not-found" | "forbidden" | "invalid">;
+}
+
+export function createInvitations(
+  db: NodePgDatabase,
+  clock: Clock,
+  calendars: Calendars,
+  events_: Events,
+): Invitations {
+  async function access(user: User, eventId: string) {
+    if (!isUuid(eventId)) return null;
+    const [row] = await db.select().from(events).where(eq(events.id, eventId));
+    if (!row) return null;
+    const role = await calendars.access(user, row.calendarId);
+    const guest = await guestRow(db, eventId, user.sub);
+    const level = levelOf(role, guest, row.visibility as Event["visibility"]);
+    if (!level || level === "busy") return null;
+    return { row, guest, level };
+  }
+
+  async function guestAs(user: User, eventId: string, sub: string, level: "edit" | "guest") {
+    const found = await access(user, eventId);
+    const list = found ? await guestsFor(db, eventId, user.sub, level, permissionsOf(found.row)) : [];
+    return list.find((g) => g.sub === sub) ?? null;
+  }
+
+  function setGuest(eventId: string, sub: string, values: Partial<typeof eventGuests.$inferInsert>) {
+    return db
+      .update(eventGuests)
+      .set(values)
+      .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub)))
+      .returning();
+  }
+
+  return {
+    async invite(user, eventId, username) {
+      const found = await access(user, eventId);
+      if (!found) return "not-found";
+      if (found.level !== "edit" && !(found.level === "guest" && found.row.guestsInvite)) return "forbidden";
+      if (found.row.kind !== "event") return "not-a-meeting";
+      const person = await findUser(db, username);
+      if (!person) return "unknown-user";
+      if (person.sub === (await organizerOf(db, found.row.calendarId))?.sub) return "organizer";
+      await addGuests(db, eventId, [person.sub], clock.now());
+      return (await guestAs(user, eventId, person.sub, found.level === "edit" ? "edit" : "guest")) ?? "not-found";
+    },
+
+    async uninvite(user, eventId, sub) {
+      const found = await access(user, eventId);
+      if (!found) return "not-found";
+      if (found.level !== "edit") return "forbidden";
+      const removed = await db
+        .delete(eventGuests)
+        .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub)))
+        .returning();
+      return removed.length > 0 ? "removed" : "not-found";
+    },
+
+    async respond(user, eventId, answer) {
+      const found = await access(user, eventId);
+      if (!found?.guest) return "not-invited";
+      const response = answer.response ?? (found.guest.response as GuestResponse);
+      const hidden = response === "declined" ? (answer.hidden ?? found.guest.hidden) : false;
+      if (answer.hidden && response !== "declined") return "invalid";
+      // Their own answer replaces an out-of-office decline's message.
+      const [row] = await setGuest(eventId, user.sub, { response, hidden, message: null });
+      return row ? { response: row.response as GuestResponse, hidden: row.hidden } : "not-invited";
+    },
+
+    async propose(user, eventId, proposal) {
+      const found = await access(user, eventId);
+      if (!found?.guest) return "not-invited";
+      if (proposal.dates !== found.row.allDay || proposal.end <= proposal.start) return "invalid";
+      if (found.row.rrule ? !proposal.occurrence || !(await events_.get(user, eventId, proposal.occurrence)) : proposal.occurrence) return "invalid";
+      await setGuest(eventId, user.sub, { proposedStart: proposal.start, proposedEnd: proposal.end, proposedFor: proposal.occurrence ?? null });
+      return (await guestAs(user, eventId, user.sub, "guest")) ?? "not-invited";
+    },
+
+    async withdraw(user, eventId) {
+      const found = await access(user, eventId);
+      if (!found?.guest) return "not-invited";
+      await setGuest(eventId, user.sub, { proposedStart: null, proposedEnd: null, proposedFor: null });
+      return "withdrawn";
+    },
+
+    async decide(user, eventId, sub, accept) {
+      const found = await access(user, eventId);
+      if (!found) return "not-found";
+      if (found.level !== "edit") return "forbidden";
+      const guest = await guestRow(db, eventId, sub);
+      if (!guest?.proposedStart || !guest.proposedEnd) return "not-found";
+      const cleared = { proposedStart: null, proposedEnd: null, proposedFor: null };
+      if (accept) {
+        const allDay = found.row.allDay;
+        const changes = { start: guest.proposedStart, end: guest.proposedEnd, dates: { start: allDay, end: allDay } };
+        const target = guest.proposedFor ? { occurrence: guest.proposedFor, scope: "this" as const } : undefined;
+        const updated = await events_.update(user, eventId, changes, target);
+        if (typeof updated === "string") return updated;
+        await setGuest(eventId, sub, { ...cleared, response: "accepted", message: null });
+      } else {
+        await setGuest(eventId, sub, cleared);
+      }
+      const event = await events_.get(user, eventId, guest.proposedFor ?? undefined);
+      // An accepted proposal may have moved the occurrence: read the series then.
+      return event ?? (await events_.get(user, eventId)) ?? "not-found";
+    },
+  };
+}

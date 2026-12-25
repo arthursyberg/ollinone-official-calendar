@@ -1,0 +1,232 @@
+import type { Browser as Chromium, BrowserContext, Page } from "playwright";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "vitest";
+import type { Browser } from "./harness/browser.ts";
+import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
+import { createTestDatabase } from "./harness/postgres.ts";
+import { launchChromium, openPage } from "./harness/real-browser.ts";
+import { signIn } from "./harness/sign-in.ts";
+import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
+import { createEvent } from "./harness/people.ts";
+
+// The installable PWA and its offline copy, in a real browser.
+
+let chromium: Chromium;
+let hub: StandInHub;
+let calendar: RunningCalendar;
+let anaSub: string;
+let ana: Browser;
+let page: Page;
+let context: BrowserContext;
+
+const ZONE = "Europe/Prague";
+// The Hub's access tokens last 15 minutes.
+const PAST_ACCESS_TOKEN = 16 * 60 * 1000;
+
+beforeAll(async () => {
+  chromium = await launchChromium();
+});
+
+afterAll(async () => {
+  await chromium?.close();
+});
+
+beforeEach(async () => {
+  hub = await startStandInHub();
+  calendar = await startCalendar({ hub, database: await createTestDatabase() });
+  await calendar.ready;
+  anaSub = hub.addUser("ana");
+  ana = calendar.browser();
+  await signIn(calendar, hub, ana, "ana");
+  ({ page, context } = await openPage(chromium, calendar, { signedIn: ana, timezoneId: ZONE }));
+});
+
+afterEach(async () => {
+  await context?.close();
+  await calendar?.stop();
+  await hub?.stop();
+});
+
+test("the manifest, service worker and icons are served without a session", async () => {
+  const browser = calendar.browser();
+
+  const manifest = await browser.get(`${calendar.config.appUrl}/manifest.webmanifest`, { follow: false });
+  expect(manifest.status).toBe(200);
+  expect(manifest.headers.get("content-type")).toMatch(/application\/manifest\+json/);
+  const parsed = JSON.parse(manifest.body);
+  expect(parsed).toMatchObject({ name: "Calendar", start_url: "/", scope: "/", display: "standalone" });
+
+  for (const icon of parsed.icons as { src: string }[]) {
+    const res = await browser.get(`${calendar.config.appUrl}${icon.src}`, { follow: false });
+    expect(res.status, icon.src).toBe(200);
+  }
+
+  const worker = await browser.get(`${calendar.config.appUrl}/sw.js`, { follow: false });
+  expect(worker.status).toBe(200);
+  expect(worker.headers.get("content-type")).toMatch(/javascript/);
+  // Always checked for updates.
+  expect(worker.headers.get("cache-control")).toBe("no-cache");
+});
+
+test("Calendar is installable", async () => {
+  await open("view=week&date=2026-06-15");
+  await controlled();
+
+  const cdp = await context.newCDPSession(page);
+  const manifest = await cdp.send("Page.getAppManifest");
+  const { installabilityErrors } = await cdp.send("Page.getInstallabilityErrors");
+
+  expect(manifest.url).toBe(`${calendar.config.appUrl}/manifest.webmanifest`);
+  expect(manifest.errors).toEqual([]);
+  // Only what comes from the test browser itself: Playwright's contexts are
+  // incognito, and its routed origin doesn't count as secure for install.
+  const fromTestBrowser = new Set(["in-incognito", "not-from-secure-origin"]);
+  expect(installabilityErrors.filter((e) => !fromTestBrowser.has(e.errorId))).toEqual([]);
+});
+
+test("recently viewed ranges stay readable offline", async () => {
+  await newEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
+  await newEvent("Retro", "2026-06-24T15:00:00+02:00", "2026-06-24T16:00:00+02:00");
+  await newEvent("Unseen", "2026-09-09T10:00:00+02:00", "2026-09-09T11:00:00+02:00");
+  await open("view=week&date=2026-06-15");
+  await controlled();
+  await open("view=week&date=2026-06-15");
+  await expect.poll(() => eventTitles()).toEqual(["Standup"]);
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect.poll(() => eventTitles()).toEqual(["Retro"]);
+
+  await goOffline();
+  await open("view=week&date=2026-06-15");
+
+  await expect.poll(() => eventTitles()).toEqual(["Standup"]);
+  await expect.poll(() => page.getByRole("status").allTextContents()).toEqual([expect.stringMatching(/offline/i)]);
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect.poll(() => eventTitles()).toEqual(["Retro"]);
+  await page.getByRole("button", { name: "Next week" }).click();
+  await expect.poll(() => eventTitles()).toEqual([]);
+});
+
+test("after signing out of the Hub, opening Calendar wipes the offline copy", async () => {
+  await seenOnline();
+  hub.signOut(anaSub);
+  // The page load goes to the Hub, which now shows its sign-in form. (The
+  // navigation the service worker answers with a redirect reports aborted.)
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+  await page.waitForURL((url) => url.pathname === "/app-sign-in");
+
+  await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
+  await goOffline();
+  await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
+});
+
+test("after another User signs in at the Hub, opening Calendar shows them, with none of the first User's copy", async () => {
+  hub.addUser("ben");
+  await seenOnline();
+  // Ben signs in at the Hub in the same browser.
+  await context.request.post(`${hub.publicOrigin}/sign-in`, { form: { username: "ben" } });
+
+  // The trip to the Hub ends Ana's session, and her page, still open while
+  // this one loads, may reload itself into the same trip, aborting ours.
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+  await page.locator("[data-view]").waitFor();
+
+  await expect.poll(() => page.evaluate(() => JSON.parse((globalThis as any).document.getElementById("boot").textContent).user.username)).toBe("ben");
+  await expect.poll(() => eventTitles()).toEqual([]);
+  await goOffline();
+  await open("view=week&date=2026-06-15");
+  await expect.poll(() => eventTitles()).toEqual([]);
+});
+
+test("a session the Hub ends wipes the offline copy at the next API call", async () => {
+  await seenOnline();
+  // The next API call is answered "sign in required"; the app then reloads
+  // into sign-in. Within a heartbeat the live stream ends and the page asks
+  // why, so that call comes by itself: a click of ours could land in the
+  // middle of the reload.
+  const refused = page.waitForResponse((res) => new URL(res.url()).pathname.startsWith("/api/") && res.status() === 401);
+  hub.restrict(anaSub);
+  calendar.clock.advance(PAST_ACCESS_TOKEN);
+  await refused;
+
+  await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
+  await goOffline();
+  await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
+});
+
+test("a session the Hub ends wipes the offline copy when Calendar is opened again", async () => {
+  await seenOnline();
+  hub.deleteUser(anaSub);
+  calendar.clock.advance(PAST_ACCESS_TOKEN);
+
+  // Sent to sign in at the Hub.
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+
+  await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
+  await goOffline();
+  await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
+});
+
+/** Ana has seen a week with an event online, so it's in the offline copy. */
+async function seenOnline() {
+  await newEvent("Standup", "2026-06-16T09:00:00+02:00", "2026-06-16T09:30:00+02:00");
+  await open("view=week&date=2026-06-15");
+  await controlled();
+  await open("view=week&date=2026-06-15");
+  await expect.poll(() => eventTitles()).toEqual(["Standup"]);
+  const saved = await savedCopies();
+  expect(saved).toContain("/");
+  expect(saved.some((path) => path.startsWith("/api/occurrences"))).toBe(true);
+}
+
+/** The pages and API answers kept on this device for Calendar's origin (paths with query). */
+async function savedCopies(): Promise<string[]> {
+  return page.evaluate(async () => {
+    // Runs in the page; the tests' TypeScript has no DOM types.
+    const { caches } = globalThis as unknown as {
+      caches: { keys(): Promise<string[]>; open(name: string): Promise<{ keys(): Promise<{ url: string }[]> }> };
+    };
+    const paths: string[] = [];
+    for (const name of await caches.keys()) {
+      for (const request of await (await caches.open(name)).keys()) {
+        const url = new URL(request.url);
+        paths.push(url.pathname + url.search);
+      }
+    }
+    return paths.filter((path) => path === "/" || path.startsWith("/api/"));
+  });
+}
+
+/** `savedCopies`, looked at from `url` (a page on Calendar's origin that needs no session). */
+async function savedCopiesFrom(url: string): Promise<string[]> {
+  await page.goto(url);
+  return savedCopies();
+}
+
+async function newEvent(title: string, start: string, end: string) {
+  await createEvent(ana, { title, start, end, timeZone: ZONE });
+}
+
+/** Every request to Calendar fails from now on, as without a connection. */
+async function goOffline() {
+  await context.route(`${new URL(calendar.config.appUrl).origin}/**`, (route) => route.abort("internetdisconnected"));
+}
+
+/** The titles of the events shown in the view. */
+async function eventTitles(): Promise<string[]> {
+  return page
+    .getByRole("main")
+    .locator("[data-event] .event-title")
+    .allTextContents();
+}
+
+/** Opens Calendar at `?query` and waits for the view to show. */
+async function open(query: string) {
+  await page.goto(`${calendar.config.appUrl}/?${query}`);
+  await page.locator("[data-view]").waitFor();
+}
+
+/** Waits until the service worker controls the page. */
+async function controlled() {
+  await page.waitForFunction(
+    () => (globalThis as unknown as { navigator: { serviceWorker?: { controller: unknown } } }).navigator.serviceWorker?.controller != null,
+  );
+}
