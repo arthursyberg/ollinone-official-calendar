@@ -99,10 +99,10 @@ test("a page whose session ended goes back through sign-in", async () => {
   const p = await openWeek(ana);
   await live(p);
 
-  // Signed out from another tab of the same browser.
-  // The service worker makes /auth/ requests itself: watch the whole context.
-  const signingIn = p.context().waitForEvent("request", { predicate: (r) => new URL(r.url()).pathname === "/auth/sign-in", timeout: 10_000 });
-  await ana.browser.post(`${calendar.config.appUrl}/auth/sign-out`, {}, { follow: false });
+  // Restricted at the Hub: Calendar's next renewal is refused.
+  hub.restrict(ana.sub);
+  calendar.clock.advance(16 * 60 * 1000);
 
-  await signingIn;
+  // It reloads into sign-in, where the Hub's page refuses a Restricted User.
+  await expect.poll(() => new URL(p.url()).pathname, { timeout: 10_000 }).toBe("/app-sign-in");
 });

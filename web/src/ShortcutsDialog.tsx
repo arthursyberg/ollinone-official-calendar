@@ -53,13 +53,14 @@ export function ShortcutsDialog({ onClose }: { onClose(): void }) {
 
   return (
     <dialog ref={dialog} className="calendar-dialog shortcuts-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
+      <div className="dialog-body">
       <h2 id={titleId}>{t("shortcuts.title")}</h2>
       {GROUPS.map((group) => (
         <section key={group.title} aria-labelledby={`${titleId}-${group.title}`}>
           <h3 id={`${titleId}-${group.title}`}>{t(group.title)}</h3>
           <dl>
             {group.items.map((item) => (
-              <div key={item.label} className="shortcut">
+              <div key={item.label} style={{ display: "contents" }}>
                 <dt>
                   {item.keys.map((key, i) => (
                     <span key={key}>
@@ -79,6 +80,7 @@ export function ShortcutsDialog({ onClose }: { onClose(): void }) {
         <button type="button" onClick={onClose} autoFocus>
           {t("dialog.close")}
         </button>
+      </div>
       </div>
     </dialog>
   );

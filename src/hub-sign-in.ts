@@ -20,8 +20,8 @@ export interface HubSignIn {
   finish(callbackUrl: URL, pending: PendingSignIn): Promise<HubTokens>;
   /** Renews with a refresh token. */
   renew(refreshToken: string): Promise<RenewResult>;
-  /** The Hub's end-session URL that signs the User out of Calendar in every browser. */
-  endSessionUrl(idToken: string): Promise<string>;
+  /** Asks the Hub to drop a refresh token Calendar no longer uses. Throws if the Hub can't be reached. */
+  revoke(refreshToken: string): Promise<void>;
 }
 
 export interface PendingSignIn {
@@ -167,13 +167,10 @@ export function createHubSignIn(config: Config, clock: Clock): HubSignIn {
       }
     },
 
-    async endSessionUrl(idToken) {
+    async revoke(refreshToken) {
       const as = await hub();
-      if (!as.end_session_endpoint) throw new Error("the Hub has no end-session endpoint");
-      const url = new URL(as.end_session_endpoint);
-      url.searchParams.set("id_token_hint", idToken);
-      url.searchParams.set("post_logout_redirect_uri", `${config.appUrl}/`);
-      return url.toString();
+      const res = await oauth.revocationRequest(as, client(), clientAuth, refreshToken, options);
+      await oauth.processRevocationResponse(res);
     },
   };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type Booking, type BookingPage, type CalendarInfo, type Occurrence, type Task } from "./api.ts";
+import { api, type CalendarInfo, type Occurrence, type Task } from "./api.ts";
 import { isoDate } from "./dates.ts";
 
 // The data App shows, each loaded by its own hook. Live updates (and
@@ -116,24 +116,4 @@ export function useTasks(rangeStart: number | undefined, rangeEnd: number | unde
   }
 
   return { rangeTasks, allTasks, reloadTasks, toggleTask };
-}
-
-/** Booking pages and the bookings waiting for approval (sidebar). */
-export function useBookings() {
-  const [bookingPages, setBookingPages] = useState<BookingPage[]>([]);
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const latest = useRef(0);
-  const reloadBookings = useCallback(async () => {
-    const request = ++latest.current;
-    const [pages, list] = await Promise.all([api.bookingPages(), api.bookings()]);
-    if (request !== latest.current) return;
-    setBookingPages(pages);
-    setBookings(list);
-  }, []);
-
-  useEffect(() => {
-    reloadBookings().catch(() => {});
-  }, [reloadBookings]);
-
-  return { bookingPages, bookings, reloadBookings };
 }

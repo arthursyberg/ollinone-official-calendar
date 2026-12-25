@@ -1,6 +1,7 @@
-import { chromium, type Browser as Chromium, type BrowserContext, type BrowserContextOptions, type Page } from "playwright";
+import { chromium, type Browser as Chromium, type BrowserContext, type BrowserContextOptions, type Page, type Route } from "playwright";
 import type { Browser } from "./browser.ts";
 import type { RunningCalendar } from "./calendar.ts";
+import { HUB_SESSION_COOKIE } from "./stand-in-hub.ts";
 
 /**
  * A real browser (headless Chromium via Playwright) for UI flows. It runs
@@ -59,31 +60,90 @@ export async function openPage(
     await context.addCookies([
       { name: "calendar_session", value: session, domain: appUrl.hostname, path: "/", secure: true, httpOnly: true, sameSite: "Lax" },
     ]);
+    // And the Hub's: every page load asks the Hub who is signed in.
+    const hubOrigin = new URL(calendar.config.oidc.issuer).origin;
+    const hubSession = options.signedIn.cookie(hubOrigin, HUB_SESSION_COOKIE);
+    if (hubSession) {
+      await context.addCookies([
+        { name: HUB_SESSION_COOKIE, value: hubSession, domain: new URL(hubOrigin).hostname, path: "/", httpOnly: true, sameSite: "Lax" },
+      ]);
+    }
   }
 
-  await context.route(`${appUrl.origin}/**`, async (route) => {
+  // Chromium sends the hop after a routed redirect to the network, where
+  // `config.appUrl` doesn't resolve, so redirects between Calendar and the
+  // Hub (every page load asks the Hub who is signed in) are followed here,
+  // with the context's cookies, for page loads. A trip that ends on a Hub page (its sign-in
+  // form) sends the browser there, so the page shows it at its own address.
+  const hubOrigin = new URL(calendar.config.oidc.issuer).origin;
+  await context.route(`${appUrl.origin}/**`, (route) =>
+    // A request still on its way when the test ends meets a closed context
+    // or a stopped Calendar: the browser sees it fail, as it would offline.
+    forward(route).catch(() => route.abort("failed").catch(() => {})),
+  );
+  async function forward(route: Route) {
     const request = route.request();
-    const url = new URL(request.url());
     const headers = Object.fromEntries(
-      Object.entries(await request.allHeaders()).filter(([name]) => !DROP_REQUEST.has(name) && !name.startsWith(":")),
+      Object.entries(await request.allHeaders()).filter(([name]) => !DROP_REQUEST.has(name) && !name.startsWith(":") && name !== "cookie"),
     );
-    const res = await fetch(`${calendar.url}${url.pathname}${url.search}`, {
-      method: request.method(),
-      headers,
-      body: request.postDataBuffer() ?? undefined,
-      redirect: "manual",
-    });
+    let url = new URL(request.url());
+    let init: RequestInit = { method: request.method(), body: request.postDataBuffer() ?? undefined };
+    let res: Response;
+    for (let hop = 0; ; hop++) {
+      if (hop === 20) throw new Error(`too many redirects from ${request.url()}`);
+      const target = url.origin === appUrl.origin ? `${calendar.url}${url.pathname}${url.search}` : url.toString();
+      const cookie = (await context.cookies(url.toString())).map((c) => `${c.name}=${c.value}`).join("; ");
+      res = await fetch(target, { ...init, headers: { ...headers, ...(cookie ? { cookie } : {}) }, redirect: "manual" });
+      await keepCookies(context, url, res.headers.getSetCookie());
+      const location = res.headers.get("location");
+      const next = location && res.status >= 300 && res.status < 400 ? new URL(location, url) : null;
+      // Only page loads follow: a script's fetch (the service worker's own
+      // `redirect: "manual"`) gets the redirect itself.
+      if (next && request.resourceType() === "document" && (next.origin === appUrl.origin || next.origin === hubOrigin)) {
+        await res.body?.cancel();
+        url = next;
+        if (res.status !== 307 && res.status !== 308) init = { method: "GET" };
+        continue;
+      }
+      if (url.origin !== appUrl.origin) {
+        await res.body?.cancel();
+        await route.fulfill({ status: 302, headers: { location: url.toString(), "cache-control": "no-store" } });
+        return;
+      }
+      break;
+    }
     const responseHeaders: Record<string, string> = {};
     res.headers.forEach((value, name) => {
       if (!DROP_RESPONSE.has(name) && name !== "set-cookie") responseHeaders[name] = value;
     });
-    const cookies = res.headers.getSetCookie();
-    if (cookies.length > 0) responseHeaders["set-cookie"] = cookies.join("\n");
     await route.fulfill({ status: res.status, headers: responseHeaders, body: Buffer.from(await res.arrayBuffer()) });
-  });
+  }
 
   await bridgeEventSource(context, calendar);
   return { page: await context.newPage(), context };
+}
+
+/** Stores a response's `Set-Cookie` headers in the context, as the browser would have. */
+async function keepCookies(context: BrowserContext, url: URL, setCookies: string[]) {
+  for (const header of setCookies) {
+    const [pair = "", ...attributes] = header.split(";").map((part) => part.trim());
+    const eq = pair.indexOf("=");
+    const name = pair.slice(0, eq);
+    const value = pair.slice(eq + 1);
+    const attr = new Map(attributes.map((a) => {
+      const i = a.indexOf("=");
+      return i < 0 ? [a.toLowerCase(), ""] : [a.slice(0, i).toLowerCase(), a.slice(i + 1)];
+    }));
+    const path = attr.get("path") ?? "/";
+    const maxAge = attr.has("max-age") ? Number(attr.get("max-age")) : undefined;
+    const expires = maxAge !== undefined ? Date.now() / 1000 + maxAge : attr.has("expires") ? Date.parse(attr.get("expires")!) / 1000 : -1;
+    if (maxAge !== undefined && maxAge <= 0 || (expires !== -1 && expires * 1000 <= Date.now())) {
+      await context.clearCookies({ name, domain: url.hostname, path });
+      continue;
+    }
+    const sameSite = ({ lax: "Lax", strict: "Strict", none: "None" } as const)[(attr.get("samesite") ?? "lax").toLowerCase() as "lax"] ?? "Lax";
+    await context.addCookies([{ name, value, domain: url.hostname, path, expires, httpOnly: attr.has("httponly"), secure: attr.has("secure"), sameSite }]);
+  }
 }
 
 type BridgeRequest = { action: "open"; id: number; url: string } | { action: "close"; id: number };

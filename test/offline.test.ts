@@ -105,51 +105,35 @@ test("recently viewed ranges stay readable offline", async () => {
   await expect.poll(() => eventTitles()).toEqual([]);
 });
 
-test("signing out wipes the offline copy", async () => {
+test("after signing out of the Hub, opening Calendar wipes the offline copy", async () => {
   await seenOnline();
+  hub.signOut(anaSub);
+  // The page load goes to the Hub, which now shows its sign-in form. (The
+  // navigation the service worker answers with a redirect reports aborted.)
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+  await page.waitForURL((url) => url.pathname === "/app-sign-in");
 
-  // Back at the signed-out page, through the Hub's end-session endpoint.
-  await Promise.all([
-    page.waitForURL(`${calendar.config.appUrl}/`, { waitUntil: "load" }),
-    page.getByRole("button", { name: "Sign out" }).click(),
-  ]);
-  await signedOutPage();
-
-  expect(await savedCopies()).toEqual([]);
+  await expect.poll(() => savedCopiesFrom(`${calendar.config.appUrl}/healthz`)).toEqual([]);
   await goOffline();
   await expect(page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`)).rejects.toThrow();
 });
 
-test("an API answer fetched while sign-out is on its way is not kept", async () => {
+test("after another User signs in at the Hub, opening Calendar shows them, with none of the first User's copy", async () => {
+  hub.addUser("ben");
   await seenOnline();
-  const kept = (await savedCopies()).find((path) => path.startsWith("/api/occurrences"))!;
-  // Another tab of Calendar on this device.
-  const other = await context.newPage();
-  await other.goto(`${calendar.config.appUrl}/healthz`);
-  // Hold the sign-out on its way to Calendar: the session is still alive.
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => (release = resolve));
-  let reachedCalendar!: () => void;
-  const signOutSent = new Promise<void>((resolve) => (reachedCalendar = resolve));
-  await context.route(`${calendar.config.appUrl}/auth/sign-out`, async (route) => {
-    reachedCalendar();
-    await released;
-    await route.fallback();
-  });
+  // Ben signs in at the Hub in the same browser.
+  await context.request.post(`${hub.publicOrigin}/sign-in`, { form: { username: "ben" } });
 
-  const signedOut = page.waitForURL(`${calendar.config.appUrl}/`, { waitUntil: "load" });
-  // Submitted from the page, so nothing waits for the held navigation.
-  await page.locator('form[action="/auth/sign-out"]').evaluate((form) => (form as unknown as { requestSubmit(): void }).requestSubmit());
-  await signOutSent;
-  // A refetch (the live stream reconnecting, say) starts after the wipe but
-  // before the session ends, and succeeds.
-  const status = await other.evaluate(async (path) => (await fetch(path)).status, kept);
-  expect(status).toBe(200);
-  release();
-  await signedOut;
-  await signedOutPage();
+  // The trip to the Hub ends Ana's session, and her page, still open while
+  // this one loads, may reload itself into the same trip, aborting ours.
+  await page.goto(`${calendar.config.appUrl}/?view=week&date=2026-06-15`).catch(() => {});
+  await page.locator("[data-view]").waitFor();
 
-  expect(await savedCopies()).toEqual([]);
+  await expect.poll(() => page.evaluate(() => JSON.parse((globalThis as any).document.getElementById("boot").textContent).user.username)).toBe("ben");
+  await expect.poll(() => eventTitles()).toEqual([]);
+  await goOffline();
+  await open("view=week&date=2026-06-15");
+  await expect.poll(() => eventTitles()).toEqual([]);
 });
 
 test("a session the Hub ends wipes the offline copy at the next API call", async () => {
@@ -224,11 +208,6 @@ async function newEvent(title: string, start: string, end: string) {
 /** Every request to Calendar fails from now on, as without a connection. */
 async function goOffline() {
   await context.route(`${new URL(calendar.config.appUrl).origin}/**`, (route) => route.abort("internetdisconnected"));
-}
-
-/** Waits for the page shown after sign-out. */
-async function signedOutPage() {
-  await page.getByRole("heading", { name: "You're signed out of Calendar" }).waitFor();
 }
 
 /** The titles of the events shown in the view. */

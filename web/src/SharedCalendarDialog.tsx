@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { CALENDAR_COLORS, personName, type CalendarInfo } from "./api.ts";
-import { SavedReminders } from "./Reminders.tsx";
+import { personName, type CalendarInfo } from "./api.ts";
+import { ColorPicker } from "./ColorPicker.tsx";
 import { t } from "./i18n.ts";
 import type { SharedRole } from "./api.ts";
 
@@ -58,8 +58,6 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
     }
   }
 
-  const colors = CALENDAR_COLORS.includes(calendar.color) ? CALENDAR_COLORS : [calendar.color, ...CALENDAR_COLORS];
-
   return (
     <dialog ref={dialog} className="calendar-dialog" aria-labelledby={titleId} onCancel={onClose} onClose={onClose}>
       <form onSubmit={submit}>
@@ -70,22 +68,7 @@ export function SharedCalendarDialog({ calendar, onSave, onLeave, onClose }: Pro
           {t("sharedCalendar.sharedBy", { owner: personName(calendar.owner), role: t(`roleLower.${calendar.role as SharedRole}`) })}
         </p>
         {calendar.description && <p className="hint">{calendar.description}</p>}
-        <fieldset className="colors">
-          <legend>{t("calendarDialog.yourColor")}</legend>
-          {colors.map((c) => (
-            <input
-              key={c}
-              type="radio"
-              name="color"
-              value={c}
-              aria-label={t("color.name", { color: c })}
-              checked={color === c}
-              onChange={() => setColor(c)}
-              style={{ background: c }}
-            />
-          ))}
-        </fieldset>
-        {calendar.role !== "freebusy" && <SavedReminders calendarId={calendar.id} label={t("reminders.defaults")} />}
+        <ColorPicker legend={t("calendarDialog.yourColor")} value={color} onChange={setColor} />
         {error && (
           <p className="error" role="alert">
             {error}

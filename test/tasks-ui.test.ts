@@ -123,8 +123,8 @@ test("ticking a task off completes it and fades it; unticking reopens it", async
 test("a task is created from the sidebar with a due date and time, and shows in the view", async () => {
   await open("view=week&date=2026-06-16");
 
-  await page.getByRole("button", { name: "New task" }).click();
-  const dialog = page.getByRole("dialog", { name: "New task" });
+  await page.getByRole("button", { name: "Add a to-do" }).click();
+  const dialog = page.getByRole("dialog", { name: "New to-do" });
   await dialog.getByLabel("Title").fill("Water the plants");
   await dialog.getByLabel("Due date").fill("2026-06-18");
   await dialog.getByLabel("Due time").fill("08:15");
@@ -140,11 +140,11 @@ test("a task is created from the sidebar with a due date and time, and shows in 
 test("tasks without a due date are listed in the sidebar, and a task is edited and deleted from its dialog", async () => {
   await createTask({ title: "Learn Czech" });
   await open("view=week&date=2026-06-16");
-  const sidebar = page.getByRole("region", { name: "Tasks" });
+  const sidebar = page.getByRole("region", { name: "To-dos" });
   await sidebar.getByRole("checkbox", { name: "Learn Czech" }).waitFor();
 
   await sidebar.getByRole("button", { name: /^Learn Czech/ }).click();
-  let dialog = page.getByRole("dialog", { name: "Edit task" });
+  let dialog = page.getByRole("dialog", { name: "Edit to-do" });
   await dialog.getByLabel("Due date").fill("2026-06-19");
   await dialog.getByRole("button", { name: "Save" }).click();
   await tick("Learn Czech").waitFor();
@@ -152,7 +152,7 @@ test("tasks without a due date are listed in the sidebar, and a task is edited a
   expect(await tasks()).toMatchObject([{ title: "Learn Czech", dueDate: "2026-06-19", dueTime: null }]);
 
   await main().getByRole("button", { name: /^Learn Czech/ }).click();
-  dialog = page.getByRole("dialog", { name: "Edit task" });
+  dialog = page.getByRole("dialog", { name: "Edit to-do" });
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect.poll(() => tick("Learn Czech").count()).toBe(0);
   expect(await tasks()).toEqual([]);

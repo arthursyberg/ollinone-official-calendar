@@ -108,11 +108,11 @@ test("the week view shows the User's events in their days, overlapping ones side
   expect(lunch.width).toBeGreaterThan(wednesday.width * 0.8);
 });
 
-test("the header shows the signed-in User and the week, with Sign out", async () => {
+test("the page shows the signed-in User and the week, and no Sign out (that's the Hub's)", async () => {
   await openWeek();
 
   await expect.poll(() => page.getByText("ana", { exact: true }).count()).toBeGreaterThan(0);
-  expect(await page.getByRole("button", { name: "Sign out" }).count()).toBe(1);
+  expect(await page.getByRole("button", { name: "Sign out" }).count()).toBe(0);
   expect(await page.getByRole("heading", { level: 1 }).textContent()).toMatch(/June 2026/);
 });
 
@@ -152,6 +152,7 @@ test("the event dialog edits every field", async () => {
   await dialog.getByLabel("End", { exact: true }).fill("2026-06-18T15:00");
   await dialog.getByLabel("Location").fill("Room 4");
   await dialog.getByLabel("Description").fill("Bring the roadmap.");
+  await dialog.getByText("More options").click();
   await dialog.getByLabel("Show as").selectOption("free");
   await dialog.getByLabel("Visibility").selectOption("private");
   await dialog.getByRole("button", { name: "Save" }).click();

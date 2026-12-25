@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { passOnSharedCalendars } from "./calendars.ts";
 import type { Clock } from "./clock.ts";
-import { pushDevices, sessions, users } from "./db/schema.ts";
+import { sessions, users } from "./db/schema.ts";
 import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
 
 /**
@@ -20,20 +20,16 @@ import type { HubSignIn, HubTokens } from "./hub-sign-in.ts";
  */
 export interface Sessions {
   /**
-   * Starts a session for a User who just signed in; returns the cookie
-   * value. `locale` (their browser's, null: unknown) becomes the User's for
-   * dates in pushes; an unknown one keeps what was there.
+   * A User just signed in through the Hub in a browser holding `cookie`
+   * (its session cookie, if any); returns the cookie to keep. The same User
+   * keeps their session with the new tokens; anyone else's session ends and
+   * a new one starts. Tokens no longer used go back to the Hub, without
+   * waiting. `locale` (their browser's, null: unknown) becomes the User's;
+   * an unknown one keeps what was there.
    */
-  create(tokens: HubTokens, locale?: string | null): Promise<string>;
+  signedIn(cookie: string | undefined, tokens: HubTokens, locale?: string | null): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
-  /**
-   * Sign-out: ends every session of the cookie's User, in every browser
-   * (their next request needs sign-in, and with no session left no more
-   * pushes go to their devices). Answers this session's latest ID token,
-   * for the Hub's end-session; null for no or an unknown session.
-   */
-  endEverywhere(cookie: string | undefined): Promise<string | null>;
   /**
    * Erases the User (User Deletion), in one transaction: their People record,
    * every session, settings, tasks, and their unshared calendars with all
@@ -57,24 +53,14 @@ export interface User {
   timeZone: string;
 }
 
-/**
- * `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`).
- * `erasing` runs inside `eraseUser`'s transaction once shared calendars
- * have passed on, before the rest goes (e.g. to email the outside guests
- * of the events about to be deleted).
- */
-export function createSessions(
-  db: NodePgDatabase,
-  clock: Clock,
-  hub: HubSignIn,
-  defaultTimeZone: string,
-  erasing?: (tx: NodePgDatabase, sub: string) => Promise<void>,
-): Sessions {
+/** `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`). */
+export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn, defaultTimeZone: string): Sessions {
   return {
-    async create(tokens, locale = null) {
+    async signedIn(current, tokens, locale = null) {
       const now = clock.now();
       const cookie = randomBytes(32).toString("base64url");
-      await db.transaction(async (tx) => {
+      const dropped: string[] = [];
+      const kept = await db.transaction(async (tx) => {
         await tx
           .insert(users)
           .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, locale, createdAt: now })
@@ -88,6 +74,18 @@ export function createSessions(
               locale: sql`coalesce(${locale}, ${users.locale})`,
             },
           });
+        if (current) {
+          const [had] = await tx.select().from(sessions).where(eq(sessions.id, sessionId(current))).for("update");
+          if (had) dropped.push(had.refreshToken);
+          if (had?.sub === tokens.sub) {
+            await tx
+              .update(sessions)
+              .set({ refreshToken: tokens.refreshToken, idToken: tokens.idToken, accessExpiresAt: tokens.accessExpiresAt, hubCheckedAt: now })
+              .where(eq(sessions.id, had.id));
+            return current;
+          }
+          if (had) await tx.delete(sessions).where(eq(sessions.id, had.id));
+        }
         await tx.insert(sessions).values({
           id: sessionId(cookie),
           sub: tokens.sub,
@@ -97,8 +95,11 @@ export function createSessions(
           createdAt: now,
           hubCheckedAt: now,
         });
+        return cookie;
       });
-      return cookie;
+      // Best effort: an unused refresh token also runs out at the Hub by itself.
+      for (const token of dropped) hub.revoke(token).catch(() => {});
+      return kept;
     },
 
     async currentUser(cookie) {
@@ -127,8 +128,6 @@ export function createSessions(
         const renewal = await hub.renew(locked.refreshToken);
         if (renewal.outcome === "refused") {
           await tx.delete(sessions).where(eq(sessions.id, id));
-          // The Hub no longer accepts the User: no more pushes to their devices.
-          await tx.delete(pushDevices).where(eq(pushDevices.sub, locked.sub));
           return { status: "sign-in-required" };
         }
         if (renewal.outcome === "unavailable") return { status: "hub-unavailable" };
@@ -145,18 +144,9 @@ export function createSessions(
       });
     },
 
-    async endEverywhere(cookie) {
-      if (!cookie) return null;
-      const [ended] = await db.delete(sessions).where(eq(sessions.id, sessionId(cookie))).returning({ sub: sessions.sub, idToken: sessions.idToken });
-      if (!ended) return null;
-      await db.delete(sessions).where(eq(sessions.sub, ended.sub));
-      return ended.idToken;
-    },
-
     async eraseUser(sub) {
       await db.transaction(async (tx) => {
         await passOnSharedCalendars(tx, sub);
-        await erasing?.(tx, sub);
         // Sessions, settings, preferences, shares with them and their
         // remaining (unshared) calendars with all events go with the User
         // (ON DELETE CASCADE); events they made elsewhere lose `created_by`.

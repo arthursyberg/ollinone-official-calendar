@@ -101,7 +101,7 @@ export interface NewCalendar {
 }
 
 /** Colors offered for calendars; the first is the default calendar's. */
-export const CALENDAR_COLORS = ["#4f6bed", "#0b8043", "#d50000", "#f4511e", "#8e24aa", "#039be5", "#e67c73", "#616161"];
+export const CALENDAR_COLORS = ["#3d56d6", "#5b8e7d", "#e0a458", "#4a6fa5", "#9b6a9c", "#d98c9a", "#3f8f9b", "#7d8a4e"];
 
 const COLOR = /^#[0-9a-f]{6}$/;
 const MAX = { name: 200, description: 5000 };
