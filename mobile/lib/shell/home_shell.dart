@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:ollinone_calendar/api/calendar_api.dart';
+import 'package:ollinone_calendar/cache/read_cache.dart';
 import 'package:ollinone_calendar/dates/date_utils.dart';
+import 'package:ollinone_calendar/live/live_updates_client.dart';
 import 'package:ollinone_calendar/pairing/oidc_client.dart';
 import 'package:ollinone_calendar/pairing/token_store.dart';
 import 'package:ollinone_calendar/sheets/event_details_sheet.dart';
@@ -35,6 +39,8 @@ class HomeShell extends StatefulWidget {
     required this.onSessionUpdated,
     required this.onDisconnected,
     this.apiClient,
+    this.readCache,
+    this.liveClientBuilder,
     this.initialDate,
   });
 
@@ -44,34 +50,41 @@ class HomeShell extends StatefulWidget {
   final ValueChanged<PairingSession> onSessionUpdated;
   final ValueChanged<String> onDisconnected;
   final CalendarApiClient? apiClient;
+  final ReadCache? readCache;
+  final LiveUpdatesClient Function(VoidCallback onRefresh)? liveClientBuilder;
   final DateTime? initialDate;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   static const double _tabletBreakpoint = 900.0;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   late final CalendarApiClient _api;
+  late final ReadCache _readCache;
+  late final LiveUpdatesClient _live;
   late DateTime _selectedDate;
   late DateTime _today;
   CalendarViewMode _view = CalendarViewMode.agenda;
 
+  MeProfile? _me;
   String _timeZone = 'UTC';
   String? _userName;
   List<CalendarInfo> _calendars = const [];
   List<CalendarOccurrence> _occurrences = const [];
   List<CalendarTask> _tasks = const [];
   bool _loading = true;
+  bool _isOffline = false;
   bool _busy = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _today = dateOnly(widget.initialDate ?? DateTime.now());
     _selectedDate = _today;
     _userName = widget.session.userName;
@@ -82,60 +95,138 @@ class _HomeShellState extends State<HomeShell> {
           tokenStore: widget.oidcClient.tokenStore,
           onSessionRefreshed: widget.onSessionUpdated,
         );
-    _loadInitial();
+    _readCache = widget.readCache ?? ReadCache(widget.themeController.prefs);
+    _hydrateFromCache();
+
+    _live = widget.liveClientBuilder?.call(_silentRefresh) ??
+        LiveUpdatesClient(
+          httpClient: widget.oidcClient.httpClient,
+          oidcClient: widget.oidcClient,
+          tokenStore: widget.oidcClient.tokenStore,
+          onSessionRefreshed: widget.onSessionUpdated,
+          onRefresh: _silentRefresh,
+        );
+    _live.start();
+    _refreshAll(showSpinner: true);
   }
 
-  Future<void> _loadInitial() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  String get _cacheKey => widget.session.userSub ?? widget.session.hubUrl;
+
+  void _hydrateFromCache() {
+    final snapshot = _readCache.read(userSub: _cacheKey);
+    if (snapshot == null) return;
+    _me = snapshot.me;
+    if (snapshot.me != null) {
+      _timeZone = snapshot.me!.timeZone;
+      if (snapshot.me!.username.isNotEmpty) {
+        _userName ??= snapshot.me!.username;
+      }
+    }
+    _calendars = snapshot.calendars;
+    _occurrences = snapshot.occurrences;
+    _tasks = snapshot.tasks;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached ||
+        state == AppLifecycleState.hidden) {
+      unawaited(_live.pause());
+    } else if (state == AppLifecycleState.resumed) {
+      _live.resume();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_live.dispose());
+    super.dispose();
+  }
+
+  void _silentRefresh() {
+    if (!mounted) return;
+    unawaited(_refreshAll(showSpinner: false));
+  }
+
+  Future<void> _refreshAll({required bool showSpinner}) async {
+    if (showSpinner) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
+
+    var anyFailure = false;
 
     try {
       final me = await _api.getMe();
+      _me = me;
       _timeZone = me.timeZone;
       if (me.username.isNotEmpty) {
         _userName ??= me.username;
       }
     } catch (_) {
-      // Keep default UTC if /api/me is unavailable.
+      anyFailure = true;
     }
 
     try {
       final calendars = await _api.listCalendars();
       if (!mounted) return;
-      setState(() {
-        _calendars = calendars;
-      });
+      _calendars = calendars;
     } catch (err) {
-      if (!mounted) return;
-      setState(() {
+      anyFailure = true;
+      if (mounted && _calendars.isEmpty) {
         _error = err.toString();
-      });
+      }
     }
 
-    await _loadOccurrences();
-    await _loadTasks();
+    final (start, end) = _rangeForView();
+    try {
+      final list = await _api.listOccurrences(
+        start: start,
+        end: end,
+        timeZone: _timeZone,
+      );
+      if (!mounted) return;
+      _occurrences = list;
+    } catch (err) {
+      anyFailure = true;
+      if (mounted && _occurrences.isEmpty) {
+        _error ??= err.toString();
+      }
+    }
+
+    try {
+      final tasks = await _api.listTasks();
+      if (!mounted) return;
+      _tasks = tasks;
+    } catch (_) {
+      // Tasks endpoint may be unavailable or offline; keep cached tasks.
+    }
+
+    if (!anyFailure) {
+      _error = null;
+      await _readCache.write(
+        userSub: _cacheKey,
+        me: _me,
+        calendars: _calendars,
+        occurrences: _occurrences,
+        tasks: _tasks,
+      );
+    }
+
     if (mounted) {
       setState(() {
+        _isOffline = anyFailure;
         _loading = false;
       });
     }
   }
 
-  Future<void> _loadTasks() async {
-    try {
-      final tasks = await _api.listTasks();
-      if (!mounted) return;
-      setState(() {
-        _tasks = tasks;
-      });
-    } catch (_) {
-      // Tasks are secondary; keep existing list if unavailable.
-    }
-  }
-
   Future<void> _toggleTask(CalendarTask task) async {
+    if (_isOffline) return;
     final next = !task.completed;
     final previous = _tasks;
     setState(() {
@@ -229,17 +320,29 @@ class _HomeShellState extends State<HomeShell> {
       if (!mounted) return;
       setState(() {
         _occurrences = list;
+        _isOffline = false;
         _error = null;
       });
+      await _readCache.write(
+        userSub: _cacheKey,
+        me: _me,
+        calendars: _calendars,
+        occurrences: _occurrences,
+        tasks: _tasks,
+      );
     } catch (err) {
       if (!mounted) return;
       setState(() {
-        _error = err.toString();
+        _isOffline = true;
+        if (_occurrences.isEmpty) {
+          _error = err.toString();
+        }
       });
     }
   }
 
   Future<void> _toggleCalendar(CalendarInfo cal) async {
+    if (_isOffline) return;
     final nextHidden = !cal.hidden;
     setState(() {
       _calendars = _calendars
@@ -269,6 +372,8 @@ class _HomeShellState extends State<HomeShell> {
     setState(() {
       _busy = true;
     });
+    await _live.dispose();
+    await _readCache.clear(userSub: _cacheKey);
     await widget.oidcClient.disconnect();
     if (!mounted) return;
     widget.onDisconnected(
@@ -395,7 +500,9 @@ class _HomeShellState extends State<HomeShell> {
       calendars: _calendars,
       themeController: widget.themeController,
       userName: _userName,
+      hubUrl: widget.session.hubUrl,
       appUrl: widget.session.appUrl,
+      isOffline: _isOffline,
       busy: _busy,
       onSelectDate: (d) {
         _selectDate(d);
@@ -435,7 +542,30 @@ class _HomeShellState extends State<HomeShell> {
             color: paper.accent,
             backgroundColor: paper.line,
           ),
-        if (_error != null && _calendars.isEmpty)
+        if (_isOffline)
+          Container(
+            key: const Key('offline-banner'),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: paper.surface2,
+              border: Border(bottom: BorderSide(color: paper.line)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off_outlined, size: 15, color: paper.ink2),
+                const SizedBox(width: 8),
+                Text(
+                  'Offline · Read-only',
+                  style: TextStyle(
+                    color: paper.ink2,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (_error != null && _calendars.isEmpty && !_isOffline)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             color: paper.surface2,
