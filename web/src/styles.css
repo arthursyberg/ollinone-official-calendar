@@ -1,6 +1,8 @@
 /*
  * Calendar's look: its own studio-paper identity, deliberately unlike the
- * Hub that hosts it. Cool paper and slate ink, a cobalt accent, the
+ * Hub that hosts it. Its signature: a deep cobalt planner cover (the
+ * sidebar) beside white pages, and marker yellow, used only for today and
+ * for New event. Cool paper and slate ink, a cobalt accent, the
  * system's UI font with sharp high-contrast Fraunces headings, tight
  * corners and hairline rules rather than pills, soft cards and glows.
  * Events are tints of their calendar's color (set per element as `--c`)
@@ -8,6 +10,7 @@
  * (min ~1024 px).
  */
 @import "@fontsource-variable/fraunces/full.css";
+@import "@fontsource-variable/fraunces/full-italic.css";
 
 :root {
   color-scheme: light;
@@ -28,6 +31,12 @@
   --accent-tint: #eff1fd;
   --danger: #b8232f;
   --danger-ink: #ffffff;
+  --marker: #ffe14d;
+  --marker-ink: #141a24;
+  --cover: #141a45;
+  /* Today: a marker swipe behind the number (dark mode: marker text, underlined). */
+  --today-swipe: linear-gradient(transparent 52%, var(--marker) 52% 92%, transparent 92%);
+  --today-ink: var(--ink);
   --ok: #1d7f55;
   --focus: 0 0 0 2px var(--surface), 0 0 0 4px rgba(47, 69, 200, 0.55);
   --shadow-1: 0 1px 1px rgba(16, 24, 40, 0.05);
@@ -69,6 +78,11 @@
     --accent-tint: #191e3b;
     --danger: #ff7d86;
     --danger-ink: #2a080c;
+    --marker: #ffe14d;
+    --marker-ink: #141a24;
+    --cover: #10153a;
+    --today-swipe: linear-gradient(transparent 88%, var(--marker) 88% 100%);
+    --today-ink: var(--marker);
     --focus: 0 0 0 2px var(--surface), 0 0 0 4px rgba(141, 157, 255, 0.6);
     --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.3);
     --shadow-2: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -100,6 +114,11 @@
   --accent-tint: #191e3b;
   --danger: #ff7d86;
   --danger-ink: #2a080c;
+  --marker: #ffe14d;
+  --marker-ink: #141a24;
+  --cover: #10153a;
+  --today-swipe: linear-gradient(transparent 88%, var(--marker) 88% 100%);
+  --today-ink: var(--marker);
   --focus: 0 0 0 2px var(--surface), 0 0 0 4px rgba(141, 157, 255, 0.6);
   --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.3);
   --shadow-2: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -398,13 +417,39 @@ input[type="checkbox"]:disabled {
 
 /* Sidebar */
 
+/* The cover: the sidebar takes its own dark tokens, so everything in it follows. */
 .sidebar {
+  color-scheme: dark;
+  --bg: var(--cover);
+  --surface: color-mix(in oklab, var(--cover) 88%, white);
+  --surface-2: color-mix(in oklab, var(--cover) 82%, white);
+  --surface-3: color-mix(in oklab, var(--cover) 76%, white);
+  --ink: #f1f2fb;
+  --ink-2: #c3c8e8;
+  --ink-3: #a9afd6;
+  --line: color-mix(in oklab, var(--cover) 84%, white);
+  --line-2: color-mix(in oklab, var(--cover) 72%, white);
+  --accent: var(--marker);
+  --accent-hover: #ffe976;
+  --accent-ink: var(--marker-ink);
+  --accent-soft: color-mix(in oklab, var(--marker) 22%, var(--cover));
+  --accent-tint: color-mix(in oklab, var(--marker) 10%, var(--cover));
+  --focus: 0 0 0 2px var(--cover), 0 0 0 4px var(--marker);
+  background: var(--cover);
+  color: var(--ink);
+  /* Its scrollbar shows only while the pointer is over it. */
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
   display: flex;
   flex-direction: column;
   gap: 22px;
   padding: 20px 18px 24px 22px;
   overflow-y: auto;
   min-height: 0;
+}
+
+.sidebar:hover {
+  scrollbar-color: var(--line-2) transparent;
 }
 
 .sidebar > * {
@@ -427,7 +472,7 @@ input[type="checkbox"]:disabled {
   height: 36px;
   padding-bottom: 5px;
   border-radius: var(--r-sm);
-  background: linear-gradient(var(--accent) 0 11px, var(--ink) 11px);
+  background: linear-gradient(var(--marker) 0 11px, var(--ink) 11px);
   color: var(--surface);
 }
 
@@ -629,8 +674,8 @@ kbd {
 }
 
 .day-button.today[aria-current="date"] {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--marker);
+  color: var(--marker-ink);
 }
 
 .day-button.busy::after {
@@ -885,7 +930,9 @@ kbd {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-variation-settings: "SOFT" 0, "WONK" 0, "opsz" 72;
+  font-style: italic;
+  font-weight: 500;
+  font-variation-settings: "SOFT" 0, "WONK" 1, "opsz" 72;
 }
 
 .nav {
@@ -1457,8 +1504,8 @@ kbd {
 }
 
 .day-head[data-today] .date {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--today-swipe);
+  color: var(--today-ink);
   font-weight: 600;
 }
 
@@ -1600,7 +1647,7 @@ kbd {
 }
 
 .day[data-today] {
-  background-color: color-mix(in oklab, var(--accent) 3.5%, transparent);
+  background-color: color-mix(in oklab, var(--marker) 7%, transparent);
 }
 
 .off-hours {
@@ -1746,8 +1793,8 @@ kbd {
 }
 
 .month-cell.today .month-date {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--today-swipe);
+  color: var(--today-ink);
   font-weight: 640;
 }
 
@@ -1918,9 +1965,9 @@ kbd {
   font-variation-settings: "SOFT" 0, "opsz" 72;
 }
 
-.agenda-day[data-today] h2,
 .agenda-day[data-today] h2 .big {
-  color: var(--accent);
+  background: var(--today-swipe);
+  color: var(--today-ink);
 }
 
 .agenda-day ul {
