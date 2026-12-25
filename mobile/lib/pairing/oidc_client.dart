@@ -150,9 +150,11 @@ class OidcClient {
     }
 
     final expiresIn = (tokenJson['expires_in'] as num?)?.toInt() ?? 900;
-    final appUrl = (tokenJson['app_url'] as String?) ?? hubUrl.toString();
     final userMap = tokenJson['user'] as Map<String, dynamic>?;
     final idClaims = _decodeJwtPayload(tokenJson['id_token'] as String?);
+    final appUrl = (idClaims?['app_url'] as String?) ??
+        (tokenJson['app_url'] as String?) ??
+        hubUrl.toString();
 
     final session = PairingSession(
       hubUrl: hubUrl.toString(),
@@ -202,10 +204,13 @@ class OidcClient {
       throw OidcException('Refresh response missing access_token.');
     }
     final expiresIn = (json['expires_in'] as num?)?.toInt() ?? 900;
+    final refreshIdClaims = _decodeJwtPayload(json['id_token'] as String?);
     final updated = current.copyWith(
       accessToken: accessToken,
       refreshToken: (json['refresh_token'] as String?) ?? current.refreshToken,
-      appUrl: (json['app_url'] as String?) ?? current.appUrl,
+      appUrl: (refreshIdClaims?['app_url'] as String?) ??
+          (json['app_url'] as String?) ??
+          current.appUrl,
       expiresAt: _clock().toUtc().add(Duration(seconds: expiresIn)),
     );
     await tokenStore.write(updated);
