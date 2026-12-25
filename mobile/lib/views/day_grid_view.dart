@@ -197,24 +197,35 @@ class DayGridView extends StatelessWidget {
                           decoration: BoxDecoration(
                             border: Border(left: BorderSide(color: paper.line)),
                           ),
-                          child: Stack(
-                            children: [
-                              Column(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final placed = _layoutDayEvents(
+                                days[col],
+                                timedByCol[col],
+                              );
+                              final colWidth = constraints.maxWidth;
+                              return Stack(
                                 children: [
-                                  for (var h = 0; h < 24; h++)
-                                    Container(
-                                      height: _hourHeight,
-                                      decoration: BoxDecoration(
-                                        border: Border(
-                                          bottom: BorderSide(color: paper.line),
+                                  Column(
+                                    children: [
+                                      for (var h = 0; h < 24; h++)
+                                        Container(
+                                          height: _hourHeight,
+                                          decoration: BoxDecoration(
+                                            border: Border(
+                                              bottom: BorderSide(
+                                                color: paper.line,
+                                              ),
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                    ),
+                                    ],
+                                  ),
+                                  for (final p in placed)
+                                    _positionedEvent(p, colWidth, paper),
                                 ],
-                              ),
-                              for (final o in timedByCol[col])
-                                _positionedEvent(days[col], o, paper),
-                            ],
+                              );
+                            },
                           ),
                         ),
                       ),
@@ -228,40 +239,132 @@ class DayGridView extends StatelessWidget {
     );
   }
 
-  Widget _positionedEvent(
+  List<_PlacedEvent> _layoutDayEvents(
     DateTime day,
-    CalendarOccurrence o,
-    StudioPaperTheme paper,
+    List<CalendarOccurrence> items,
   ) {
     final dayStart = dateOnly(day);
     final dayEnd = DateTime(day.year, day.month, day.day + 1);
-    final start = o.startDateTime?.toLocal() ?? dayStart;
-    final end = o.endDateTime?.toLocal() ?? start.add(const Duration(hours: 1));
+    final spans = <_TimedSpan>[];
+    for (final o in items) {
+      final start = o.startDateTime?.toLocal() ?? dayStart;
+      final end =
+          o.endDateTime?.toLocal() ?? start.add(const Duration(hours: 1));
+      final clampedStart = start.isBefore(dayStart) ? dayStart : start;
+      final clampedEnd = end.isAfter(dayEnd) ? dayEnd : end;
+      final startMin = clampedStart.difference(dayStart).inMinutes;
+      final durMin = math.max(25, clampedEnd.difference(clampedStart).inMinutes);
+      spans.add(
+        _TimedSpan(
+          occurrence: o,
+          topMin: startMin,
+          bottomMin: startMin + durMin,
+        ),
+      );
+    }
 
-    final clampedStart = start.isBefore(dayStart) ? dayStart : start;
-    final clampedEnd = end.isAfter(dayEnd) ? dayEnd : end;
+    spans.sort((a, b) {
+      final c = a.topMin.compareTo(b.topMin);
+      return c != 0 ? c : b.bottomMin.compareTo(a.bottomMin);
+    });
 
-    final startMinutes = clampedStart.difference(dayStart).inMinutes;
-    final durationMinutes = math.max(
-      25,
-      clampedEnd.difference(clampedStart).inMinutes,
-    );
+    final out = <_PlacedEvent>[];
+    var cluster = <_PlacedEvent>[];
+    var columnEnds = <int>[];
+    var clusterEnd = -1;
+
+    void closeCluster() {
+      if (cluster.isEmpty) return;
+      final cols = columnEnds.length;
+      for (final p in cluster) {
+        p.columns = cols;
+        var minBlocked = cols;
+        for (final other in cluster) {
+          if (!identical(other, p) &&
+              other.column > p.column &&
+              other.span.topMin < p.span.bottomMin &&
+              p.span.topMin < other.span.bottomMin) {
+            if (other.column < minBlocked) minBlocked = other.column;
+          }
+        }
+        p.spanColumns = math.max(1, minBlocked - p.column);
+      }
+      cluster = [];
+      columnEnds = [];
+    }
+
+    for (final span in spans) {
+      if (cluster.isNotEmpty && span.topMin >= clusterEnd) {
+        closeCluster();
+      }
+      var col = columnEnds.indexWhere((end) => end <= span.topMin);
+      if (col == -1) {
+        col = columnEnds.length;
+        columnEnds.add(span.bottomMin);
+      } else {
+        columnEnds[col] = span.bottomMin;
+      }
+      final placed = _PlacedEvent(span: span, column: col);
+      cluster.add(placed);
+      out.add(placed);
+      if (span.bottomMin > clusterEnd) clusterEnd = span.bottomMin;
+    }
+    closeCluster();
+    return out;
+  }
+
+  Widget _positionedEvent(
+    _PlacedEvent placed,
+    double colWidth,
+    StudioPaperTheme paper,
+  ) {
+    final o = placed.span.occurrence;
+    final startMinutes = placed.span.topMin;
+    final durationMinutes = placed.span.bottomMin - placed.span.topMin;
 
     final top = (startMinutes / 60.0) * _hourHeight;
     final height = math.max(24.0, (durationMinutes / 60.0) * _hourHeight);
 
+    const outerPad = 2.0;
+    const gap = 2.0;
+    final usable = math.max(20.0, colWidth - outerPad * 2);
+    final slotWidth = usable / placed.columns;
+    final left = outerPad + placed.column * slotWidth;
+    final width = math.max(16.0, placed.spanColumns * slotWidth - gap);
+
     return Positioned(
       top: top,
-      left: 2,
-      right: 2,
+      left: left,
+      width: width,
       height: height,
       child: EventBlock(
         occurrence: o,
         calendarColor: calendarColors[o.calendarId] ?? paper.accent,
         timeLabel: formatOccurrenceTimeLabel(o),
-        compact: height < 36,
+        compact: height < 36 || width < 96,
         onTap: onTapOccurrence != null ? () => onTapOccurrence!(o) : null,
       ),
     );
   }
+}
+
+class _TimedSpan {
+  const _TimedSpan({
+    required this.occurrence,
+    required this.topMin,
+    required this.bottomMin,
+  });
+
+  final CalendarOccurrence occurrence;
+  final int topMin;
+  final int bottomMin;
+}
+
+class _PlacedEvent {
+  _PlacedEvent({required this.span, required this.column});
+
+  final _TimedSpan span;
+  final int column;
+  int columns = 1;
+  int spanColumns = 1;
 }

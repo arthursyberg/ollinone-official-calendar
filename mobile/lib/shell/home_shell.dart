@@ -305,38 +305,40 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   (DateTime, DateTime) _rangeForView(CalendarViewMode view) {
+    // Pad by ±1 day in local time so evening/early-morning events in any
+    // time zone (e.g. 6:30 PM CST = 00:30Z next day) are always fetched.
     switch (view) {
       case CalendarViewMode.year:
         return (
-          DateTime.utc(_selectedDate.year, 1, 1),
-          DateTime.utc(_selectedDate.year + 1, 1, 1),
+          DateTime(_selectedDate.year, 1, 0),
+          DateTime(_selectedDate.year + 1, 1, 2),
         );
       case CalendarViewMode.month:
-        final first = DateTime.utc(_selectedDate.year, _selectedDate.month, 1);
+        final first = DateTime(_selectedDate.year, _selectedDate.month, 1);
         return (
-          first.subtract(const Duration(days: 7)),
-          DateTime.utc(_selectedDate.year, _selectedDate.month + 1, 8),
+          first.subtract(const Duration(days: 8)),
+          DateTime(_selectedDate.year, _selectedDate.month + 1, 9),
         );
       case CalendarViewMode.week:
         final ws = startOfWeek(_selectedDate);
         return (
-          DateTime.utc(ws.year, ws.month, ws.day),
-          DateTime.utc(ws.year, ws.month, ws.day + 7),
+          DateTime(ws.year, ws.month, ws.day - 1),
+          DateTime(ws.year, ws.month, ws.day + 8),
         );
       case CalendarViewMode.threeDay:
         return (
-          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day),
-          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day + 3),
+          DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day - 1),
+          DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day + 4),
         );
       case CalendarViewMode.day:
         return (
-          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day),
-          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day + 1),
+          DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day - 1),
+          DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day + 2),
         );
       case CalendarViewMode.agenda:
         return (
-          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day),
-          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day + 14),
+          DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day - 1),
+          DateTime(_selectedDate.year, _selectedDate.month, _selectedDate.day + 15),
         );
     }
   }
