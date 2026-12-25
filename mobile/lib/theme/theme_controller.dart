@@ -11,6 +11,7 @@ class ThemeController extends ChangeNotifier {
   final SharedPreferences _prefs;
   ThemeMode _mode;
 
+  SharedPreferences get prefs => _prefs;
   ThemeMode get mode => _mode;
 
   static ThemeMode _read(SharedPreferences prefs) {

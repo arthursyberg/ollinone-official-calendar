@@ -27,6 +27,8 @@ class CalendarPerson {
       username: json['username'] as String? ?? '',
     );
   }
+
+  Map<String, dynamic> toJson() => {'sub': sub, 'username': username};
 }
 
 class MeProfile {
@@ -47,6 +49,12 @@ class MeProfile {
       timeZone: json['timeZone'] as String? ?? 'UTC',
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'sub': sub,
+        'username': username,
+        'timeZone': timeZone,
+      };
 }
 
 class CalendarInfo {
@@ -98,6 +106,17 @@ class CalendarInfo {
       owner: ownerJson != null ? CalendarPerson.fromJson(ownerJson) : null,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'color': colorHex,
+        'description': description,
+        'isDefault': isDefault,
+        'hidden': hidden,
+        'role': role,
+        if (owner != null) 'owner': owner!.toJson(),
+      };
 }
 
 class CalendarOccurrence {
@@ -157,6 +176,65 @@ class CalendarOccurrence {
       busyOnly: json['busyOnly'] as bool? ?? false,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'eventId': eventId,
+        'calendarId': calendarId,
+        'title': title,
+        'allDay': allDay,
+        'start': start,
+        'end': end,
+        'timeZone': timeZone,
+        'endTimeZone': endTimeZone,
+        'location': location,
+        'showAs': showAs,
+        'visibility': visibility,
+        'kind': kind,
+        if (originalStart != null) 'originalStart': originalStart,
+        'busyOnly': busyOnly,
+      };
+}
+
+class CalendarTask {
+  const CalendarTask({
+    required this.id,
+    required this.title,
+    required this.notes,
+    required this.dueDate,
+    required this.dueTime,
+    required this.completed,
+    required this.completedAt,
+  });
+
+  final String id;
+  final String title;
+  final String notes;
+  final String? dueDate;
+  final String? dueTime;
+  final bool completed;
+  final String? completedAt;
+
+  factory CalendarTask.fromJson(Map<String, dynamic> json) {
+    return CalendarTask(
+      id: json['id'] as String? ?? '',
+      title: json['title'] as String? ?? '',
+      notes: json['notes'] as String? ?? '',
+      dueDate: json['dueDate'] as String?,
+      dueTime: json['dueTime'] as String?,
+      completed: json['completed'] as bool? ?? false,
+      completedAt: json['completedAt'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'notes': notes,
+        'dueDate': dueDate,
+        'dueTime': dueTime,
+        'completed': completed,
+        'completedAt': completedAt,
+      };
 }
 
 Color parseHexColor(String hex) {
@@ -227,6 +305,14 @@ class CalendarApiClient {
         .map(
           (item) => CalendarOccurrence.fromJson(item as Map<String, dynamic>),
         )
+        .toList();
+  }
+
+  Future<List<CalendarTask>> listTasks() async {
+    final data = await _requestJson('GET', '/api/tasks');
+    final list = data['tasks'] as List<dynamic>? ?? const [];
+    return list
+        .map((item) => CalendarTask.fromJson(item as Map<String, dynamic>))
         .toList();
   }
 
