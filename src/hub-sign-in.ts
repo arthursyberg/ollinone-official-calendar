@@ -62,7 +62,7 @@ const HUB_TIMEOUT_MS = 10_000;
 
 export function createHubSignIn(config: Config, clock: Clock): HubSignIn {
   const redirectUri = `${config.appUrl}${CALLBACK_PATH}`;
-  const clientAuth = oauth.ClientSecretPost(config.oidc.clientSecret);
+  const clientAuth = oauth.ClientSecretBasic(config.oidc.clientSecret);
   // Server-side endpoints are plain HTTP inside the Core.
   const options = { [oauth.allowInsecureRequests]: true, signal: () => AbortSignal.timeout(HUB_TIMEOUT_MS) };
 

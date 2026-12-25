@@ -159,7 +159,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       });
     }
 
-    var anyFailure = false;
+    var anyConnectivityFailure = false;
+    String? firstError;
 
     try {
       final me = await _api.getMe();
@@ -168,8 +169,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (me.username.isNotEmpty) {
         _userName ??= me.username;
       }
-    } catch (_) {
-      anyFailure = true;
+    } catch (err) {
+      if (_isConnectivityError(err)) {
+        anyConnectivityFailure = true;
+      }
+      firstError ??= err.toString();
     }
 
     try {
@@ -177,19 +181,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (!mounted) return;
       _calendars = calendars;
     } catch (err) {
-      anyFailure = true;
-      if (mounted && _calendars.isEmpty) {
-        _error = err.toString();
+      if (_isConnectivityError(err)) {
+        anyConnectivityFailure = true;
       }
+      firstError ??= err.toString();
     }
 
     try {
       await _fetchOccurrences(view: _lastEffectiveView ?? _view);
     } catch (err) {
-      anyFailure = true;
-      if (mounted && _occurrences.isEmpty) {
-        _error ??= err.toString();
+      if (_isConnectivityError(err)) {
+        anyConnectivityFailure = true;
       }
+      firstError ??= err.toString();
     }
 
     try {
@@ -200,17 +204,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       // Tasks endpoint may be unavailable or offline; keep cached tasks.
     }
 
-    if (!anyFailure) {
+    if (firstError == null) {
       _error = null;
       await _writeCache();
+    } else {
+      _error = firstError;
     }
 
     if (mounted) {
       setState(() {
-        _isOffline = anyFailure;
+        _isOffline = anyConnectivityFailure;
         _loading = false;
       });
     }
+  }
+
+  bool _isConnectivityError(Object err) {
+    if (err is CalendarApiException) {
+      final code = err.statusCode;
+      return code == null || code >= 502;
+    }
+    return true;
   }
 
   Future<void> _writeCache() {
@@ -561,14 +575,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ],
             ),
           ),
-        if (_error != null && _calendars.isEmpty && !_isOffline)
+        if (_error != null && (_calendars.isEmpty || !_isOffline))
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             color: paper.surface2,
             child: Text(
               _error!,
-              style: TextStyle(color: paper.ink3, fontSize: 12),
-              maxLines: 1,
+              style: TextStyle(color: paper.danger, fontSize: 12),
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
           ),
