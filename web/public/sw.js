@@ -3,15 +3,18 @@
 // so Calendar can be read offline. Served at /sw.js (src/web-app.ts).
 //
 // The copy holds the User's data, so it is wiped whenever the session
-// ends: before and after any request to /auth/ (sign-in, sign-out), and whenever
+// ends: before and after any request to /auth/ (sign-in), and whenever
 // Calendar answers "sign in required" (401 from the API, or a redirect to
-// sign-in for the page), which is how a session ended by the Hub (a
-// Restricted or deleted User) shows.
+// sign-in for the page), which is how a session ended by the Hub (the
+// User signed out of it, or is Restricted or deleted) shows. Calendar has
+// no sign-out of its own.
 
 // v2: events carry organizer, guests and guest permissions (#14).
 // v3: view settings carry shareFreeBusy (#15).
 // v4: events carry emailGuests (#18).
-const VERSION = "v4";
+// v5: household redesign: no emailGuests or silenceNotifications, no reminders.
+// v6: own look (new icons).
+const VERSION = "v6";
 const SHELL_CACHE = `calendar-shell-${VERSION}`;
 const DATA_CACHE = `calendar-data-${VERSION}`;
 /** How many API answers to keep; the oldest go first. */
@@ -62,7 +65,7 @@ self.addEventListener("fetch", (event) => {
 
 /**
  * Bumped by every wipe: an answer fetched before a wipe (a refetch still in
- * flight at sign-out, say) is never kept after it.
+ * flight as the session ends, say) is never kept after it.
  */
 let generation = 0;
 
@@ -73,11 +76,9 @@ async function wipe() {
 }
 
 /**
- * Sign-in and sign-out pass through here so the copy is wiped both before
- * the request leaves and after Calendar has answered it. The session ends
- * only when Calendar handles the sign-out, so an API call made in between
- * (a live-updates refetch, another tab) still succeeds; the second wipe
- * bumps `generation` again, so none of those answers is kept.
+ * Sign-in passes through here so the copy is wiped both before the request
+ * leaves and after Calendar has answered it; the second wipe bumps
+ * `generation` again, so no answer fetched in between is kept.
  */
 async function auth(request) {
   await wipe();
@@ -180,70 +181,3 @@ async function precacheShell() {
     // Offline or signed out: the shell is kept at the next visit.
   }
 }
-
-// Web Push (src/notifications.ts on the server): a reminder that came due,
-// `{ type: "reminder", title, body, url, tag, ... }`, shown as a system
-// notification even when no Calendar page is open. A click opens (or
-// focuses) Calendar on the event's day.
-self.addEventListener("push", (event) => {
-  let message = {};
-  try {
-    message = event.data ? event.data.json() : {};
-  } catch {
-    // Not JSON: show something generic rather than nothing.
-  }
-  event.waitUntil(
-    self.registration.showNotification(message.title || "Calendar", {
-      body: message.body || "",
-      tag: message.tag,
-      icon: "/icons/icon-192.png",
-      data: { url: message.url || "/" },
-    }),
-  );
-});
-
-self.addEventListener("notificationclick", (event) => {
-  event.notification.close();
-  const target = new URL(event.notification.data?.url || "/", self.location.origin);
-  // Only ever open Calendar itself.
-  const url = target.origin === self.location.origin ? target.href : `${self.location.origin}/`;
-  event.waitUntil(
-    (async () => {
-      for (const client of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) {
-        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
-          await client.focus();
-          if ("navigate" in client) await client.navigate(url).catch(() => {});
-          return;
-        }
-      }
-      await self.clients.openWindow(url);
-    })(),
-  );
-});
-
-// The push service replaced this browser's subscription: register the new
-// one in the old one's place (the server knows devices by endpoint).
-self.addEventListener("pushsubscriptionchange", (event) => {
-  event.waitUntil(
-    (async () => {
-      const options = event.oldSubscription?.options;
-      const subscription = event.newSubscription ?? (options ? await self.registration.pushManager.subscribe(options) : null);
-      if (!subscription) return;
-      let name = "Browser";
-      if (event.oldSubscription) {
-        const { devices } = await (await fetch("/api/devices", { credentials: "same-origin" })).json();
-        const old = devices.find((d) => d.endpoint === event.oldSubscription.endpoint);
-        if (old) {
-          name = old.name;
-          await fetch(`/api/devices/${old.id}`, { method: "DELETE", credentials: "same-origin" });
-        }
-      }
-      await fetch("/api/devices", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...subscription.toJSON(), name }),
-      });
-    })().catch(() => {}),
-  );
-});

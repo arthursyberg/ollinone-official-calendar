@@ -18,7 +18,8 @@ import { DAY_MS, formatDate, instantAt, wallTime } from "./time.ts";
  *   hour 1-7 is afternoon, 8-11 morning), ranges `1-2pm`, `11-1pm`,
  *   `10am to 11:30am`, `from 1 to 3pm`, `until 3pm`, and `morning` (9:00),
  *   `afternoon` (14:00), `evening` and `tonight` (19:00, and their bare
- *   hours are afternoon). `in 2 hours` is that long from now.
+ *   hours are afternoon); `night` too, but only after a date or `at`
+ *   ("Movie night Fri" keeps it in the title). `in 2 hours` is that long from now.
  * - Durations: `for 2 hours`, `for 30 min`, `for 1h30`, `for 1.5 hours`,
  *   `for an hour`, `for half an hour`, `for 3 days`. Without an end or a
  *   duration a timed event lasts an hour.
@@ -524,11 +525,13 @@ function matchUntil(ctx: Context, i: number): number {
 
 function matchPartOfDay(ctx: Context, i: number): number {
   const w = word(ctx, i);
-  const lead = w === "in" && word(ctx, i + 1) === "the" ? 2 : w === "this" ? 1 : 0;
+  const lead = w === "in" && word(ctx, i + 1) === "the" ? 2 : w === "this" || (w === "at" && word(ctx, i + 1) === "night") ? 1 : 0;
   const part = PARTS_OF_DAY[word(ctx, i + lead) ?? ""];
+  // "night" before any date names the event ("Movie night Fri"); "Sat night" and "at night" are times.
+  if (lead === 0 && w === "night" && ctx.found.date === undefined) return 0;
   if (part === undefined || word(ctx, i + lead) === "tonight" || ctx.found.partOfDay !== undefined) return 0;
   ctx.found.partOfDay = part;
-  if (lead === 1) ctx.found.date ??= ctx.today;
+  if (lead === 1 && w === "this") ctx.found.date ??= ctx.today;
   return lead + 1;
 }
 

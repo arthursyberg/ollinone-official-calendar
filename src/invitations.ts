@@ -17,8 +17,6 @@ import {
   type Invitation,
   type Proposal,
 } from "./guests.ts";
-import type { InvitationNotifier } from "./invitation-notifications.ts";
-import type { EmailGuest, OutsideGuests } from "./outside-guests.ts";
 import type { User } from "./sessions.ts";
 
 /**
@@ -57,15 +55,6 @@ export interface Invitations {
   propose(user: User, eventId: string, proposal: Proposal & { dates: boolean }): Promise<Guest | "not-invited" | "invalid">;
   withdraw(user: User, eventId: string): Promise<"withdrawn" | "not-invited">;
   /**
-   * Invites a guest outside the Hub by email (who may: as `invite`), who is
-   * emailed the invitation. "mail-off" when the Admin hasn't set up SMTP,
-   * "too-many" past `MAX_EMAIL_GUESTS`, "not-a-meeting" as `invite`.
-   * Inviting an address again changes nothing.
-   */
-  inviteEmail(user: User, eventId: string, email: string): Promise<EmailGuest | "not-found" | "forbidden" | "mail-off" | "too-many" | "not-a-meeting">;
-  /** Removes an outside guest (the organizer side only), who is emailed that. */
-  uninviteEmail(user: User, eventId: string, guestId: string): Promise<"removed" | "not-found" | "forbidden">;
-  /**
    * The organizer side accepts (the event, or that occurrence alone, moves
    * to the proposed time and the guest's answer becomes "accepted") or
    * declines (the proposal goes) a guest's proposal.
@@ -78,8 +67,6 @@ export function createInvitations(
   clock: Clock,
   calendars: Calendars,
   events_: Events,
-  outside: OutsideGuests,
-  notifier?: InvitationNotifier,
 ): Invitations {
   async function access(user: User, eventId: string) {
     if (!isUuid(eventId)) return null;
@@ -106,18 +93,6 @@ export function createInvitations(
       .returning();
   }
 
-  /** Tells the event's organizer what a guest did. */
-  async function tellOrganizer(
-    guest: User,
-    row: typeof events.$inferSelect,
-    what: { type: "answered"; response: GuestResponse } | { type: "proposed"; start: Date; end: Date },
-  ) {
-    if (!notifier) return;
-    const organizer = await organizerOf(db, row.calendarId);
-    if (!organizer) return;
-    await notifier.queue(db, guest, { ...what, event: toMaster(row), to: [organizer.sub] });
-  }
-
   return {
     async invite(user, eventId, username) {
       const found = await access(user, eventId);
@@ -127,10 +102,7 @@ export function createInvitations(
       const person = await findUser(db, username);
       if (!person) return "unknown-user";
       if (person.sub === (await organizerOf(db, found.row.calendarId))?.sub) return "organizer";
-      await db.transaction(async (tx) => {
-        const added = await addGuests(tx, eventId, [person.sub], clock.now());
-        await notifier?.queue(tx, user, { type: "invited", event: toMaster(found.row), to: added });
-      });
+      await addGuests(db, eventId, [person.sub], clock.now());
       return (await guestAs(user, eventId, person.sub, found.level === "edit" ? "edit" : "guest")) ?? "not-found";
     },
 
@@ -138,15 +110,11 @@ export function createInvitations(
       const found = await access(user, eventId);
       if (!found) return "not-found";
       if (found.level !== "edit") return "forbidden";
-      return db.transaction(async (tx) => {
-        const removed = await tx
-          .delete(eventGuests)
-          .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub)))
-          .returning();
-        const told = removed.filter((r) => !r.hidden).map((r) => r.sub);
-        await notifier?.queue(tx, user, { type: "cancelled", event: toMaster(found.row), to: told, uninvited: true });
-        return removed.length > 0 ? "removed" : "not-found";
-      });
+      const removed = await db
+        .delete(eventGuests)
+        .where(and(eq(eventGuests.eventId, eventId), eq(eventGuests.sub, sub)))
+        .returning();
+      return removed.length > 0 ? "removed" : "not-found";
     },
 
     async respond(user, eventId, answer) {
@@ -157,7 +125,6 @@ export function createInvitations(
       if (answer.hidden && response !== "declined") return "invalid";
       // Their own answer replaces an out-of-office decline's message.
       const [row] = await setGuest(eventId, user.sub, { response, hidden, message: null });
-      if (row && response !== found.guest.response) await tellOrganizer(user, found.row, { type: "answered", response });
       return row ? { response: row.response as GuestResponse, hidden: row.hidden } : "not-invited";
     },
 
@@ -167,7 +134,6 @@ export function createInvitations(
       if (proposal.dates !== found.row.allDay || proposal.end <= proposal.start) return "invalid";
       if (found.row.rrule ? !proposal.occurrence || !(await events_.get(user, eventId, proposal.occurrence)) : proposal.occurrence) return "invalid";
       await setGuest(eventId, user.sub, { proposedStart: proposal.start, proposedEnd: proposal.end, proposedFor: proposal.occurrence ?? null });
-      await tellOrganizer(user, found.row, { type: "proposed", start: proposal.start, end: proposal.end });
       return (await guestAs(user, eventId, user.sub, "guest")) ?? "not-invited";
     },
 
@@ -176,24 +142,6 @@ export function createInvitations(
       if (!found?.guest) return "not-invited";
       await setGuest(eventId, user.sub, { proposedStart: null, proposedEnd: null, proposedFor: null });
       return "withdrawn";
-    },
-
-    async inviteEmail(user, eventId, email) {
-      const found = await access(user, eventId);
-      if (!found) return "not-found";
-      if (found.level !== "edit" && !(found.level === "guest" && found.row.guestsInvite)) return "forbidden";
-      if (found.row.kind !== "event") return "not-a-meeting";
-      if (!outside.enabled) return "mail-off";
-      const result = await db.transaction((tx) => outside.invite(tx, eventId, [email]));
-      if (result === "too-many") return result;
-      return result[0] ?? "not-found";
-    },
-
-    async uninviteEmail(user, eventId, guestId) {
-      const found = await access(user, eventId);
-      if (!found) return "not-found";
-      if (found.level !== "edit") return "forbidden";
-      return (await db.transaction((tx) => outside.uninvite(tx, eventId, guestId))) ? "removed" : "not-found";
     },
 
     async decide(user, eventId, sub, accept) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { canEditOccurrence, invitationNote, kindNote, occurrenceKey, type CalendarInfo, type Occurrence, type ViewSettings } from "./api.ts";
 import { allDayBars, isBanner } from "./all-day.ts";
 import {
@@ -19,7 +19,10 @@ import { t } from "./i18n.ts";
 import { layoutDay } from "./layout.ts";
 import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 
-const HOUR_PX = 48;
+const HOUR_PX = 52;
+/** Events shorter than this show on one line. */
+const SHORT_MINUTES = 45;
+const FALLBACK_COLOR = "#c4553b";
 const SNAP_MINUTES = 15;
 const CLICK_MINUTES = 60;
 const DRAG_THRESHOLD_PX = 4;
@@ -74,7 +77,9 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
 
   const second = settings.secondTimeZone;
   const gutters = second ? 2 : 1;
-  const columns = { gridTemplateColumns: `repeat(${gutters}, 56px) repeat(${days.length}, 1fr)` };
+  const columns = { gridTemplateColumns: `repeat(${gutters}, 64px) repeat(${days.length}, minmax(0, 1fr))` };
+  const today = isoDate(now);
+  const colorOf = (o: Occurrence) => ({ "--c": calendars.get(o.calendarId)?.color ?? FALLBACK_COLOR }) as CSSProperties;
   const first = days[0]!;
   const hours = Array.from({ length: 23 }, (_, i) => atMinutes(first, (i + 1) * 60));
   // All-day events and timed ones of a day or more go in the all-day row.
@@ -118,14 +123,22 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
         {second && <div className="gutter zone">{zoneAbbreviation(first, second)}</div>}
         <div className="gutter zone">{second && zoneAbbreviation(first, timeZone)}</div>
         {days.map((day) => (
-          <div key={isoDate(day)} className="day-head" role="columnheader">
-            <span className="weekday">{formatDate(day, { weekday: "short" })}</span>
-            <span className="date">{formatDay(day)}</span>
+          <div
+            key={isoDate(day)}
+            className="day-head"
+            role="columnheader"
+            data-today={isoDate(day) === today ? "" : undefined}
+            data-past={isoDate(day) < today ? "" : undefined}
+          >
+            <span className="day-head-line">
+              <span className="date">{formatDay(day)}</span>
+              <span className="weekday">{formatDate(day, { weekday: "short" })}</span>
+            </span>
             {taskProps && <DayTasks date={isoDate(day)} {...taskProps} />}
           </div>
         ))}
       </div>
-      <div className="all-day" role="row" aria-label={t("week.allDayRow")} style={{ ...columns, gridTemplateRows: `repeat(${lines}, 22px)` }}>
+      <div className="all-day" role="row" aria-label={t("week.allDayRow")} style={{ ...columns, gridTemplateRows: `repeat(${lines}, 24px)` }}>
         <div className="gutter all-day-label" role="rowheader" style={{ gridColumn: `1 / ${gutters + 1}`, gridRow: `1 / ${lines + 1}` }}>
           {t("week.allDayLabel")}
         </div>
@@ -140,7 +153,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           const editable = canEditOccurrence(o, calendars);
           // Each bar is a cell of the row, holding the event.
           const place = { gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`, gridRow: line + 1 };
-          const color = { background: calendars.get(o.calendarId)?.color ?? "#4f6bed" };
+          const color = colorOf(o);
           return (
             <div key={occurrenceKey(o)} role="gridcell" className="all-day-cell" style={place}>
               {o.busyOnly ? (
@@ -169,7 +182,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
         })}
       </div>
       <div className="week-body" ref={scroller} role="rowgroup" tabIndex={0}>
-        <div className="week-grid" role="row" style={{ ...columns, height: 24 * HOUR_PX }}>
+        <div className="week-grid" role="row" style={{ ...columns, height: 24 * HOUR_PX, "--hour": `${HOUR_PX}px` } as CSSProperties}>
           {second && (
             <div className="gutter second" role="rowheader" aria-label={second}>
               {hours.map((hour, i) => (
@@ -198,6 +211,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 className="day"
                 role="gridcell"
                 data-date={date}
+                data-today={date === today ? "" : undefined}
+                data-weekend={dayOfWeek(day) === 0 || dayOfWeek(day) === 6 ? "" : undefined}
                 data-time-grid
                 onPointerDown={(e) => onPointerDown(e, day)}
                 onPointerMove={onPointerMove}
@@ -207,22 +222,23 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 {offHours(day, settings).map(([top, bottom]) => (
                   <div key={top} className="off-hours" aria-hidden style={{ top: pct(top), height: pct(bottom - top) }} />
                 ))}
-                {layoutDay(segments).map(({ item, column, columns }) => {
+                {layoutDay(segments).map(({ item, column, columns, span }) => {
                   const o = item.occurrence;
                   const title = o.title || t("event.noTitle");
                   const time = t("event.range", { start: formatTime(item.start), end: formatTime(item.end) });
                   const editable = canEditOccurrence(o, calendars);
+                  const short = item.bottom - item.top < SHORT_MINUTES;
                   const place = {
                     top: pct(item.top),
                     height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),
-                    left: `${(column / columns) * 100}%`,
-                    width: `calc(${100 / columns}% - 2px)`,
-                    background: calendars.get(o.calendarId)?.color ?? "#4f6bed",
+                    left: `calc(${(column / columns) * 100}% + 2px)`,
+                    width: `calc(${(100 * span) / columns}% - ${column + span === columns ? 8 : 4}px)`,
+                    ...colorOf(o),
                   };
                   if (o.busyOnly) {
                     // Shared as free/busy, or private: nothing to open.
                     return (
-                      <div key={occurrenceKey(o)} data-event role="img" className="event busy" aria-label={t("event.busyAt", { when: time })} style={place}>
+                      <div key={occurrenceKey(o)} data-event role="img" className={short ? "event busy short" : "event busy"} aria-label={t("event.busyAt", { when: time })} style={place}>
                         <span className="event-title">{t("event.busy")}</span>
                         <span className="event-time">{time}</span>
                       </div>
@@ -235,29 +251,24 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                       data-event
                       data-occurrence-key={editable ? occurrenceKey(o) : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
-                      className="event"
+                      className={short ? "event short" : "event"}
                       data-response={o.invitation?.response}
                       data-kind={o.kind}
                       aria-label={[title, time, o.location, kindNote(o), invitationNote(o)].filter(Boolean).join(", ")}
-                      style={{
-                        top: pct(item.top),
-                        height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),
-                        left: `${(column / columns) * 100}%`,
-                        width: `calc(${100 / columns}% - 2px)`,
-                        background: calendars.get(o.calendarId)?.color ?? "#4f6bed",
-                      }}
+                      style={place}
                       onClick={() => onOpen(o)}
                       onPointerDown={(e) => onEventPointerDown(e, o)}
                     >
                       <span className="event-title">{title}</span>{" "}
-                      <span className="event-time">{time}</span>
+                      <span className="event-time">{short ? formatTime(item.start) : time}</span>
+                      {o.location && <> <span className="event-where">{o.location}</span></>}
                       {item.end <= addDays(day, 1) && editable && (
                         <span className="resize-handle" data-resize aria-hidden="true" />
                       )}
                     </button>
                   );
                 })}
-                {isoDate(now) === date && <div className="now-line" aria-hidden style={{ top: pct(minutesInto(day, now)) }} />}
+                {today === date && <div className="now-line" aria-hidden style={{ top: pct(minutesInto(day, now)) }} />}
                 {draft?.date === date && (
                   <div className="draft" aria-hidden style={{ top: pct(draft.start), height: pct(draft.end - draft.start) }}>
                     {formatTime(atMinutes(day, draft.start))} – {formatTime(atMinutes(day, draft.end))}

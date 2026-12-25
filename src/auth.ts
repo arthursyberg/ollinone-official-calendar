@@ -8,7 +8,7 @@ import type { Config } from "./config.ts";
 import { signIns } from "./db/schema.ts";
 import { CALLBACK_PATH, SignInFailed, type HubSignIn } from "./hub-sign-in.ts";
 import { localeFrom } from "./i18n.ts";
-import { hubUnavailablePage, signedOutPage, signInFailedPage } from "./pages.ts";
+import { hubUnavailablePage, signInFailedPage } from "./pages.ts";
 import type { Sessions, User } from "./sessions.ts";
 
 /** `user` is the signed-in User; `session` their session cookie (e.g. to tie a stream to the session). */
@@ -16,7 +16,9 @@ export type AuthEnv = { Variables: { user: User; session: string } };
 
 const SESSION_COOKIE = "calendar_session";
 const SIGN_IN_COOKIE = "calendar_sign_in";
-const SIGNED_OUT_COOKIE = "calendar_signed_out";
+/** Set by a sign-in that just came back from the Hub: the next page load needn't ask it again. */
+const HUB_CHECKED_COOKIE = "calendar_hub_checked";
+const HUB_CHECKED_SECONDS = 60;
 const SIGN_IN_MS = 10 * 60 * 1000;
 // The session lives as long as the Hub keeps renewing it; the cookie just
 // has to outlast a refresh token (30 days from last use), so it slides.
@@ -35,8 +37,21 @@ export interface AuthDeps {
 }
 
 /**
- * Sign-in, its callback and sign-out. These work without a session; every
- * other route goes through `requireSession`.
+ * Sign-in and its callback. These work without a session; every other
+ * route goes through `requireSession`.
+ *
+ * Calendar follows whoever is signed in to the Hub in this browser, and
+ * has no sign-out of its own. The Hub doesn't tell Apps when someone signs
+ * out of it or another User signs in (it keeps Apps' tokens), and its
+ * session cookie is the Hub's alone, so every page load asks it again
+ * (`followHub`). A browser signed in to the Hub comes straight back: the
+ * same User keeps their session, another User's replaces it. One signed
+ * out of the Hub gets the Hub's sign-in page, and every page load does
+ * again (its old session lingers, unused by the page, until someone signs
+ * in). Pages already open keep working until they load again; a
+ * Restricted or deleted User is shut out of them at the next renewal. With
+ * the Hub unreachable before sign-in could start, a browser that has a
+ * live session keeps it.
  */
 export function authRoutes(deps: AuthDeps): Hono {
   const { config, clock, db, hub, sessions } = deps;
@@ -44,12 +59,13 @@ export function authRoutes(deps: AuthDeps): Hono {
   const routes = new Hono();
 
   routes.get("/auth/sign-in", async (c) => {
+    const returnTo = safeReturnTo(c.req.query("return_to"));
     let started;
     try {
       started = await hub.start();
     } catch (error) {
       deps.log(`sign-in: can't reach the Hub: ${(error as Error).message}`);
-      return c.html(hubUnavailablePage(), 503);
+      return (await keepSession(c, returnTo)) ?? c.html(hubUnavailablePage(), 503);
     }
     const now = clock.now();
     await db.delete(signIns).where(lt(signIns.createdAt, new Date(now.getTime() - SIGN_IN_MS)));
@@ -57,7 +73,7 @@ export function authRoutes(deps: AuthDeps): Hono {
       state: started.state,
       codeVerifier: started.codeVerifier,
       nonce: started.nonce,
-      returnTo: safeReturnTo(c.req.query("return_to")),
+      returnTo,
       createdAt: now,
     });
     setCookie(c, SIGN_IN_COOKIE, started.state, { ...cookies, maxAge: SIGN_IN_MS / 1000 });
@@ -90,42 +106,49 @@ export function authRoutes(deps: AuthDeps): Hono {
       return c.html(hubUnavailablePage(), 503);
     }
 
-    const session = await sessions.create(tokens, localeFrom(c.req.header("accept-language")));
+    // Whoever the Hub says this is now: the same User keeps their session,
+    // anyone else replaces the one this browser had.
+    const session = await sessions.signedIn(getCookie(c, SESSION_COOKIE), tokens, localeFrom(c.req.header("accept-language")));
     await deps.onSignIn?.({ sub: tokens.sub, username: tokens.username });
     setCookie(c, SESSION_COOKIE, session, { ...cookies, maxAge: SESSION_COOKIE_SECONDS });
-    deleteCookie(c, SIGNED_OUT_COOKIE, cookies);
+    setCookie(c, HUB_CHECKED_COOKIE, "1", { ...cookies, maxAge: HUB_CHECKED_SECONDS });
     return c.redirect(pending.returnTo, 302);
   });
 
-  // Ends Calendar in every browser: every session of the User goes at
-  // once, before anything that could fail, so a shared computer is never
-  // left signed in. Then the Hub's end-session deletes the tokens Calendar
-  // holds there; when the Hub can't be reached for its address, the
-  // signed-out page says so. It doesn't sign the User out of the Hub, and
-  // never starts a sign-in on its own.
-  routes.post("/auth/sign-out", async (c) => {
-    const idToken = await sessions.endEverywhere(getCookie(c, SESSION_COOKIE));
-    deleteCookie(c, SESSION_COOKIE, cookies);
-    setCookie(c, SIGNED_OUT_COOKIE, "1", cookies);
-    if (!idToken) return c.redirect("/", 303);
-    let endSession: string;
-    try {
-      endSession = await hub.endSessionUrl(idToken);
-    } catch (error) {
-      deps.log(`sign-out: can't reach the Hub: ${(error as Error).message}`);
-      return c.html(signedOutPage({ hubUnreachable: true }));
-    }
-    return c.redirect(endSession, 303);
-  });
+  /** With the Hub out of reach: back to `returnTo` on the session the browser has, if it's live. */
+  async function keepSession(c: Context, returnTo: string): Promise<Response | null> {
+    const current = await sessions.currentUser(getCookie(c, SESSION_COOKIE));
+    if (current.status !== "signed-in") return null;
+    setCookie(c, HUB_CHECKED_COOKIE, "1", { ...cookies, maxAge: HUB_CHECKED_SECONDS });
+    return c.redirect(returnTo, 302);
+  }
 
   return routes;
 }
 
 /**
+ * For the page (`/`), after `requireSession`: lets it through once just
+ * after a sign-in came back from the Hub (or found it out of reach);
+ * otherwise goes to sign-in, to ask the Hub who this is now.
+ */
+export function followHub(deps: Pick<AuthDeps, "config">): MiddlewareHandler<AuthEnv> {
+  const cookies = cookieOptions(deps.config);
+  return async (c, next) => {
+    if (getCookie(c, HUB_CHECKED_COOKIE)) {
+      deleteCookie(c, HUB_CHECKED_COOKIE, cookies);
+      await next();
+      return;
+    }
+    c.header("cache-control", "no-store");
+    return startSignIn(c);
+  };
+}
+
+/**
  * Lets a request through only with a live session, renewing it with the
  * Hub first if its access token has run out. Without one, the JSON API
- * answers 401 `{"error":"sign_in_required"}`, `/` shows the signed-out page
- * after a sign-out, and other pages start sign-in and come back afterwards.
+ * answers 401 `{"error":"sign_in_required"}`, and pages start sign-in and
+ * come back afterwards.
  */
 export function requireSession(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
   const cookies = cookieOptions(deps.config);
@@ -148,7 +171,6 @@ export function requireSession(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
     if (cookie) deleteCookie(c, SESSION_COOKIE, cookies);
     if (api) return c.json({ error: "sign_in_required" }, 401);
     if (c.req.method !== "GET") return c.text("sign in required", 401);
-    if (c.req.path === "/" && getCookie(c, SIGNED_OUT_COOKIE)) return c.html(signedOutPage());
     return startSignIn(c);
   };
 }

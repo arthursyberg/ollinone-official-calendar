@@ -133,6 +133,7 @@ test("the organizer sets what guests may do; a guest allowed to change the event
   const anas = await openWeek(ana);
   await anas.getByRole("button", { name: /^Planning/ }).click();
   const dialog = anas.getByRole("dialog", { name: "Edit event" });
+  await dialog.getByText("More options").click();
   await dialog.getByRole("checkbox", { name: "Change the event" }).check();
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect.poll(async () => JSON.parse((await api(ana, "GET", `/events/${planning.id}`)).body).guestPermissions.modify).toBe(true);
