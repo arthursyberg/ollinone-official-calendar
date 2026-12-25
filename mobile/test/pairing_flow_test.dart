@@ -106,8 +106,11 @@ void main() {
     expect(find.text('https://hub.example.com'), findsOneWidget);
     expect(find.text('Sign in on Hub'), findsOneWidget);
 
-    // 4. Tapping Sign in on Hub completes PKCE and lands on HomeShell.
+    // 4. Tapping Sign in on Hub completes PKCE and lands on HomeShell;
+    //    opening the Cover drawer shows user info, appUrl, and Disconnect.
     await tester.tap(find.text('Sign in on Hub'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.menu));
     await tester.pumpAndSettle();
     expect(find.text('Ana'), findsOneWidget);
     expect(find.text('https://calendar.hub.example.com'), findsOneWidget);
