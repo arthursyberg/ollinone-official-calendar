@@ -3,10 +3,10 @@
 # OllinOne docs/app-package.md). Never change `id`; never lower `dataVersion`.
 id: fyi.ollinone.calendar
 name: Calendar
-version: 0.2.1
+version: 0.2.2
 license: MIT
 author: OllinOne
-description: A warm, shared calendar for everyone in your household.
+description: A shared calendar for everyone in your household.
 icon: icon.svg
 category: Productivity
 dataVersion: 2

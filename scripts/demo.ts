@@ -72,7 +72,7 @@ function date(day: number): string {
 
 const { calendars } = await call("ana", "GET", "/calendars");
 const anaHome = calendars[0].id;
-await call("ana", "PATCH", `/calendars/${anaHome}`, { name: "Ana", color: "#c8553d" });
+await call("ana", "PATCH", `/calendars/${anaHome}`, { name: "Ana", color: "#3d56d6" });
 const family = await call("ana", "POST", "/calendars", { name: "Family", color: "#5b8e7d", description: "Everyone at home" });
 const meals = await call("ana", "POST", "/calendars", { name: "Meals", color: "#e0a458" });
 for (const who of ["ben", "cleo"]) {

@@ -6,7 +6,15 @@ import { createApp, type AppDeps } from "./app.ts";
 import type { Config } from "./config.ts";
 import { migrateWhenReachable } from "./db/migrate.ts";
 
-export type ServerDeps = Omit<AppDeps, "db" | "signal" | "ready">;
+export type ServerDeps = Omit<AppDeps, "db" | "signal" | "ready"> & {
+  /**
+   * The address to listen on; every address when unset (the container).
+   * Tests pass 127.0.0.1: on macOS a server on every address can share its
+   * port number with another bound to 127.0.0.1 alone, which then takes
+   * the requests meant for it.
+   */
+  host?: string;
+};
 
 export interface RunningServer {
   url: string;
@@ -31,12 +39,13 @@ export async function startServer(config: Config, deps: ServerDeps): Promise<Run
   const stopping = new AbortController();
   // The notification worker waits for the migrations, which start once listening.
   let migrated = () => {};
-  const app = createApp(config, { ...deps, db: pool, signal: stopping.signal, ready: new Promise<void>((resolve) => (migrated = resolve)) });
+  const { host, ...appDeps } = deps;
+  const app = createApp(config, { ...appDeps, db: pool, signal: stopping.signal, ready: new Promise<void>((resolve) => (migrated = resolve)) });
   const server = createAdaptorServer({ fetch: app.fetch }) as Server;
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(config.port, () => {
+    server.listen(config.port, host, () => {
       server.off("error", reject);
       resolve();
     });

@@ -226,7 +226,7 @@ export const en = {
   "calendarDialog.name": "Name",
   "calendarDialog.color": "Color",
   "calendarDialog.yourColor": "Your color",
-  "color.terracotta": "Terracotta",
+  "color.cobalt": "Cobalt",
   "color.sage": "Sage",
   "color.honey": "Honey",
   "color.denim": "Denim",

@@ -1,13 +1,13 @@
 {
   "name": "Calendar",
   "short_name": "Calendar",
-  "description": "A warm, shared calendar for everyone in your household",
+  "description": "A shared calendar for everyone in your household",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f4eee6",
-  "theme_color": "#c8553d",
+  "background_color": "#eef0f3",
+  "theme_color": "#141a45",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

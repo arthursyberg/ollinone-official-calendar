@@ -37,7 +37,7 @@ export function layout(title: string, body: Html, head: Html | string = ""): Htm
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="theme-color" content="#c8553d" />
+        <meta name="theme-color" content="#141a45" />
         <title>${title}</title>
         <style>
           ${raw(STYLE)}

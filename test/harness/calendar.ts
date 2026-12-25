@@ -54,6 +54,7 @@ export async function startCalendar(options: StartCalendarOptions): Promise<Runn
   hub?.registerApp({ clientId: config.oidc.clientId, clientSecret: config.oidc.clientSecret, appUrl: config.appUrl });
   // Streams check their session often, so a test sees one end quickly.
   const server = await startServer(config, {
+    host: "127.0.0.1",
     clock,
     log: process.env.CALENDAR_TEST_LOG ? (m: string) => console.log(m) : () => {},
     liveHeartbeatMs: 200,
