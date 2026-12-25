@@ -7,6 +7,9 @@ import 'package:ollinone_calendar/dates/date_utils.dart';
 import 'package:ollinone_calendar/live/live_updates_client.dart';
 import 'package:ollinone_calendar/pairing/oidc_client.dart';
 import 'package:ollinone_calendar/pairing/token_store.dart';
+import 'package:ollinone_calendar/sheets/event_details_sheet.dart';
+import 'package:ollinone_calendar/sheets/event_editor_sheet.dart';
+import 'package:ollinone_calendar/sheets/tasks_sheet.dart';
 import 'package:ollinone_calendar/shell/cover_panel.dart';
 import 'package:ollinone_calendar/theme/studio_paper_theme.dart';
 import 'package:ollinone_calendar/theme/theme_controller.dart';
@@ -222,6 +225,53 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _toggleTask(CalendarTask task) async {
+    if (_isOffline) return;
+    final next = !task.completed;
+    final previous = _tasks;
+    setState(() {
+      _tasks = _tasks
+          .map((t) => t.id == task.id ? t.copyWith(completed: next) : t)
+          .toList();
+    });
+    try {
+      final updated = await _api.updateTask(task.id, completed: next);
+      if (!mounted) return;
+      setState(() {
+        _tasks = _tasks.map((t) => t.id == task.id ? updated : t).toList();
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _tasks = previous;
+      });
+    }
+  }
+
+  Future<void> _openTasksSheet(bool isTablet) async {
+    if (!isTablet && (_scaffoldKey.currentState?.isDrawerOpen ?? false)) {
+      Navigator.of(context).pop();
+    }
+    final paper = StudioPaperTheme.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(paper.rXl)),
+      ),
+      builder: (_) => TasksSheet(
+        api: _api,
+        initialTasks: _tasks,
+        onTasksChanged: (updated) {
+          if (mounted) {
+            setState(() => _tasks = updated);
+          }
+        },
+      ),
+    );
+  }
+
   (DateTime, DateTime) _rangeForView() {
     switch (_view) {
       case CalendarViewMode.year:
@@ -338,6 +388,51 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _loadOccurrences();
   }
 
+  Future<void> _openCreateEvent() async {
+    final paper = StudioPaperTheme.of(context);
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(paper.rXl)),
+      ),
+      builder: (_) => EventEditorSheet(
+        api: _api,
+        calendars: _calendars,
+        defaultTimeZone: _timeZone,
+        initialDate: _selectedDate,
+        onSave: (input) async {
+          await _api.createEvent(input);
+        },
+      ),
+    );
+    if (saved == true && mounted) {
+      await _loadOccurrences();
+    }
+  }
+
+  Future<void> _openEventDetails(CalendarOccurrence occurrence) async {
+    final paper = StudioPaperTheme.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(paper.rXl)),
+      ),
+      builder: (_) => EventDetailsSheet(
+        api: _api,
+        occurrence: occurrence,
+        calendars: _calendars,
+        defaultTimeZone: _timeZone,
+        onChanged: () {
+          _loadOccurrences();
+        },
+      ),
+    );
+  }
+
   void _stepDate(int direction) {
     final d = _selectedDate;
     final next = switch (_view) {
@@ -417,6 +512,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       },
       onToggleCalendar: _toggleCalendar,
       onDisconnect: _disconnect,
+      tasks: _tasks,
+      onToggleTask: _toggleTask,
+      onOpenTasks: () => _openTasksSheet(isTablet),
     );
 
     final mainContent = Column(
@@ -479,10 +577,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
           ),
         Expanded(
-          child: _buildActiveView(
-            effectiveView,
-            visibleOccurrences,
-            calendarColors,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: _buildActiveView(
+                  effectiveView,
+                  visibleOccurrences,
+                  calendarColors,
+                ),
+              ),
+              Positioned(
+                right: 16,
+                bottom: 16,
+                child: _NewEventMarkerButton(onPressed: _openCreateEvent),
+              ),
+            ],
           ),
         ),
       ],
@@ -527,6 +636,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           today: _today,
           occurrences: occurrences,
           calendarColors: calendarColors,
+          onTapOccurrence: _openEventDetails,
         );
       case CalendarViewMode.day:
         return DayGridView(
@@ -535,6 +645,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           today: _today,
           occurrences: occurrences,
           calendarColors: calendarColors,
+          onTapOccurrence: _openEventDetails,
         );
       case CalendarViewMode.threeDay:
         return DayGridView(
@@ -543,6 +654,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           today: _today,
           occurrences: occurrences,
           calendarColors: calendarColors,
+          onTapOccurrence: _openEventDetails,
         );
       case CalendarViewMode.week:
         return DayGridView(
@@ -551,6 +663,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           today: _today,
           occurrences: occurrences,
           calendarColors: calendarColors,
+          onTapOccurrence: _openEventDetails,
         );
       case CalendarViewMode.month:
         return MonthView(
@@ -559,6 +672,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           occurrences: occurrences,
           calendarColors: calendarColors,
           onSelectDate: _selectDate,
+          onTapOccurrence: _openEventDetails,
         );
       case CalendarViewMode.year:
         return YearView(
@@ -755,6 +869,48 @@ class _ViewTabButton extends StatelessWidget {
             color: selected ? paper.accent : paper.ink2,
             fontSize: 12.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NewEventMarkerButton extends StatelessWidget {
+  const _NewEventMarkerButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final paper = StudioPaperTheme.of(context);
+    return Material(
+      key: const Key('new-event-button'),
+      color: paper.marker,
+      elevation: 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(paper.rLg),
+        side: BorderSide(color: paper.markerInk.withValues(alpha: 0.14)),
+      ),
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(paper.rLg),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add, color: paper.markerInk, size: 18),
+              const SizedBox(width: 6),
+              Text(
+                'New event',
+                style: TextStyle(
+                  color: paper.markerInk,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
           ),
         ),
       ),

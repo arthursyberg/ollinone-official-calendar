@@ -14,6 +14,7 @@ class MonthView extends StatelessWidget {
     required this.occurrences,
     required this.calendarColors,
     required this.onSelectDate,
+    this.onTapOccurrence,
   });
 
   final DateTime selectedDate;
@@ -21,6 +22,7 @@ class MonthView extends StatelessWidget {
   final List<CalendarOccurrence> occurrences;
   final Map<String, Color> calendarColors;
   final ValueChanged<DateTime> onSelectDate;
+  final ValueChanged<CalendarOccurrence>? onTapOccurrence;
 
   @override
   Widget build(BuildContext context) {
@@ -86,6 +88,7 @@ class MonthView extends StatelessWidget {
                                   .toList(),
                               calendarColors: calendarColors,
                               onTap: () => onSelectDate(days[week * 7 + col]),
+                              onTapOccurrence: onTapOccurrence,
                             ),
                           ),
                       ],
@@ -109,6 +112,7 @@ class _MonthDayCell extends StatelessWidget {
     required this.events,
     required this.calendarColors,
     required this.onTap,
+    this.onTapOccurrence,
   });
 
   final DateTime day;
@@ -118,6 +122,7 @@ class _MonthDayCell extends StatelessWidget {
   final List<CalendarOccurrence> events;
   final Map<String, Color> calendarColors;
   final VoidCallback onTap;
+  final ValueChanged<CalendarOccurrence>? onTapOccurrence;
 
   @override
   Widget build(BuildContext context) {
@@ -162,6 +167,9 @@ class _MonthDayCell extends StatelessWidget {
                         calendarColor:
                             calendarColors[o.calendarId] ?? paper.accent,
                         compact: true,
+                        onTap: onTapOccurrence != null
+                            ? () => onTapOccurrence!(o)
+                            : null,
                       ),
                       const SizedBox(height: 2),
                     ],
