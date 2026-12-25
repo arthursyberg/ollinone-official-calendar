@@ -27,6 +27,8 @@ class CalendarPerson {
       username: json['username'] as String? ?? '',
     );
   }
+
+  Map<String, dynamic> toJson() => {'sub': sub, 'username': username};
 }
 
 class MeProfile {
@@ -47,6 +49,12 @@ class MeProfile {
       timeZone: json['timeZone'] as String? ?? 'UTC',
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'sub': sub,
+        'username': username,
+        'timeZone': timeZone,
+      };
 }
 
 class CalendarInfo {
@@ -98,6 +106,17 @@ class CalendarInfo {
       owner: ownerJson != null ? CalendarPerson.fromJson(ownerJson) : null,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'color': colorHex,
+        'description': description,
+        'isDefault': isDefault,
+        'hidden': hidden,
+        'role': role,
+        if (owner != null) 'owner': owner!.toJson(),
+      };
 }
 
 class CalendarOccurrence {
@@ -157,6 +176,23 @@ class CalendarOccurrence {
       busyOnly: json['busyOnly'] as bool? ?? false,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'eventId': eventId,
+        'calendarId': calendarId,
+        'title': title,
+        'allDay': allDay,
+        'start': start,
+        'end': end,
+        'timeZone': timeZone,
+        'endTimeZone': endTimeZone,
+        'location': location,
+        'showAs': showAs,
+        'visibility': visibility,
+        'kind': kind,
+        if (originalStart != null) 'originalStart': originalStart,
+        'busyOnly': busyOnly,
+      };
 }
 
 enum EventScope {
@@ -470,6 +506,16 @@ class CalendarTask {
       completedAt: json['completedAt'] as String?,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'notes': notes,
+        'dueDate': dueDate,
+        'dueTime': dueTime,
+        'completed': completed,
+        'completedAt': completedAt,
+      };
 }
 
 Color parseHexColor(String hex) {
@@ -714,7 +760,6 @@ class CalendarApiClient {
     final encodedId = Uri.encodeComponent(taskId);
     await _requestJson('DELETE', '/api/tasks/$encodedId');
   }
-
   Future<Map<String, dynamic>> _requestJson(
     String method,
     String path, {

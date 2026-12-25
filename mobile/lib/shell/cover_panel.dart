@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ollinone_calendar/api/calendar_api.dart';
 import 'package:ollinone_calendar/dates/date_utils.dart';
+import 'package:ollinone_calendar/shell/settings_sheet.dart';
 import 'package:ollinone_calendar/theme/studio_paper_theme.dart';
 import 'package:ollinone_calendar/theme/theme_controller.dart';
 
@@ -17,10 +18,12 @@ class CoverPanel extends StatefulWidget {
     required this.onSelectDate,
     required this.onToggleCalendar,
     required this.onDisconnect,
+    this.hubUrl = '',
     this.tasks = const [],
     this.onToggleTask,
     this.onOpenTasks,
     this.userName,
+    this.isOffline = false,
     this.busy = false,
   });
 
@@ -28,8 +31,10 @@ class CoverPanel extends StatefulWidget {
   final DateTime today;
   final List<CalendarInfo> calendars;
   final ThemeController themeController;
+  final String hubUrl;
   final String appUrl;
   final String? userName;
+  final bool isOffline;
   final bool busy;
   final ValueChanged<DateTime> onSelectDate;
   final ValueChanged<CalendarInfo> onToggleCalendar;
@@ -217,55 +222,37 @@ class _CoverPanelState extends State<CoverPanel> {
               Container(height: 1, color: cover.line),
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    ListenableBuilder(
-                      listenable: widget.themeController,
-                      builder: (context, _) {
-                        return Row(
-                          children: [
-                            for (final mode in ThemeMode.values) ...[
-                              Expanded(
-                                child: _ThemeChoiceChip(
-                                  label: switch (mode) {
-                                    ThemeMode.system => 'System',
-                                    ThemeMode.light => 'Light',
-                                    ThemeMode.dark => 'Dark',
-                                  },
-                                  selected: widget.themeController.mode == mode,
-                                  onTap: () => widget.themeController.setMode(mode),
-                                ),
-                              ),
-                              if (mode != ThemeMode.dark)
-                                const SizedBox(width: 4),
-                            ],
-                          ],
-                        );
-                      },
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    showSettingsSheet(
+                      context,
+                      themeController: widget.themeController,
+                      hubUrl: widget.hubUrl,
+                      appUrl: widget.appUrl,
+                      userName: widget.userName,
+                      isOffline: widget.isOffline,
+                      busy: widget.busy,
+                      onDisconnect: widget.onDisconnect,
+                    );
+                  },
+                  icon: Icon(
+                    Icons.settings_outlined,
+                    size: 16,
+                    color: cover.ink,
+                  ),
+                  label: const Text(
+                    'Settings',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: cover.ink,
+                    side: BorderSide(color: cover.line2),
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                    minimumSize: const Size.fromHeight(36),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(paper.r),
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      widget.appUrl,
-                      style: TextStyle(color: cover.ink3, fontSize: 11),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 6),
-                    OutlinedButton(
-                      onPressed: widget.busy ? null : widget.onDisconnect,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: cover.ink,
-                        side: BorderSide(color: cover.line2),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        minimumSize: const Size.fromHeight(34),
-                      ),
-                      child: const Text(
-                        'Disconnect',
-                        style: TextStyle(fontSize: 13),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ],
@@ -553,7 +540,6 @@ class _CalendarToggleRow extends StatelessWidget {
     );
   }
 }
-
 class _CoverTaskRow extends StatelessWidget {
   const _CoverTaskRow({required this.task, this.onTap});
 
@@ -591,45 +577,6 @@ class _CoverTaskRow extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ThemeChoiceChip extends StatelessWidget {
-  const _ThemeChoiceChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final paper = StudioPaperTheme.of(context);
-    final cover = CoverTheme.of(context);
-
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 5),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? cover.surface2 : Colors.transparent,
-          borderRadius: BorderRadius.circular(paper.rXs),
-          border: Border.all(color: selected ? cover.line2 : cover.line),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? cover.ink : cover.ink2,
-            fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-          ),
         ),
       ),
     );
