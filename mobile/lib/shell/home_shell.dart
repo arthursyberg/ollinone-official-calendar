@@ -1,8 +1,27 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ollinone_calendar/api/calendar_api.dart';
+import 'package:ollinone_calendar/dates/date_utils.dart';
 import 'package:ollinone_calendar/pairing/oidc_client.dart';
 import 'package:ollinone_calendar/pairing/token_store.dart';
+import 'package:ollinone_calendar/shell/cover_panel.dart';
 import 'package:ollinone_calendar/theme/studio_paper_theme.dart';
 import 'package:ollinone_calendar/theme/theme_controller.dart';
+import 'package:ollinone_calendar/views/agenda_view.dart';
+import 'package:ollinone_calendar/views/day_grid_view.dart';
+import 'package:ollinone_calendar/views/month_view.dart';
+import 'package:ollinone_calendar/views/year_view.dart';
+
+enum CalendarViewMode {
+  agenda('Agenda'),
+  day('Day'),
+  threeDay('3-Day'),
+  week('Week'),
+  month('Month'),
+  year('Year');
+
+  const CalendarViewMode(this.label);
+  final String label;
+}
 
 class HomeShell extends StatefulWidget {
   const HomeShell({
@@ -12,6 +31,8 @@ class HomeShell extends StatefulWidget {
     required this.themeController,
     required this.onSessionUpdated,
     required this.onDisconnected,
+    this.apiClient,
+    this.initialDate,
   });
 
   final PairingSession session;
@@ -19,39 +40,164 @@ class HomeShell extends StatefulWidget {
   final ThemeController themeController;
   final ValueChanged<PairingSession> onSessionUpdated;
   final ValueChanged<String> onDisconnected;
+  final CalendarApiClient? apiClient;
+  final DateTime? initialDate;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
 }
 
 class _HomeShellState extends State<HomeShell> {
-  bool _busy = false;
-  String? _status;
+  static const double _tabletBreakpoint = 900.0;
 
-  Future<void> _refresh() async {
-    if (_busy) return;
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+
+  late final CalendarApiClient _api;
+  late DateTime _selectedDate;
+  late DateTime _today;
+  CalendarViewMode _view = CalendarViewMode.agenda;
+
+  String _timeZone = 'UTC';
+  String? _userName;
+  List<CalendarInfo> _calendars = const [];
+  List<CalendarOccurrence> _occurrences = const [];
+  bool _loading = true;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _today = dateOnly(widget.initialDate ?? DateTime.now());
+    _selectedDate = _today;
+    _userName = widget.session.userName;
+    _api = widget.apiClient ??
+        CalendarApiClient(
+          httpClient: widget.oidcClient.httpClient,
+          oidcClient: widget.oidcClient,
+          tokenStore: widget.oidcClient.tokenStore,
+          onSessionRefreshed: widget.onSessionUpdated,
+        );
+    _loadInitial();
+  }
+
+  Future<void> _loadInitial() async {
     setState(() {
-      _busy = true;
-      _status = null;
+      _loading = true;
+      _error = null;
     });
+
     try {
-      final updated = await widget.oidcClient.refresh();
+      final me = await _api.getMe();
+      _timeZone = me.timeZone;
+      if (me.username.isNotEmpty) {
+        _userName ??= me.username;
+      }
+    } catch (_) {
+      // Keep default UTC if /api/me is unavailable.
+    }
+
+    try {
+      final calendars = await _api.listCalendars();
       if (!mounted) return;
-      widget.onSessionUpdated(updated);
       setState(() {
-        _status = 'Session refreshed.';
+        _calendars = calendars;
       });
     } catch (err) {
       if (!mounted) return;
       setState(() {
-        _status = err.toString();
+        _error = err.toString();
       });
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-        });
-      }
+    }
+
+    await _loadOccurrences();
+    if (mounted) {
+      setState(() {
+        _loading = false;
+      });
+    }
+  }
+
+  (DateTime, DateTime) _rangeForView() {
+    switch (_view) {
+      case CalendarViewMode.year:
+        return (
+          DateTime.utc(_selectedDate.year, 1, 1),
+          DateTime.utc(_selectedDate.year + 1, 1, 1),
+        );
+      case CalendarViewMode.month:
+        final first = DateTime.utc(_selectedDate.year, _selectedDate.month, 1);
+        return (
+          first.subtract(const Duration(days: 7)),
+          DateTime.utc(_selectedDate.year, _selectedDate.month + 1, 8),
+        );
+      case CalendarViewMode.week:
+        final ws = startOfWeek(_selectedDate);
+        return (
+          DateTime.utc(ws.year, ws.month, ws.day),
+          DateTime.utc(ws.year, ws.month, ws.day + 7),
+        );
+      case CalendarViewMode.threeDay:
+        return (
+          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day),
+          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day + 3),
+        );
+      case CalendarViewMode.day:
+        return (
+          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day),
+          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day + 1),
+        );
+      case CalendarViewMode.agenda:
+        return (
+          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day),
+          DateTime.utc(_selectedDate.year, _selectedDate.month, _selectedDate.day + 14),
+        );
+    }
+  }
+
+  Future<void> _loadOccurrences() async {
+    final (start, end) = _rangeForView();
+    try {
+      final list = await _api.listOccurrences(
+        start: start,
+        end: end,
+        timeZone: _timeZone,
+      );
+      if (!mounted) return;
+      setState(() {
+        _occurrences = list;
+        _error = null;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _error = err.toString();
+      });
+    }
+  }
+
+  Future<void> _toggleCalendar(CalendarInfo cal) async {
+    final nextHidden = !cal.hidden;
+    setState(() {
+      _calendars = _calendars
+          .map((c) => c.id == cal.id ? c.copyWith(hidden: nextHidden) : c)
+          .toList();
+    });
+    try {
+      final updated = await _api.setCalendarHidden(cal.id, nextHidden);
+      if (!mounted) return;
+      setState(() {
+        _calendars = _calendars
+            .map((c) => c.id == cal.id ? updated : c)
+            .toList();
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _calendars = _calendars
+            .map((c) => c.id == cal.id ? cal : c)
+            .toList();
+      });
     }
   }
 
@@ -67,153 +213,408 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _selectDate(DateTime date) {
+    setState(() {
+      _selectedDate = dateOnly(date);
+    });
+    _loadOccurrences();
+  }
+
+  void _stepDate(int direction) {
+    final d = _selectedDate;
+    final next = switch (_view) {
+      CalendarViewMode.year => DateTime(d.year + direction, d.month, d.day),
+      CalendarViewMode.month => DateTime(d.year, d.month + direction, 1),
+      CalendarViewMode.week => DateTime(d.year, d.month, d.day + 7 * direction),
+      CalendarViewMode.threeDay => DateTime(d.year, d.month, d.day + 3 * direction),
+      CalendarViewMode.day => DateTime(d.year, d.month, d.day + direction),
+      CalendarViewMode.agenda => DateTime(d.year, d.month, d.day + 7 * direction),
+    };
+    _selectDate(next);
+  }
+
+  String _headingText() {
+    switch (_view) {
+      case CalendarViewMode.year:
+        return '${_selectedDate.year}';
+      case CalendarViewMode.month:
+      case CalendarViewMode.week:
+      case CalendarViewMode.agenda:
+        return '${monthNames[_selectedDate.month - 1]} ${_selectedDate.year}';
+      case CalendarViewMode.day:
+      case CalendarViewMode.threeDay:
+        return '${shortMonthNames[_selectedDate.month - 1]} ${_selectedDate.day}, ${_selectedDate.year}';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final paper = StudioPaperTheme.of(context);
-    final session = widget.session;
+    final width = MediaQuery.sizeOf(context).width;
+    final isTablet = width >= _tabletBreakpoint;
+
+    final availableViews = isTablet
+        ? CalendarViewMode.values
+        : const [
+            CalendarViewMode.agenda,
+            CalendarViewMode.day,
+            CalendarViewMode.threeDay,
+            CalendarViewMode.month,
+          ];
+
+    final effectiveView = availableViews.contains(_view)
+        ? _view
+        : CalendarViewMode.day;
+
+    final visibleCalendarIds = _calendars
+        .where((c) => !c.hidden)
+        .map((c) => c.id)
+        .toSet();
+    final calendarColors = <String, Color>{
+      for (final c in _calendars) c.id: c.color,
+    };
+    final visibleOccurrences = _occurrences
+        .where(
+          (o) =>
+              visibleCalendarIds.isEmpty && _calendars.isEmpty ||
+              visibleCalendarIds.contains(o.calendarId),
+        )
+        .toList();
+
+    final coverPanel = CoverPanel(
+      selectedDate: _selectedDate,
+      today: _today,
+      calendars: _calendars,
+      themeController: widget.themeController,
+      userName: _userName,
+      appUrl: widget.session.appUrl,
+      busy: _busy,
+      onSelectDate: (d) {
+        _selectDate(d);
+        if (!isTablet && (_scaffoldKey.currentState?.isDrawerOpen ?? false)) {
+          Navigator.of(context).pop();
+        }
+      },
+      onToggleCalendar: _toggleCalendar,
+      onDisconnect: _disconnect,
+    );
+
+    final mainContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TopBar(
+          isTablet: isTablet,
+          heading: _headingText(),
+          selectedView: effectiveView,
+          availableViews: availableViews,
+          onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
+          onPrev: () => _stepDate(-1),
+          onNext: () => _stepDate(1),
+          onToday: () => _selectDate(_today),
+          onSelectView: (mode) {
+            setState(() {
+              _view = mode;
+            });
+            _loadOccurrences();
+          },
+        ),
+        if (_loading)
+          LinearProgressIndicator(
+            minHeight: 2,
+            color: paper.accent,
+            backgroundColor: paper.line,
+          ),
+        if (_error != null && _calendars.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            color: paper.surface2,
+            child: Text(
+              _error!,
+              style: TextStyle(color: paper.ink3, fontSize: 12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        Expanded(
+          child: _buildActiveView(
+            effectiveView,
+            visibleOccurrences,
+            calendarColors,
+          ),
+        ),
+      ],
+    );
+
+    if (isTablet) {
+      return Scaffold(
+        key: _scaffoldKey,
+        backgroundColor: paper.bg,
+        body: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(width: 280, child: coverPanel),
+            Container(width: 1, color: paper.line),
+            Expanded(child: SafeArea(left: false, child: mainContent)),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
+      key: _scaffoldKey,
       backgroundColor: paper.bg,
-      appBar: AppBar(
-        title: Text(
-          'Calendar',
-          style: paper.displayStyle(fontSize: 22),
-        ),
+      drawer: Drawer(
+        width: 280,
+        shape: const RoundedRectangleBorder(),
+        child: coverPanel,
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
+      body: SafeArea(child: mainContent),
+    );
+  }
+
+  Widget _buildActiveView(
+    CalendarViewMode view,
+    List<CalendarOccurrence> occurrences,
+    Map<String, Color> calendarColors,
+  ) {
+    switch (view) {
+      case CalendarViewMode.agenda:
+        return AgendaView(
+          selectedDate: _selectedDate,
+          today: _today,
+          occurrences: occurrences,
+          calendarColors: calendarColors,
+        );
+      case CalendarViewMode.day:
+        return DayGridView(
+          startDate: _selectedDate,
+          dayCount: 1,
+          today: _today,
+          occurrences: occurrences,
+          calendarColors: calendarColors,
+        );
+      case CalendarViewMode.threeDay:
+        return DayGridView(
+          startDate: _selectedDate,
+          dayCount: 3,
+          today: _today,
+          occurrences: occurrences,
+          calendarColors: calendarColors,
+        );
+      case CalendarViewMode.week:
+        return DayGridView(
+          startDate: startOfWeek(_selectedDate),
+          dayCount: 7,
+          today: _today,
+          occurrences: occurrences,
+          calendarColors: calendarColors,
+        );
+      case CalendarViewMode.month:
+        return MonthView(
+          selectedDate: _selectedDate,
+          today: _today,
+          occurrences: occurrences,
+          calendarColors: calendarColors,
+          onSelectDate: _selectDate,
+        );
+      case CalendarViewMode.year:
+        return YearView(
+          year: _selectedDate.year,
+          selectedDate: _selectedDate,
+          today: _today,
+          occurrences: occurrences,
+          onSelectDate: (d) {
+            setState(() {
+              _selectedDate = dateOnly(d);
+              _view = CalendarViewMode.day;
+            });
+            _loadOccurrences();
+          },
+        );
+    }
+  }
+}
+
+class _TopBar extends StatelessWidget {
+  const _TopBar({
+    required this.isTablet,
+    required this.heading,
+    required this.selectedView,
+    required this.availableViews,
+    required this.onOpenDrawer,
+    required this.onPrev,
+    required this.onNext,
+    required this.onToday,
+    required this.onSelectView,
+  });
+
+  final bool isTablet;
+  final String heading;
+  final CalendarViewMode selectedView;
+  final List<CalendarViewMode> availableViews;
+  final VoidCallback onOpenDrawer;
+  final VoidCallback onPrev;
+  final VoidCallback onNext;
+  final VoidCallback onToday;
+  final ValueChanged<CalendarViewMode> onSelectView;
+
+  @override
+  Widget build(BuildContext context) {
+    final paper = StudioPaperTheme.of(context);
+
+    final viewSwitcher = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
         children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: paper.surface,
-              borderRadius: BorderRadius.circular(paper.rLg),
-              border: Border.all(color: paper.line),
+          for (final mode in availableViews) ...[
+            _ViewTabButton(
+              label: mode.label,
+              selected: mode == selectedView,
+              onTap: () => onSelectView(mode),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Paired Hub',
-                  style: paper.displayStyle(fontSize: 18),
-                ),
-                const SizedBox(height: 12),
-                if (session.userName != null) ...[
-                  _InfoRow(label: 'User', value: session.userName!, paper: paper),
-                  Divider(color: paper.line, height: 16),
-                ],
-                _InfoRow(label: 'Hub', value: session.hubUrl, paper: paper),
-                Divider(color: paper.line, height: 16),
-                _InfoRow(label: 'Calendar', value: session.appUrl, paper: paper),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: paper.surface,
-              borderRadius: BorderRadius.circular(paper.rLg),
-              border: Border.all(color: paper.line),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Appearance',
-                  style: paper.displayStyle(fontSize: 18),
-                ),
-                const SizedBox(height: 12),
-                ListenableBuilder(
-                  listenable: widget.themeController,
-                  builder: (context, _) {
-                    return SegmentedButton<ThemeMode>(
-                      segments: const [
-                        ButtonSegment(
-                          value: ThemeMode.system,
-                          label: Text('System'),
-                        ),
-                        ButtonSegment(
-                          value: ThemeMode.light,
-                          label: Text('Light'),
-                        ),
-                        ButtonSegment(
-                          value: ThemeMode.dark,
-                          label: Text('Dark'),
-                        ),
-                      ],
-                      selected: {widget.themeController.mode},
-                      style: SegmentedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(paper.r),
-                        ),
-                      ),
-                      onSelectionChanged: (modes) {
-                        widget.themeController.setMode(modes.first);
-                      },
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-          if (_status != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _status!,
-              style: TextStyle(color: paper.ink2, fontSize: 13),
-            ),
+            if (mode != availableViews.last) const SizedBox(width: 4),
           ],
-          const SizedBox(height: 20),
-          OutlinedButton(
-            onPressed: _busy ? null : _refresh,
-            child: const Text('Refresh session'),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton(
-            onPressed: _busy ? null : _disconnect,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: paper.danger,
-              side: BorderSide(color: paper.danger),
-            ),
-            child: const Text('Disconnect'),
-          ),
         ],
       ),
+    );
+
+    final todayButton = OutlinedButton(
+      onPressed: onToday,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: paper.ink,
+        side: BorderSide(color: paper.line2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        minimumSize: const Size(0, 32),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(paper.r),
+        ),
+      ),
+      child: const Text(
+        'Today',
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+      ),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        color: paper.surface,
+        border: Border(bottom: BorderSide(color: paper.line)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: isTablet
+          ? Row(
+              children: [
+                IconButton(
+                  icon: Icon(Icons.chevron_left, color: paper.ink2, size: 20),
+                  onPressed: onPrev,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Previous',
+                ),
+                IconButton(
+                  icon: Icon(Icons.chevron_right, color: paper.ink2, size: 20),
+                  onPressed: onNext,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Next',
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    heading,
+                    style: paper.displayStyle(fontSize: 20),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                todayButton,
+                const SizedBox(width: 12),
+                viewSwitcher,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      icon: Icon(Icons.menu, color: paper.ink, size: 22),
+                      onPressed: onOpenDrawer,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Open Cover',
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        heading,
+                        style: paper.displayStyle(fontSize: 19),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.chevron_left,
+                        color: paper.ink2,
+                        size: 20,
+                      ),
+                      onPressed: onPrev,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Previous',
+                    ),
+                    IconButton(
+                      icon: Icon(
+                        Icons.chevron_right,
+                        color: paper.ink2,
+                        size: 20,
+                      ),
+                      onPressed: onNext,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Next',
+                    ),
+                    const SizedBox(width: 4),
+                    todayButton,
+                  ],
+                ),
+                const SizedBox(height: 6),
+                viewSwitcher,
+              ],
+            ),
     );
   }
 }
 
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({
+class _ViewTabButton extends StatelessWidget {
+  const _ViewTabButton({
     required this.label,
-    required this.value,
-    required this.paper,
+    required this.selected,
+    required this.onTap,
   });
 
   final String label;
-  final String value;
-  final StudioPaperTheme paper;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: 76,
-          child: Text(
-            label,
-            style: TextStyle(color: paper.ink3, fontSize: 13),
+    final paper = StudioPaperTheme.of(context);
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? paper.accentSoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(paper.r),
+          border: Border.all(
+            color: selected ? paper.accent : paper.line,
           ),
         ),
-        Expanded(
-          child: Text(
-            value,
-            style: TextStyle(color: paper.ink, fontSize: 14),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? paper.accent : paper.ink2,
+            fontSize: 12.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
-      ],
+      ),
     );
   }
 }
