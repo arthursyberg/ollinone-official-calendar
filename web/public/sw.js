@@ -13,7 +13,8 @@
 // v3: view settings carry shareFreeBusy (#15).
 // v4: events carry emailGuests (#18).
 // v5: household redesign: no emailGuests or silenceNotifications, no reminders.
-const VERSION = "v5";
+// v6: own look (new icons).
+const VERSION = "v6";
 const SHELL_CACHE = `calendar-shell-${VERSION}`;
 const DATA_CACHE = `calendar-data-${VERSION}`;
 /** How many API answers to keep; the oldest go first. */
