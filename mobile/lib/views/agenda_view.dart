@@ -14,6 +14,7 @@ class AgendaView extends StatelessWidget {
     required this.occurrences,
     required this.calendarColors,
     this.dayCount = 14,
+    this.onTapOccurrence,
   });
 
   final DateTime selectedDate;
@@ -21,6 +22,7 @@ class AgendaView extends StatelessWidget {
   final List<CalendarOccurrence> occurrences;
   final Map<String, Color> calendarColors;
   final int dayCount;
+  final ValueChanged<CalendarOccurrence>? onTapOccurrence;
 
   @override
   Widget build(BuildContext context) {
@@ -101,6 +103,9 @@ class AgendaView extends StatelessWidget {
                                     calendarColors[events[i].calendarId] ??
                                         paper.accent,
                                 timeLabel: formatOccurrenceTimeLabel(events[i]),
+                                onTap: onTapOccurrence != null
+                                    ? () => onTapOccurrence!(events[i])
+                                    : null,
                               ),
                               if (i < events.length - 1)
                                 const SizedBox(height: 6),
