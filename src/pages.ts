@@ -8,18 +8,22 @@ import { t } from "./i18n.ts";
  */
 export type Html = HtmlEscapedString | Promise<HtmlEscapedString>;
 
-/** The browser app's warm look, small enough to inline (these pages load nothing else). */
+/** The browser app's studio-paper look, small enough to inline (these pages load nothing else). */
 const STYLE = `
-:root { color-scheme: light dark; --bg: #f4eee6; --card: #fffdf9; --ink: #2b2420; --ink-2: #6f625a; --line: #e6dccf; --accent: #b4472f; }
-@media (prefers-color-scheme: dark) { :root { --bg: #171310; --card: #221d19; --ink: #f2ebe3; --ink-2: #a89a8d; --line: #3a322c; --accent: #e8836a; } }
+:root { color-scheme: light dark; --bg: #eef0f3; --card: #ffffff; --ink: #141a24; --ink-2: #485164; --line: #d0d5dd; --accent: #2f45c8; --on-accent: #fff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d1015; --card: #151a21; --ink: #e8ecf2; --ink-2: #aab3c1; --line: #313a47; --accent: #8d9dff; --on-accent: #0b0f2a; } }
 * { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--ink); font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { width: min(440px, 100%); padding: 36px 34px 30px; background: var(--card); border: 1px solid var(--line); border-radius: 22px; box-shadow: 0 1px 2px rgb(60 40 20 / 6%), 0 18px 48px -14px rgb(60 40 20 / 20%); }
-.mark { width: 44px; height: 44px; margin-bottom: 18px; border-radius: 13px; display: grid; place-items: center; background: var(--accent); color: #fff; }
-h1 { margin: 0 0 8px; font: 600 25px/1.2 ui-serif, Georgia, serif; letter-spacing: -0.01em; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--ink); font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { width: min(440px, 100%); padding: 34px 32px 28px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px rgb(16 24 40 / 6%); }
+.mark { position: relative; width: 34px; height: 36px; margin-bottom: 20px; border-radius: 5px; background: linear-gradient(var(--accent) 0 11px, var(--ink) 11px); }
+.mark svg { display: none; }
+.mark::before, .mark::after { content: ""; position: absolute; top: -3px; width: 3px; height: 8px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--card); }
+.mark::before { left: 9px; }
+.mark::after { right: 9px; }
+h1 { margin: 0 0 8px; font: 500 26px/1.2 "Iowan Old Style", ui-serif, Georgia, serif; letter-spacing: -0.015em; }
 p { margin: 0 0 12px; color: var(--ink-2); }
-a, button { display: inline-flex; align-items: center; height: 40px; margin-top: 10px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: inherit; font-weight: 650; text-decoration: none; cursor: pointer; }
-a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+a, button { display: inline-flex; align-items: center; height: 36px; margin-top: 10px; padding: 0 16px; border: 0; border-radius: 5px; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 strong { color: var(--ink); }
 `;
 
@@ -33,7 +37,7 @@ export function layout(title: string, body: Html, head: Html | string = ""): Htm
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="theme-color" content="#c8553d" />
+        <meta name="theme-color" content="#141a45" />
         <title>${title}</title>
         <style>
           ${raw(STYLE)}

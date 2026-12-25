@@ -49,7 +49,7 @@ export interface CalendarInput {
 }
 
 /** Colors offered for calendars (the server's CALENDAR_COLORS). */
-export const CALENDAR_COLORS = ["#c8553d", "#5b8e7d", "#e0a458", "#4a6fa5", "#9b6a9c", "#d98c9a", "#3f8f9b", "#7d8a4e"];
+export const CALENDAR_COLORS = ["#3d56d6", "#5b8e7d", "#e0a458", "#4a6fa5", "#9b6a9c", "#d98c9a", "#3f8f9b", "#7d8a4e"];
 
 export type ShowAs = "busy" | "free";
 export type Visibility = "default" | "public" | "private";

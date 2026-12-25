@@ -1,48 +1,59 @@
 /*
- * Calendar's look: a warm, homely desk calendar. Linen paper, ink-brown
- * text, a terracotta accent, Fraunces for headings and Figtree for
- * everything else. Events are soft tints of their calendar's color (set
- * per element as `--c`) with a deeper edge, never solid slabs.
- * Desktop only: the layout assumes a computer screen (min ~1024 px).
+ * Calendar's look: its own studio-paper identity, deliberately unlike the
+ * Hub that hosts it. Its signature: a deep cobalt planner cover (the
+ * sidebar) beside white pages, and marker yellow, used only for today and
+ * for New event. Cool paper and slate ink, a cobalt accent, the
+ * system's UI font with sharp high-contrast Fraunces headings, tight
+ * corners and hairline rules rather than pills, soft cards and glows.
+ * Events are tints of their calendar's color (set per element as `--c`)
+ * with a solid edge. Desktop only: the layout assumes a computer screen
+ * (min ~1024 px).
  */
 @import "@fontsource-variable/fraunces/full.css";
-@import "@fontsource-variable/figtree/wght.css";
+@import "@fontsource-variable/fraunces/full-italic.css";
 
 :root {
   color-scheme: light;
-  --bg: #f4eee6;
-  --bg-deep: #ece4d9;
-  --surface: #fffcf8;
-  --surface-2: #faf5ee;
-  --surface-3: #f3ece2;
-  --ink: #2a221d;
-  --ink-2: #5e5148;
-  --ink-3: #6f6257;
-  --line: #ece3d7;
-  --line-2: #e0d5c6;
-  --accent: #b04a32;
-  --accent-hover: #9c3f2a;
-  --accent-ink: #fffaf5;
-  --accent-soft: #f7e4dc;
-  --accent-tint: #fbefe9;
-  --danger: #a63a29;
-  --ok: #4f8a6a;
-  --focus: 0 0 0 3px rgba(196, 85, 59, 0.28);
-  --shadow-1: 0 1px 2px rgba(60, 40, 25, 0.06), 0 1px 1px rgba(60, 40, 25, 0.04);
-  --shadow-2: 0 2px 6px rgba(60, 40, 25, 0.06), 0 8px 24px -6px rgba(60, 40, 25, 0.1);
-  --shadow-3: 0 24px 60px -12px rgba(50, 30, 15, 0.28), 0 6px 18px rgba(50, 30, 15, 0.08);
-  --off-hours: rgba(120, 90, 60, 0.035);
-  --weekend: rgba(120, 90, 60, 0.025);
-  --event-mix: 17%;
-  --event-mix-hover: 25%;
-  --event-text-mix: 50%;
-  --r-xs: 6px;
-  --r-sm: 9px;
-  --r: 13px;
-  --r-lg: 18px;
-  --r-xl: 24px;
+  --bg: #eef0f3;
+  --bg-deep: #e4e7ec;
+  --surface: #ffffff;
+  --surface-2: #f6f7f9;
+  --surface-3: #eceff3;
+  --ink: #141a24;
+  --ink-2: #485164;
+  --ink-3: #5b6475;
+  --line: #e3e6eb;
+  --line-2: #d0d5dd;
+  --accent: #2f45c8;
+  --accent-hover: #2436a6;
+  --accent-ink: #ffffff;
+  --accent-soft: #dfe4fb;
+  --accent-tint: #eff1fd;
+  --danger: #b8232f;
+  --danger-ink: #ffffff;
+  --marker: #ffe14d;
+  --marker-ink: #141a24;
+  --cover: #141a45;
+  /* Today: a marker swipe behind the number (dark mode: marker text, underlined). */
+  --today-swipe: linear-gradient(transparent 52%, var(--marker) 52% 92%, transparent 92%);
+  --today-ink: var(--ink);
+  --ok: #1d7f55;
+  --focus: 0 0 0 2px var(--surface), 0 0 0 4px rgba(47, 69, 200, 0.55);
+  --shadow-1: 0 1px 1px rgba(16, 24, 40, 0.05);
+  --shadow-2: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --shadow-3: 0 16px 40px -12px rgba(16, 24, 40, 0.28), 0 2px 6px rgba(16, 24, 40, 0.08);
+  --off-hours: rgba(40, 60, 100, 0.035);
+  --weekend: rgba(40, 60, 100, 0.03);
+  --event-mix: 15%;
+  --event-mix-hover: 23%;
+  --event-text-mix: 48%;
+  --r-xs: 3px;
+  --r-sm: 5px;
+  --r: 6px;
+  --r-lg: 8px;
+  --r-xl: 10px;
   --font-display: "Fraunces Variable", "Iowan Old Style", Georgia, serif;
-  --font-ui: "Figtree Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --sidebar: 280px;
   --hour: 52px;
 }
@@ -50,61 +61,73 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #171310;
-    --bg-deep: #120f0c;
-    --surface: #211c18;
-    --surface-2: #28221d;
-    --surface-3: #2f2822;
-    --ink: #f3ebe2;
-    --ink-2: #bdb0a4;
-    --ink-3: #a09387;
-    --line: #342c26;
-    --line-2: #40372f;
-    --accent: #e27c5f;
-    --accent-hover: #ec8c70;
-    --accent-ink: #1d130e;
-    --accent-soft: #4a2c22;
-    --accent-tint: #33221c;
-    --danger: #ef8a73;
-    --focus: 0 0 0 3px rgba(226, 124, 95, 0.35);
-    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.25), 0 8px 24px -6px rgba(0, 0, 0, 0.4);
-    --shadow-3: 0 24px 60px -12px rgba(0, 0, 0, 0.6), 0 6px 18px rgba(0, 0, 0, 0.3);
-    --off-hours: rgba(0, 0, 0, 0.16);
-    --weekend: rgba(0, 0, 0, 0.08);
-    --event-mix: 26%;
-    --event-mix-hover: 34%;
-    --event-text-mix: 38%;
+    --bg: #0d1015;
+    --bg-deep: #090b0f;
+    --surface: #151a21;
+    --surface-2: #1b2129;
+    --surface-3: #222933;
+    --ink: #e8ecf2;
+    --ink-2: #aab3c1;
+    --ink-3: #939dac;
+    --line: #232a34;
+    --line-2: #313a47;
+    --accent: #8d9dff;
+    --accent-hover: #a3b0ff;
+    --accent-ink: #0b0f2a;
+    --accent-soft: #252c5c;
+    --accent-tint: #191e3b;
+    --danger: #ff7d86;
+    --danger-ink: #2a080c;
+    --marker: #ffe14d;
+    --marker-ink: #141a24;
+    --cover: #10153a;
+    --today-swipe: linear-gradient(transparent 88%, var(--marker) 88% 100%);
+    --today-ink: var(--marker);
+    --focus: 0 0 0 2px var(--surface), 0 0 0 4px rgba(141, 157, 255, 0.6);
+    --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.3);
+    --shadow-2: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-3: 0 16px 40px -12px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.35);
+    --off-hours: rgba(0, 0, 0, 0.18);
+    --weekend: rgba(0, 0, 0, 0.1);
+    --event-mix: 24%;
+    --event-mix-hover: 32%;
+    --event-text-mix: 36%;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #171310;
-  --bg-deep: #120f0c;
-  --surface: #211c18;
-  --surface-2: #28221d;
-  --surface-3: #2f2822;
-  --ink: #f3ebe2;
-  --ink-2: #bdb0a4;
-  --ink-3: #a09387;
-  --line: #342c26;
-  --line-2: #40372f;
-  --accent: #e27c5f;
-  --accent-hover: #ec8c70;
-  --accent-ink: #1d130e;
-  --accent-soft: #4a2c22;
-  --accent-tint: #33221c;
-  --danger: #ef8a73;
-  --focus: 0 0 0 3px rgba(226, 124, 95, 0.35);
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-2: 0 2px 6px rgba(0, 0, 0, 0.25), 0 8px 24px -6px rgba(0, 0, 0, 0.4);
-  --shadow-3: 0 24px 60px -12px rgba(0, 0, 0, 0.6), 0 6px 18px rgba(0, 0, 0, 0.3);
-  --off-hours: rgba(0, 0, 0, 0.16);
-  --weekend: rgba(0, 0, 0, 0.08);
-  --event-mix: 26%;
-  --event-mix-hover: 34%;
-  --event-text-mix: 38%;
+  --bg: #0d1015;
+  --bg-deep: #090b0f;
+  --surface: #151a21;
+  --surface-2: #1b2129;
+  --surface-3: #222933;
+  --ink: #e8ecf2;
+  --ink-2: #aab3c1;
+  --ink-3: #939dac;
+  --line: #232a34;
+  --line-2: #313a47;
+  --accent: #8d9dff;
+  --accent-hover: #a3b0ff;
+  --accent-ink: #0b0f2a;
+  --accent-soft: #252c5c;
+  --accent-tint: #191e3b;
+  --danger: #ff7d86;
+  --danger-ink: #2a080c;
+  --marker: #ffe14d;
+  --marker-ink: #141a24;
+  --cover: #10153a;
+  --today-swipe: linear-gradient(transparent 88%, var(--marker) 88% 100%);
+  --today-ink: var(--marker);
+  --focus: 0 0 0 2px var(--surface), 0 0 0 4px rgba(141, 157, 255, 0.6);
+  --shadow-1: 0 1px 1px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-3: 0 16px 40px -12px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --off-hours: rgba(0, 0, 0, 0.18);
+  --weekend: rgba(0, 0, 0, 0.1);
+  --event-mix: 24%;
+  --event-mix-hover: 32%;
+  --event-text-mix: 36%;
 }
 
 /* ---------- Base ---------- */
@@ -128,7 +151,6 @@ body {
   font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.45;
-  font-feature-settings: "ss01", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   min-width: 1024px;
@@ -141,7 +163,7 @@ h3 {
   font-weight: 560;
   letter-spacing: -0.01em;
   margin: 0;
-  font-variation-settings: "SOFT" 60, "WONK" 0;
+  font-variation-settings: "SOFT" 0, "WONK" 0;
 }
 
 button,
@@ -199,7 +221,7 @@ button {
   height: 34px;
   padding: 0 14px;
   border: 1px solid var(--line-2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   font-weight: 560;
@@ -230,7 +252,6 @@ button.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.15) inset, 0 2px 6px -2px color-mix(in oklab, var(--accent) 60%, transparent);
 }
 
 button.primary:hover:not(:disabled) {
@@ -276,7 +297,7 @@ button.danger:hover:not(:disabled) {
 button.danger-fill {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
 }
 
 button.danger-fill:hover:not(:disabled) {
@@ -332,7 +353,7 @@ textarea::placeholder {
 select {
   appearance: none;
   padding-right: 32px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239b8e83' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7383' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 11px center;
   cursor: pointer;
@@ -396,13 +417,39 @@ input[type="checkbox"]:disabled {
 
 /* Sidebar */
 
+/* The cover: the sidebar takes its own dark tokens, so everything in it follows. */
 .sidebar {
+  color-scheme: dark;
+  --bg: var(--cover);
+  --surface: color-mix(in oklab, var(--cover) 88%, white);
+  --surface-2: color-mix(in oklab, var(--cover) 82%, white);
+  --surface-3: color-mix(in oklab, var(--cover) 76%, white);
+  --ink: #f1f2fb;
+  --ink-2: #c3c8e8;
+  --ink-3: #a9afd6;
+  --line: color-mix(in oklab, var(--cover) 84%, white);
+  --line-2: color-mix(in oklab, var(--cover) 72%, white);
+  --accent: var(--marker);
+  --accent-hover: #ffe976;
+  --accent-ink: var(--marker-ink);
+  --accent-soft: color-mix(in oklab, var(--marker) 22%, var(--cover));
+  --accent-tint: color-mix(in oklab, var(--marker) 10%, var(--cover));
+  --focus: 0 0 0 2px var(--cover), 0 0 0 4px var(--marker);
+  background: var(--cover);
+  color: var(--ink);
+  /* Its scrollbar shows only while the pointer is over it. */
+  scrollbar-gutter: stable;
+  scrollbar-color: transparent transparent;
   display: flex;
   flex-direction: column;
   gap: 22px;
   padding: 20px 18px 24px 22px;
   overflow-y: auto;
   min-height: 0;
+}
+
+.sidebar:hover {
+  scrollbar-color: var(--line-2) transparent;
 }
 
 .sidebar > * {
@@ -416,15 +463,41 @@ input[type="checkbox"]:disabled {
   padding: 2px 2px 0;
 }
 
+/* A tear-off page: an ink sheet with a cobalt header and two rings, drawn here. */
 .brand-mark {
+  position: relative;
   display: grid;
-  place-items: center;
-  width: 36px;
+  place-items: end center;
+  width: 34px;
   height: 36px;
-  border-radius: 11px;
-  background: linear-gradient(150deg, #d8694c, #b2452e);
-  color: #fff6ef;
-  box-shadow: 0 4px 10px -4px rgba(178, 69, 46, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  padding-bottom: 5px;
+  border-radius: var(--r-sm);
+  background: linear-gradient(var(--marker) 0 11px, var(--ink) 11px);
+  color: var(--surface);
+}
+
+.brand-mark .icon-svg {
+  display: none;
+}
+
+.brand-mark::before,
+.brand-mark::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: 3px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.brand-mark::before {
+  left: 9px;
+}
+
+.brand-mark::after {
+  right: 9px;
 }
 
 .brand-name {
@@ -453,7 +526,7 @@ input[type="checkbox"]:disabled {
 
 .create-button .icon-svg {
   padding: 3px;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   background: rgba(255, 255, 255, 0.18);
   width: 24px;
   height: 24px;
@@ -573,7 +646,7 @@ kbd {
   height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--r-xs);
   background: transparent;
   font-size: 12.5px;
   font-weight: 500;
@@ -601,8 +674,8 @@ kbd {
 }
 
 .day-button.today[aria-current="date"] {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--marker);
+  color: var(--marker-ink);
 }
 
 .day-button.busy::after {
@@ -857,7 +930,9 @@ kbd {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-variation-settings: "SOFT" 80, "WONK" 1, "opsz" 72;
+  font-style: italic;
+  font-weight: 500;
+  font-variation-settings: "SOFT" 0, "WONK" 1, "opsz" 72;
 }
 
 .nav {
@@ -889,7 +964,7 @@ kbd {
   display: flex;
   gap: 2px;
   padding: 3px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: color-mix(in oklab, var(--ink) 6%, transparent);
 }
 
@@ -970,7 +1045,7 @@ kbd {
 .quick-add input[type="text"] {
   height: 38px;
   padding-left: 38px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--surface);
   border-color: var(--line-2);
   box-shadow: var(--shadow-1);
@@ -1052,7 +1127,7 @@ kbd {
   height: 34px;
   min-height: 34px;
   padding-left: 34px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   border-color: transparent;
   background: color-mix(in oklab, var(--ink) 6%, transparent);
   transition:
@@ -1176,7 +1251,7 @@ kbd {
   padding: 4px 7px 4px 9px;
   overflow: hidden;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   background: var(--tint);
   color: var(--text);
   box-shadow: inset 3px 0 0 var(--edge), 0 0 0 1.5px var(--surface);
@@ -1418,19 +1493,19 @@ kbd {
   height: 36px;
   margin-left: -6px;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   font-family: var(--font-display);
   font-size: 24px;
   font-weight: 520;
   line-height: 1;
   color: var(--ink);
   font-variant-numeric: lining-nums;
-  font-variation-settings: "SOFT" 100, "opsz" 48;
+  font-variation-settings: "SOFT" 0, "opsz" 48;
 }
 
 .day-head[data-today] .date {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--today-swipe);
+  color: var(--today-ink);
   font-weight: 600;
 }
 
@@ -1500,7 +1575,7 @@ kbd {
   height: 24px;
   padding: 0 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   background: var(--tint);
   color: var(--text);
   box-shadow: inset 3px 0 0 var(--edge);
@@ -1572,7 +1647,7 @@ kbd {
 }
 
 .day[data-today] {
-  background-color: color-mix(in oklab, var(--accent) 3.5%, transparent);
+  background-color: color-mix(in oklab, var(--marker) 7%, transparent);
 }
 
 .off-hours {
@@ -1612,7 +1687,7 @@ kbd {
   right: 4px;
   transform: translateY(-50%);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   background: var(--accent);
   color: var(--accent-ink);
   font-size: 10.5px;
@@ -1627,7 +1702,7 @@ kbd {
   left: 3px;
   right: 6px;
   padding: 4px 9px;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   background: color-mix(in oklab, var(--accent) 16%, var(--surface));
   box-shadow: inset 3px 0 0 var(--accent), var(--shadow-2);
   color: color-mix(in oklab, var(--accent) 70%, var(--ink));
@@ -1704,7 +1779,7 @@ kbd {
   height: 28px;
   padding: 0 7px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   background: transparent;
   font-family: var(--font-display);
   font-size: 15px;
@@ -1718,8 +1793,8 @@ kbd {
 }
 
 .month-cell.today .month-date {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--today-swipe);
+  color: var(--today-ink);
   font-weight: 640;
 }
 
@@ -1887,12 +1962,12 @@ kbd {
   text-transform: none;
   line-height: 1.05;
   color: var(--ink);
-  font-variation-settings: "SOFT" 100, "opsz" 72;
+  font-variation-settings: "SOFT" 0, "opsz" 72;
 }
 
-.agenda-day[data-today] h2,
 .agenda-day[data-today] h2 .big {
-  color: var(--accent);
+  background: var(--today-swipe);
+  color: var(--today-ink);
 }
 
 .agenda-day ul {
@@ -1978,7 +2053,7 @@ dialog[open] {
 }
 
 dialog::backdrop {
-  background: rgba(40, 28, 20, 0.32);
+  background: rgba(10, 16, 28, 0.42);
   backdrop-filter: blur(3px);
   animation: fade 0.18s ease-out;
 }
@@ -2193,7 +2268,7 @@ dialog legend {
   border-radius: 0 !important;
   background: transparent !important;
   box-shadow: none !important;
-  font-variation-settings: "SOFT" 80, "opsz" 48;
+  font-variation-settings: "SOFT" 0, "opsz" 48;
 }
 
 .title-input:focus {
@@ -2238,7 +2313,7 @@ dialog legend {
   height: 32px;
   padding: 0 12px 0 10px;
   border: 1px solid var(--line-2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   color: var(--ink-2) !important;
   font-size: 13px !important;
   font-weight: 560 !important;
@@ -2311,7 +2386,7 @@ dialog legend {
   width: 38px;
   height: 34px;
   border: 1px solid var(--line-2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-2);
@@ -2421,7 +2496,7 @@ details.more-fields > .field-body {
 .guest-response {
   margin-left: auto;
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: var(--r-xs);
   font-size: 11.5px;
   font-weight: 650;
   background: var(--surface-3);
@@ -2585,7 +2660,7 @@ details.more-fields > .field-body {
   display: flex;
   gap: 4px;
   padding: 3px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: color-mix(in oklab, var(--ink) 6%, transparent);
 }
 
@@ -2699,7 +2774,7 @@ details.more-fields > .field-body {
   height: 32px;
   padding: 0 12px;
   border: 1px solid var(--line-2);
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-2);
@@ -2967,7 +3042,7 @@ details.more-fields > .field-body {
   align-items: center;
   gap: 6px;
   padding: 6px 6px 6px 18px;
-  border-radius: 999px;
+  border-radius: var(--r-sm);
   background: var(--ink);
   color: var(--surface);
   box-shadow: var(--shadow-3);
