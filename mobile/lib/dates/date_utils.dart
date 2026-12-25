@@ -62,6 +62,12 @@ DateTime startOfWeek(DateTime date) {
   return d.subtract(Duration(days: d.weekday - DateTime.monday));
 }
 
+String formatYmd(DateTime d) {
+  final m = d.month.toString().padLeft(2, '0');
+  final day = d.day.toString().padLeft(2, '0');
+  return '${d.year}-$m-$day';
+}
+
 String formatHm(DateTime dt) {
   final h = dt.hour.toString().padLeft(2, '0');
   final m = dt.minute.toString().padLeft(2, '0');

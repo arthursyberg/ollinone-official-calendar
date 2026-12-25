@@ -155,6 +155,7 @@ void main() {
     expect(newEventBtnFinder, findsOneWidget);
     final btnMaterial = tester.widget<Material>(newEventBtnFinder);
     expect(btnMaterial.color, const Color(0xFFFFE14D));
+    expect(btnMaterial.elevation, 0);
     final shape = btnMaterial.shape as RoundedRectangleBorder;
     expect(shape.borderRadius, BorderRadius.circular(8.0));
     expect(find.text('New event'), findsOneWidget);
@@ -186,13 +187,20 @@ void main() {
     );
     expect(locationField.controller?.text, 'Bistro');
 
-    // Expand More options
+    // Expand More options and choose Weekly repeat
     await tester.ensureVisible(find.text('More options'));
     await tester.tap(find.text('More options'));
     await tester.pumpAndSettle();
     expect(find.text('Show as'), findsOneWidget);
     expect(find.text('Visibility'), findsOneWidget);
     expect(find.text('ben'), findsOneWidget);
+
+    final repeatField = find.byKey(const Key('event-repeat-select'));
+    await tester.ensureVisible(repeatField);
+    await tester.tap(repeatField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Weekly').last);
+    await tester.pumpAndSettle();
 
     // Save event
     await tester.tap(find.byKey(const Key('event-save-button')));
@@ -201,6 +209,7 @@ void main() {
     expect(createdPayload, isNotNull);
     expect(createdPayload!['title'], 'Lunch with Ben');
     expect(createdPayload!['guests'], ['ben']);
+    expect(createdPayload!['rrule'], 'FREQ=WEEKLY');
     expect(find.text('Lunch with Ben'), findsOneWidget);
   });
 
