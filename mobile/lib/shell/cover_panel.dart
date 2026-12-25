@@ -19,6 +19,9 @@ class CoverPanel extends StatefulWidget {
     required this.onToggleCalendar,
     required this.onDisconnect,
     this.hubUrl = '',
+    this.tasks = const [],
+    this.onToggleTask,
+    this.onOpenTasks,
     this.userName,
     this.isOffline = false,
     this.busy = false,
@@ -36,6 +39,9 @@ class CoverPanel extends StatefulWidget {
   final ValueChanged<DateTime> onSelectDate;
   final ValueChanged<CalendarInfo> onToggleCalendar;
   final VoidCallback onDisconnect;
+  final List<CalendarTask> tasks;
+  final ValueChanged<CalendarTask>? onToggleTask;
+  final VoidCallback? onOpenTasks;
 
   @override
   State<CoverPanel> createState() => _CoverPanelState();
@@ -164,6 +170,51 @@ class _CoverPanelState extends State<CoverPanel> {
                         _CalendarToggleRow(
                           calendar: cal,
                           onTap: () => widget.onToggleCalendar(cal),
+                        ),
+                    const SizedBox(height: 16),
+                    Container(height: 1, color: cover.line),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'TASKS',
+                            style: TextStyle(
+                              color: cover.ink3,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                        if (widget.onOpenTasks != null)
+                          GestureDetector(
+                            key: const Key('cover-open-tasks'),
+                            onTap: widget.onOpenTasks,
+                            child: Text(
+                              'Manage',
+                              style: TextStyle(
+                                color: cover.ink2,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (widget.tasks.isEmpty)
+                      Text(
+                        'No tasks',
+                        style: TextStyle(color: cover.ink3, fontSize: 13),
+                      )
+                    else
+                      for (final task in widget.tasks.take(6))
+                        _CoverTaskRow(
+                          task: task,
+                          onTap: widget.onToggleTask != null
+                              ? () => widget.onToggleTask!(task)
+                              : null,
                         ),
                   ],
                 ),
@@ -480,6 +531,48 @@ class _CalendarToggleRow extends StatelessWidget {
                   fontWeight: FontWeight.w500,
                 ),
                 maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+class _CoverTaskRow extends StatelessWidget {
+  const _CoverTaskRow({required this.task, this.onTap});
+
+  final CalendarTask task;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cover = CoverTheme.of(context);
+    final paper = StudioPaperTheme.of(context);
+    return InkWell(
+      key: Key('cover-task-toggle-${task.id}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(paper.rSm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Row(
+          children: [
+            Icon(
+              task.completed ? Icons.check_box : Icons.check_box_outline_blank,
+              size: 16,
+              color: task.completed ? cover.ink3 : cover.ink2,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                task.title.isEmpty ? '(Untitled task)' : task.title,
+                style: TextStyle(
+                  color: task.completed ? cover.ink3 : cover.ink,
+                  fontSize: 13,
+                  decoration:
+                      task.completed ? TextDecoration.lineThrough : null,
+                ),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
