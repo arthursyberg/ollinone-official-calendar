@@ -16,6 +16,7 @@ class DayGridView extends StatelessWidget {
     required this.today,
     required this.occurrences,
     required this.calendarColors,
+    this.onTapOccurrence,
   });
 
   final DateTime startDate;
@@ -23,6 +24,7 @@ class DayGridView extends StatelessWidget {
   final DateTime today;
   final List<CalendarOccurrence> occurrences;
   final Map<String, Color> calendarColors;
+  final ValueChanged<CalendarOccurrence>? onTapOccurrence;
 
   static const double _hourHeight = 52.0;
   static const double _gutterWidth = 52.0;
@@ -135,6 +137,9 @@ class DayGridView extends StatelessWidget {
                                 calendarColor:
                                     calendarColors[o.calendarId] ?? paper.accent,
                                 compact: true,
+                                onTap: onTapOccurrence != null
+                                    ? () => onTapOccurrence!(o)
+                                    : null,
                               ),
                               const SizedBox(height: 2),
                             ],
@@ -255,6 +260,7 @@ class DayGridView extends StatelessWidget {
         calendarColor: calendarColors[o.calendarId] ?? paper.accent,
         timeLabel: formatOccurrenceTimeLabel(o),
         compact: height < 36,
+        onTap: onTapOccurrence != null ? () => onTapOccurrence!(o) : null,
       ),
     );
   }
