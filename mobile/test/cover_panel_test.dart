@@ -50,6 +50,7 @@ void main() {
               calendars: calendars,
               themeController: themeController,
               userName: 'Ana',
+              hubUrl: 'https://hub.example.com',
               appUrl: 'https://calendar.hub.example.com',
               onSelectDate: (d) => selectedDate = d,
               onToggleCalendar: (cal) => toggledCalendarId = cal.id,
@@ -88,5 +89,43 @@ void main() {
     await tester.tap(find.text('Holidays'));
     await tester.pump();
     expect(toggledCalendarId, 'cal-2');
+
+    // Paired Hub status in CoverPanel
+    expect(find.byKey(const Key('cover-hub-status')), findsOneWidget);
+    expect(find.text('hub.example.com'), findsOneWidget);
+    expect(find.text('Connected'), findsOneWidget);
+  });
+
+  testWidgets('CoverPanel shows Offline Hub status when offline', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final themeController = ThemeController(prefs);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StudioPaperTheme.themeData(Brightness.light),
+        home: Scaffold(
+          body: SizedBox(
+            width: 280,
+            child: CoverPanel(
+              selectedDate: DateTime(2026, 12, 25),
+              today: DateTime(2026, 12, 25),
+              calendars: const [],
+              themeController: themeController,
+              hubUrl: 'https://hub.example.com:8443',
+              appUrl: 'https://calendar.hub.example.com',
+              isOffline: true,
+              onSelectDate: (_) {},
+              onToggleCalendar: (_) {},
+              onDisconnect: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byKey(const Key('cover-hub-status')), findsOneWidget);
+    expect(find.text('hub.example.com:8443'), findsOneWidget);
+    expect(find.text('Offline'), findsOneWidget);
   });
 }

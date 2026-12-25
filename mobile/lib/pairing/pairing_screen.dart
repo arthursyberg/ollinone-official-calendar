@@ -4,6 +4,7 @@ import 'package:ollinone_calendar/pairing/pairing_uri.dart';
 import 'package:ollinone_calendar/pairing/qr_scanner_page.dart';
 import 'package:ollinone_calendar/pairing/token_store.dart';
 import 'package:ollinone_calendar/theme/studio_paper_theme.dart';
+import 'package:ollinone_calendar/widgets/brand_mark.dart';
 
 class PairingScreen extends StatefulWidget {
   const PairingScreen({
@@ -139,7 +140,10 @@ class _PairingScreenState extends State<PairingScreen> {
                   children: [
                     Row(
                       children: [
-                        _BrandMark(paper: paper, cover: cover),
+                        BrandMark(
+                          key: const Key('brand-mark'),
+                          day: DateTime.now().day,
+                        ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
@@ -355,51 +359,6 @@ class _CoverNotice extends StatelessWidget {
       child: Text(
         message,
         style: TextStyle(color: foreground, fontSize: 13),
-      ),
-    );
-  }
-}
-
-class _BrandMark extends StatelessWidget {
-  const _BrandMark({required this.paper, required this.cover});
-
-  final StudioPaperTheme paper;
-  final CoverTheme cover;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 34,
-      height: 36,
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFFFFF),
-        borderRadius: BorderRadius.circular(paper.rSm),
-        border: Border.all(color: cover.line2),
-      ),
-      child: Column(
-        children: [
-          Container(
-            height: 10,
-            decoration: BoxDecoration(
-              color: cover.accent,
-              borderRadius: BorderRadius.vertical(
-                top: Radius.circular(paper.rXs),
-              ),
-            ),
-          ),
-          Expanded(
-            child: Center(
-              child: Text(
-                '31',
-                style: paper.displayStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF141A24),
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

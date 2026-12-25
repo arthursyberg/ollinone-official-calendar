@@ -3,12 +3,16 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 import 'package:material_ui/material_ui.dart';
 import 'package:ollinone_calendar/api/calendar_api.dart';
 import 'package:ollinone_calendar/cache/read_cache.dart';
 import 'package:ollinone_calendar/live/live_updates_client.dart';
 import 'package:ollinone_calendar/pairing/oidc_client.dart';
 import 'package:ollinone_calendar/pairing/token_store.dart';
+import 'package:ollinone_calendar/sheets/event_details_sheet.dart';
+import 'package:ollinone_calendar/sheets/event_editor_sheet.dart';
+import 'package:ollinone_calendar/sheets/tasks_sheet.dart';
 import 'package:ollinone_calendar/shell/home_shell.dart';
 import 'package:ollinone_calendar/theme/studio_paper_theme.dart';
 import 'package:ollinone_calendar/theme/theme_controller.dart';
@@ -145,46 +149,48 @@ void main() {
     final today = DateTime(2026, 12, 25);
 
     await cache.write(
-      userSub: 'user-ana',
-      me: const MeProfile(sub: 'user-ana', username: 'ana', timeZone: 'UTC'),
-      calendars: const [
-        CalendarInfo(
-          id: 'cal-1',
-          name: 'Family',
-          colorHex: '#3d56d6',
-          description: '',
-          isDefault: true,
-          hidden: false,
-          role: 'owner',
-        ),
-      ],
-      occurrences: [
-        CalendarOccurrence(
-          eventId: 'evt-cached',
-          calendarId: 'cal-1',
-          title: 'Cached Holiday Brunch',
-          allDay: false,
-          start: DateTime.utc(2026, 12, 25, 10).toIso8601String(),
-          end: DateTime.utc(2026, 12, 25, 11).toIso8601String(),
-          timeZone: 'UTC',
-          endTimeZone: 'UTC',
-          location: 'Home',
-          showAs: 'busy',
-          visibility: 'default',
-          kind: 'event',
-        ),
-      ],
-      tasks: const [
-        CalendarTask(
-          id: 'task-1',
-          title: 'Cached Task',
-          notes: '',
-          dueDate: '2026-12-25',
-          dueTime: null,
-          completed: false,
-          completedAt: null,
-        ),
-      ],
+      cacheKey: 'user-ana',
+      snapshot: ReadCacheSnapshot(
+        me: const MeProfile(sub: 'user-ana', username: 'ana', timeZone: 'UTC'),
+        calendars: const [
+          CalendarInfo(
+            id: 'cal-1',
+            name: 'Family',
+            colorHex: '#3d56d6',
+            description: '',
+            isDefault: true,
+            hidden: false,
+            role: 'owner',
+          ),
+        ],
+        occurrences: [
+          CalendarOccurrence(
+            eventId: 'evt-cached',
+            calendarId: 'cal-1',
+            title: 'Cached Holiday Brunch',
+            allDay: false,
+            start: DateTime.utc(2026, 12, 25, 10).toIso8601String(),
+            end: DateTime.utc(2026, 12, 25, 11).toIso8601String(),
+            timeZone: 'UTC',
+            endTimeZone: 'UTC',
+            location: 'Home',
+            showAs: 'busy',
+            visibility: 'default',
+            kind: 'event',
+          ),
+        ],
+        tasks: const [
+          CalendarTask(
+            id: 'task-1',
+            title: 'Cached Task',
+            notes: '',
+            dueDate: '2026-12-25',
+            dueTime: null,
+            completed: false,
+            completedAt: null,
+          ),
+        ],
+      ),
     );
 
     final session = makeSession();
@@ -216,6 +222,157 @@ void main() {
     expect(find.byKey(const Key('offline-banner')), findsOneWidget);
     expect(find.text('Offline · Read-only'), findsOneWidget);
     expect(find.text('Cached Holiday Brunch'), findsOneWidget);
+
+    // New event button is disabled when offline
+    final newEventInk = tester.widget<InkWell>(
+      find.descendant(
+        of: find.byKey(const Key('new-event-button')),
+        matching: find.byType(InkWell),
+      ),
+    );
+    expect(newEventInk.onTap, isNull);
+    await tester.tap(find.byKey(const Key('new-event-button')));
+    await tester.pumpAndSettle();
+    expect(find.byType(EventEditorSheet), findsNothing);
+  });
+
+  testWidgets('Offline disables write actions in EventDetailsSheet and TasksSheet', (
+    tester,
+  ) async {
+    final session = makeSession();
+    final tokenStore = MemoryTokenStore(session);
+    final mockHttp = http_testing.MockClient((request) async {
+      if (request.url.path == '/api/events/evt-1') {
+        return http.Response(
+          jsonEncode({
+            'id': 'evt-1',
+            'calendarId': 'cal-1',
+            'title': 'Team Sync',
+            'allDay': false,
+            'start': '2026-12-25T10:00:00.000Z',
+            'end': '2026-12-25T11:00:00.000Z',
+            'timeZone': 'UTC',
+            'endTimeZone': 'UTC',
+            'location': '',
+            'description': '',
+            'showAs': 'busy',
+            'visibility': 'default',
+            'kind': 'event',
+            'rrule': null,
+            'guests': [],
+            'invitation': {'status': 'needsAction', 'response': 'needsAction'},
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+    final oidcClient = OidcClient(httpClient: mockHttp, tokenStore: tokenStore);
+    final api = CalendarApiClient(
+      httpClient: mockHttp,
+      oidcClient: oidcClient,
+      tokenStore: tokenStore,
+      onSessionRefreshed: (_) {},
+    );
+
+    const occ = CalendarOccurrence(
+      eventId: 'evt-1',
+      calendarId: 'cal-1',
+      title: 'Team Sync',
+      allDay: false,
+      start: '2026-12-25T10:00:00.000Z',
+      end: '2026-12-25T11:00:00.000Z',
+      timeZone: 'UTC',
+      endTimeZone: 'UTC',
+      location: '',
+      showAs: 'busy',
+      visibility: 'default',
+      kind: 'event',
+    );
+    const calendars = [
+      CalendarInfo(
+        id: 'cal-1',
+        name: 'Family',
+        colorHex: '#3d56d6',
+        description: '',
+        isDefault: true,
+        hidden: false,
+        role: 'owner',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StudioPaperTheme.themeData(Brightness.light),
+        home: Scaffold(
+          body: EventDetailsSheet(
+            api: api,
+            occurrence: occ,
+            calendars: calendars,
+            defaultTimeZone: 'UTC',
+            isOffline: true,
+            onChanged: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final editBtn = tester.widget<ElevatedButton>(
+      find.byKey(const Key('event-details-edit')),
+    );
+    expect(editBtn.onPressed, isNull);
+    final deleteBtn = tester.widget<OutlinedButton>(
+      find.byKey(const Key('event-details-delete')),
+    );
+    expect(deleteBtn.onPressed, isNull);
+    final rsvpYes = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, 'Yes'),
+    );
+    expect(rsvpYes.onPressed, isNull);
+
+    // TasksSheet offline read-only
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StudioPaperTheme.themeData(Brightness.light),
+        home: Scaffold(
+          body: TasksSheet(
+            api: api,
+            isOffline: true,
+            initialTasks: const [
+              CalendarTask(
+                id: 'task-1',
+                title: 'Cached Task',
+                notes: '',
+                dueDate: null,
+                dueTime: null,
+                completed: false,
+                completedAt: null,
+              ),
+            ],
+            onTasksChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final taskInput = tester.widget<TextField>(
+      find.byKey(const Key('task-title-input')),
+    );
+    expect(taskInput.enabled, isFalse);
+    final addBtn = tester.widget<ElevatedButton>(
+      find.byKey(const Key('task-add-button')),
+    );
+    expect(addBtn.onPressed, isNull);
+    final toggleInk = tester.widget<InkWell>(
+      find.byKey(const Key('task-toggle-task-1')),
+    );
+    expect(toggleInk.onTap, isNull);
+    final deleteTaskBtn = tester.widget<IconButton>(
+      find.byKey(const Key('task-delete-task-1')),
+    );
+    expect(deleteTaskBtn.onPressed, isNull);
   });
 
   testWidgets('SSE change notification triggers silent refresh and lifecycle pause/resume reconnects', (

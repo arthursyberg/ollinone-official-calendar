@@ -15,21 +15,15 @@ class OllinOneCalendarApp extends StatefulWidget {
   OllinOneCalendarApp({
     super.key,
     required this.themeController,
-    TokenStore? tokenStore,
-    OidcClient? oidcClient,
+    this.tokenStore,
+    this.oidcClient,
     String? deviceName,
     this.qrScannerBuilder,
-  })  : tokenStore = tokenStore ?? SecureTokenStore(),
-        oidcClient = oidcClient ??
-            OidcClient(
-              httpClient: http.Client(),
-              tokenStore: tokenStore ?? SecureTokenStore(),
-            ),
-        deviceName = deviceName ?? _defaultDeviceName();
+  }) : deviceName = deviceName ?? _defaultDeviceName();
 
   final ThemeController themeController;
-  final TokenStore tokenStore;
-  final OidcClient oidcClient;
+  final TokenStore? tokenStore;
+  final OidcClient? oidcClient;
   final String deviceName;
   final QrScannerBuilder? qrScannerBuilder;
 
@@ -45,6 +39,9 @@ class OllinOneCalendarApp extends StatefulWidget {
 }
 
 class _OllinOneCalendarAppState extends State<OllinOneCalendarApp> {
+  late final TokenStore _tokenStore;
+  late final OidcClient _oidcClient;
+  http.Client? _ownedHttpClient;
   PairingSession? _session;
   bool _loading = true;
   String? _disconnectNotice;
@@ -52,11 +49,27 @@ class _OllinOneCalendarAppState extends State<OllinOneCalendarApp> {
   @override
   void initState() {
     super.initState();
+    _tokenStore = widget.tokenStore ?? SecureTokenStore();
+    if (widget.oidcClient != null) {
+      _oidcClient = widget.oidcClient!;
+    } else {
+      _ownedHttpClient = http.Client();
+      _oidcClient = OidcClient(
+        httpClient: _ownedHttpClient!,
+        tokenStore: _tokenStore,
+      );
+    }
     _loadSession();
   }
 
+  @override
+  void dispose() {
+    _ownedHttpClient?.close();
+    super.dispose();
+  }
+
   Future<void> _loadSession() async {
-    final stored = await widget.tokenStore.read();
+    final stored = await _tokenStore.read();
     if (!mounted) return;
     setState(() {
       _session = stored;
@@ -80,7 +93,7 @@ class _OllinOneCalendarAppState extends State<OllinOneCalendarApp> {
               : (_session != null
                   ? HomeShell(
                       session: _session!,
-                      oidcClient: widget.oidcClient,
+                      oidcClient: _oidcClient,
                       themeController: widget.themeController,
                       onSessionUpdated: (updated) {
                         setState(() {
@@ -95,7 +108,7 @@ class _OllinOneCalendarAppState extends State<OllinOneCalendarApp> {
                       },
                     )
                   : PairingScreen(
-                      oidcClient: widget.oidcClient,
+                      oidcClient: _oidcClient,
                       deviceName: widget.deviceName,
                       initialNotice: _disconnectNotice,
                       qrScannerBuilder: widget.qrScannerBuilder,

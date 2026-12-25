@@ -80,6 +80,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   bool _isOffline = false;
   bool _busy = false;
   String? _error;
+  CalendarViewMode? _lastEffectiveView;
 
   @override
   void initState() {
@@ -113,7 +114,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   String get _cacheKey => widget.session.userSub ?? widget.session.hubUrl;
 
   void _hydrateFromCache() {
-    final snapshot = _readCache.read(userSub: _cacheKey);
+    final snapshot = _readCache.read(cacheKey: _cacheKey);
     if (snapshot == null) return;
     _me = snapshot.me;
     if (snapshot.me != null) {
@@ -182,15 +183,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       }
     }
 
-    final (start, end) = _rangeForView();
     try {
-      final list = await _api.listOccurrences(
-        start: start,
-        end: end,
-        timeZone: _timeZone,
-      );
-      if (!mounted) return;
-      _occurrences = list;
+      await _fetchOccurrences(view: _lastEffectiveView ?? _view);
     } catch (err) {
       anyFailure = true;
       if (mounted && _occurrences.isEmpty) {
@@ -208,13 +202,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
     if (!anyFailure) {
       _error = null;
-      await _readCache.write(
-        userSub: _cacheKey,
-        me: _me,
-        calendars: _calendars,
-        occurrences: _occurrences,
-        tasks: _tasks,
-      );
+      await _writeCache();
     }
 
     if (mounted) {
@@ -223,6 +211,42 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _loading = false;
       });
     }
+  }
+
+  Future<void> _writeCache() {
+    return _readCache.write(
+      cacheKey: _cacheKey,
+      snapshot: ReadCacheSnapshot(
+        me: _me,
+        calendars: _calendars,
+        occurrences: _occurrences,
+        tasks: _tasks,
+      ),
+    );
+  }
+
+  Future<void> _fetchOccurrences({required CalendarViewMode view}) async {
+    final (start, end) = _rangeForView(view);
+    final list = await _api.listOccurrences(
+      start: start,
+      end: end,
+      timeZone: _timeZone,
+    );
+    if (!mounted) return;
+    _occurrences = list;
+  }
+
+  Future<T?> _showPaperSheet<T>(WidgetBuilder builder) {
+    final paper = StudioPaperTheme.of(context);
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(paper.rXl)),
+      ),
+      builder: builder,
+    );
   }
 
   Future<void> _toggleTask(CalendarTask task) async {
@@ -252,17 +276,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (!isTablet && (_scaffoldKey.currentState?.isDrawerOpen ?? false)) {
       Navigator.of(context).pop();
     }
-    final paper = StudioPaperTheme.of(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(paper.rXl)),
-      ),
-      builder: (_) => TasksSheet(
+    await _showPaperSheet<void>(
+      (_) => TasksSheet(
         api: _api,
         initialTasks: _tasks,
+        isOffline: _isOffline,
         onTasksChanged: (updated) {
           if (mounted) {
             setState(() => _tasks = updated);
@@ -272,8 +290,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     );
   }
 
-  (DateTime, DateTime) _rangeForView() {
-    switch (_view) {
+  (DateTime, DateTime) _rangeForView(CalendarViewMode view) {
+    switch (view) {
       case CalendarViewMode.year:
         return (
           DateTime.utc(_selectedDate.year, 1, 1),
@@ -309,27 +327,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadOccurrences() async {
-    final (start, end) = _rangeForView();
+  Future<void> _loadOccurrences([CalendarViewMode? view]) async {
+    final effective = view ?? _lastEffectiveView ?? _view;
     try {
-      final list = await _api.listOccurrences(
-        start: start,
-        end: end,
-        timeZone: _timeZone,
-      );
+      await _fetchOccurrences(view: effective);
       if (!mounted) return;
       setState(() {
-        _occurrences = list;
         _isOffline = false;
         _error = null;
       });
-      await _readCache.write(
-        userSub: _cacheKey,
-        me: _me,
-        calendars: _calendars,
-        occurrences: _occurrences,
-        tasks: _tasks,
-      );
+      await _writeCache();
     } catch (err) {
       if (!mounted) return;
       setState(() {
@@ -373,7 +380,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _busy = true;
     });
     await _live.dispose();
-    await _readCache.clear(userSub: _cacheKey);
+    await _readCache.clear(cacheKey: _cacheKey);
     await widget.oidcClient.disconnect();
     if (!mounted) return;
     widget.onDisconnected(
@@ -389,15 +396,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _openCreateEvent() async {
-    final paper = StudioPaperTheme.of(context);
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(paper.rXl)),
-      ),
-      builder: (_) => EventEditorSheet(
+    if (_isOffline) return;
+    final saved = await _showPaperSheet<bool>(
+      (_) => EventEditorSheet(
         api: _api,
         calendars: _calendars,
         defaultTimeZone: _timeZone,
@@ -413,19 +414,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _openEventDetails(CalendarOccurrence occurrence) async {
-    final paper = StudioPaperTheme.of(context);
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(paper.rXl)),
-      ),
-      builder: (_) => EventDetailsSheet(
+    await _showPaperSheet<void>(
+      (_) => EventDetailsSheet(
         api: _api,
         occurrence: occurrence,
         calendars: _calendars,
         defaultTimeZone: _timeZone,
+        isOffline: _isOffline,
         onChanged: () {
           _loadOccurrences();
         },
@@ -433,9 +428,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     );
   }
 
-  void _stepDate(int direction) {
+  void _stepDate(CalendarViewMode view, int direction) {
     final d = _selectedDate;
-    final next = switch (_view) {
+    final next = switch (view) {
       CalendarViewMode.year => DateTime(d.year + direction, d.month, d.day),
       CalendarViewMode.month => DateTime(d.year, d.month + direction, 1),
       CalendarViewMode.week => DateTime(d.year, d.month, d.day + 7 * direction),
@@ -446,8 +441,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     _selectDate(next);
   }
 
-  String _headingText() {
-    switch (_view) {
+  String _headingText(CalendarViewMode view) {
+    switch (view) {
       case CalendarViewMode.year:
         return '${_selectedDate.year}';
       case CalendarViewMode.month:
@@ -478,6 +473,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final effectiveView = availableViews.contains(_view)
         ? _view
         : CalendarViewMode.day;
+    _lastEffectiveView = effectiveView;
 
     final visibleCalendarIds = _calendars
         .where((c) => !c.hidden)
@@ -522,18 +518,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       children: [
         _TopBar(
           isTablet: isTablet,
-          heading: _headingText(),
+          heading: _headingText(effectiveView),
           selectedView: effectiveView,
           availableViews: availableViews,
           onOpenDrawer: () => _scaffoldKey.currentState?.openDrawer(),
-          onPrev: () => _stepDate(-1),
-          onNext: () => _stepDate(1),
+          onPrev: () => _stepDate(effectiveView, -1),
+          onNext: () => _stepDate(effectiveView, 1),
           onToday: () => _selectDate(_today),
           onSelectView: (mode) {
             setState(() {
               _view = mode;
             });
-            _loadOccurrences();
+            _loadOccurrences(mode);
           },
         ),
         if (_loading)
@@ -589,7 +585,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               Positioned(
                 right: 16,
                 bottom: 16,
-                child: _NewEventMarkerButton(onPressed: _openCreateEvent),
+                child: _NewEventMarkerButton(
+                  onPressed: _isOffline ? null : _openCreateEvent,
+                ),
               ),
             ],
           ),
@@ -879,38 +877,41 @@ class _ViewTabButton extends StatelessWidget {
 class _NewEventMarkerButton extends StatelessWidget {
   const _NewEventMarkerButton({required this.onPressed});
 
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final paper = StudioPaperTheme.of(context);
-    return Material(
-      key: const Key('new-event-button'),
-      color: paper.marker,
-      elevation: 2,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(paper.rLg),
-        side: BorderSide(color: paper.markerInk.withValues(alpha: 0.14)),
-      ),
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(paper.rLg),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.add, color: paper.markerInk, size: 18),
-              const SizedBox(width: 6),
-              Text(
-                'New event',
-                style: TextStyle(
-                  color: paper.markerInk,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
+    return Opacity(
+      opacity: onPressed == null ? 0.5 : 1.0,
+      child: Material(
+        key: const Key('new-event-button'),
+        color: paper.marker,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(paper.rLg),
+          side: BorderSide(color: paper.markerInk.withValues(alpha: 0.14)),
+        ),
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(paper.rLg),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.add, color: paper.markerInk, size: 18),
+                const SizedBox(width: 6),
+                Text(
+                  'New event',
+                  style: TextStyle(
+                    color: paper.markerInk,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

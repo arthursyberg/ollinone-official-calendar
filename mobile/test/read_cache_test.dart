@@ -9,7 +9,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final cache = ReadCache(prefs);
 
-    expect(cache.read(userSub: 'user-ana'), isNull);
+    expect(cache.read(cacheKey: 'user-ana'), isNull);
 
     const me = MeProfile(
       sub: 'user-ana',
@@ -57,14 +57,16 @@ void main() {
     ];
 
     await cache.write(
-      userSub: 'user-ana',
-      me: me,
-      calendars: calendars,
-      occurrences: occurrences,
-      tasks: tasks,
+      cacheKey: 'user-ana',
+      snapshot: const ReadCacheSnapshot(
+        me: me,
+        calendars: calendars,
+        occurrences: occurrences,
+        tasks: tasks,
+      ),
     );
 
-    final snapshot = cache.read(userSub: 'user-ana');
+    final snapshot = cache.read(cacheKey: 'user-ana');
     expect(snapshot, isNotNull);
     expect(snapshot!.me?.timeZone, 'America/New_York');
     expect(snapshot.calendars, hasLength(1));
@@ -76,9 +78,9 @@ void main() {
     expect(snapshot.tasks.first.dueDate, '2026-12-25');
 
     // Separate user has separate cache
-    expect(cache.read(userSub: 'user-ben'), isNull);
+    expect(cache.read(cacheKey: 'user-ben'), isNull);
 
-    await cache.clear(userSub: 'user-ana');
-    expect(cache.read(userSub: 'user-ana'), isNull);
+    await cache.clear(cacheKey: 'user-ana');
+    expect(cache.read(cacheKey: 'user-ana'), isNull);
   });
 }

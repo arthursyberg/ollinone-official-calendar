@@ -98,8 +98,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
         final e = DateTime.tryParse(existing.end) ??
             s.add(const Duration(days: 1));
         _startDate = dateOnly(s);
-        final lastDay = dateOnly(e).subtract(const Duration(days: 1));
-        _endDate = lastDay.isBefore(_startDate) ? _startDate : lastDay;
+        _endDate = _inclusiveAllDayEnd(e, _startDate);
         _startTime = const TimeOfDay(hour: 9, minute: 0);
         _endTime = const TimeOfDay(hour: 10, minute: 0);
       } else {
@@ -155,8 +154,7 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
           final e = DateTime.tryParse(draft.end);
           if (s != null) _startDate = dateOnly(s);
           if (e != null) {
-            final last = dateOnly(e).subtract(const Duration(days: 1));
-            _endDate = last.isBefore(_startDate) ? _startDate : last;
+            _endDate = _inclusiveAllDayEnd(e, _startDate);
           }
         } else {
           final s = DateTime.tryParse(draft.start)?.toLocal();
@@ -214,17 +212,13 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
     });
   }
 
-  String _formatDate(DateTime d) {
-    final m = d.month.toString().padLeft(2, '0');
-    final day = d.day.toString().padLeft(2, '0');
-    return '${d.year}-$m-$day';
+  DateTime _inclusiveAllDayEnd(DateTime exclusiveEnd, DateTime startDate) {
+    final lastDay = dateOnly(exclusiveEnd).subtract(const Duration(days: 1));
+    return lastDay.isBefore(startDate) ? startDate : lastDay;
   }
 
-  String _formatTime(TimeOfDay t) {
-    final h = t.hour.toString().padLeft(2, '0');
-    final m = t.minute.toString().padLeft(2, '0');
-    return '$h:$m';
-  }
+  String _formatTime(TimeOfDay t) =>
+      formatHm(DateTime(0, 1, 1, t.hour, t.minute));
 
   Future<void> _pickDate(bool isStart) async {
     final initial = isStart ? _startDate : _endDate;
@@ -276,8 +270,8 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
         setState(() => _error = 'End date must be on or after start date.');
         return;
       }
-      startStr = _formatDate(_startDate);
-      endStr = _formatDate(_endDate.add(const Duration(days: 1)));
+      startStr = formatYmd(_startDate);
+      endStr = formatYmd(_endDate.add(const Duration(days: 1)));
     } else {
       final startDt = DateTime(
         _startDate.year,
@@ -472,8 +466,8 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                     child: _PickerTile(
                       label: 'Start',
                       value: _allDay
-                          ? _formatDate(_startDate)
-                          : '${_formatDate(_startDate)} ${_formatTime(_startTime)}',
+                          ? formatYmd(_startDate)
+                          : '${formatYmd(_startDate)} ${_formatTime(_startTime)}',
                       onTap: () => _pickDate(true),
                     ),
                   ),
@@ -494,8 +488,8 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                     child: _PickerTile(
                       label: 'End',
                       value: _allDay
-                          ? _formatDate(_endDate)
-                          : '${_formatDate(_endDate)} ${_formatTime(_endTime)}',
+                          ? formatYmd(_endDate)
+                          : '${formatYmd(_endDate)} ${_formatTime(_endTime)}',
                       onTap: () => _pickDate(false),
                     ),
                   ),
@@ -693,6 +687,52 @@ class _EventEditorSheetState extends State<EventEditorSheet> {
                   onChanged: (v) {
                     if (v != null) setState(() => _kind = v);
                   },
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String?>(
+                  key: const Key('event-repeat-select'),
+                  initialValue: _rrule,
+                  decoration: InputDecoration(
+                    labelText: 'Repeat',
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(paper.r),
+                    ),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('None'),
+                    ),
+                    const DropdownMenuItem<String?>(
+                      value: 'FREQ=DAILY',
+                      child: Text('Daily'),
+                    ),
+                    const DropdownMenuItem<String?>(
+                      value: 'FREQ=WEEKLY',
+                      child: Text('Weekly'),
+                    ),
+                    const DropdownMenuItem<String?>(
+                      value: 'FREQ=MONTHLY',
+                      child: Text('Monthly'),
+                    ),
+                    const DropdownMenuItem<String?>(
+                      value: 'FREQ=YEARLY',
+                      child: Text('Yearly'),
+                    ),
+                    if (_rrule != null &&
+                        !const {
+                          'FREQ=DAILY',
+                          'FREQ=WEEKLY',
+                          'FREQ=MONTHLY',
+                          'FREQ=YEARLY',
+                        }.contains(_rrule))
+                      DropdownMenuItem<String?>(
+                        value: _rrule,
+                        child: Text('Custom ($_rrule)'),
+                      ),
+                  ],
+                  onChanged: (v) => setState(() => _rrule = v),
                 ),
                 if (!_isEditing && _kind == 'event') ...[
                   const SizedBox(height: 10),
