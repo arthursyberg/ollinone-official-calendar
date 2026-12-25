@@ -14,6 +14,7 @@ class EventDetailsSheet extends StatefulWidget {
     required this.calendars,
     required this.defaultTimeZone,
     required this.onChanged,
+    this.isOffline = false,
   });
 
   final CalendarApiClient api;
@@ -21,6 +22,7 @@ class EventDetailsSheet extends StatefulWidget {
   final List<CalendarInfo> calendars;
   final String defaultTimeZone;
   final VoidCallback onChanged;
+  final bool isOffline;
 
   @override
   State<EventDetailsSheet> createState() => _EventDetailsSheetState();
@@ -257,11 +259,7 @@ class _EventDetailsSheetState extends State<EventDetailsSheet> {
     if (s == null || e == null) return '${occ.start} – ${occ.end}';
     final wd = weekdayShortNames[s.weekday - 1];
     final mo = shortMonthNames[s.month - 1];
-    final sTime =
-        '${s.hour.toString().padLeft(2, '0')}:${s.minute.toString().padLeft(2, '0')}';
-    final eTime =
-        '${e.hour.toString().padLeft(2, '0')}:${e.minute.toString().padLeft(2, '0')}';
-    return '$wd, $mo ${s.day} · $sTime – $eTime';
+    return '$wd, $mo ${s.day} · ${formatHm(s)} – ${formatHm(e)}';
   }
 
   @override
@@ -385,8 +383,9 @@ class _EventDetailsSheetState extends State<EventDetailsSheet> {
                     ]) ...[
                       Expanded(
                         child: OutlinedButton(
-                          onPressed:
-                              _busy ? null : () => _respond(entry.$1),
+                          onPressed: (_busy || widget.isOffline)
+                              ? null
+                              : () => _respond(entry.$1),
                           style: OutlinedButton.styleFrom(
                             backgroundColor:
                                 _event!.invitation!.response == entry.$1
@@ -430,7 +429,8 @@ class _EventDetailsSheetState extends State<EventDetailsSheet> {
                     if (_canDelete)
                       OutlinedButton.icon(
                         key: const Key('event-details-delete'),
-                        onPressed: _busy ? null : _handleDelete,
+                        onPressed:
+                            (_busy || widget.isOffline) ? null : _handleDelete,
                         icon: Icon(
                           Icons.delete_outline,
                           color: paper.danger,
@@ -451,7 +451,8 @@ class _EventDetailsSheetState extends State<EventDetailsSheet> {
                     if (_canEdit)
                       ElevatedButton.icon(
                         key: const Key('event-details-edit'),
-                        onPressed: _busy ? null : _handleEdit,
+                        onPressed:
+                            (_busy || widget.isOffline) ? null : _handleEdit,
                         icon: const Icon(Icons.edit_outlined, size: 18),
                         label: const Text('Edit'),
                         style: ElevatedButton.styleFrom(

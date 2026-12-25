@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ollinone_calendar/shell/cover_panel.dart';
+import 'package:ollinone_calendar/shell/settings_sheet.dart';
 import 'package:ollinone_calendar/theme/studio_paper_theme.dart';
 import 'package:ollinone_calendar/theme/theme_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -52,7 +53,13 @@ void main() {
     expect(find.text('Appearance'), findsOneWidget);
     expect(find.text('https://hub.example.com'), findsOneWidget);
     expect(find.text('https://calendar.hub.example.com'), findsOneWidget);
-    expect(find.text('Connected'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(SettingsSheet),
+        matching: find.text('Connected'),
+      ),
+      findsOneWidget,
+    );
 
     // Switch to Dark -> updates ThemeController and persists immediately
     await tester.tap(find.text('Dark'));

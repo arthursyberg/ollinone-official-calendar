@@ -28,10 +28,10 @@ class ReadCache {
 
   final SharedPreferences _prefs;
 
-  String _keyFor(String userSub) => '$_keyPrefix$userSub';
+  String _keyFor(String cacheKey) => '$_keyPrefix$cacheKey';
 
-  ReadCacheSnapshot? read({required String userSub}) {
-    final raw = _prefs.getString(_keyFor(userSub));
+  ReadCacheSnapshot? read({required String cacheKey}) {
+    final raw = _prefs.getString(_keyFor(cacheKey));
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
@@ -60,23 +60,20 @@ class ReadCache {
   }
 
   Future<void> write({
-    required String userSub,
-    MeProfile? me,
-    required List<CalendarInfo> calendars,
-    required List<CalendarOccurrence> occurrences,
-    required List<CalendarTask> tasks,
+    required String cacheKey,
+    required ReadCacheSnapshot snapshot,
   }) async {
     final payload = {
-      if (me != null) 'me': me.toJson(),
-      'calendars': calendars.map((c) => c.toJson()).toList(),
-      'occurrences': occurrences.map((o) => o.toJson()).toList(),
-      'tasks': tasks.map((t) => t.toJson()).toList(),
-      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      if (snapshot.me != null) 'me': snapshot.me!.toJson(),
+      'calendars': snapshot.calendars.map((c) => c.toJson()).toList(),
+      'occurrences': snapshot.occurrences.map((o) => o.toJson()).toList(),
+      'tasks': snapshot.tasks.map((t) => t.toJson()).toList(),
+      'updatedAt': (snapshot.updatedAt ?? DateTime.now()).toUtc().toIso8601String(),
     };
-    await _prefs.setString(_keyFor(userSub), jsonEncode(payload));
+    await _prefs.setString(_keyFor(cacheKey), jsonEncode(payload));
   }
 
-  Future<void> clear({required String userSub}) async {
-    await _prefs.remove(_keyFor(userSub));
+  Future<void> clear({required String cacheKey}) async {
+    await _prefs.remove(_keyFor(cacheKey));
   }
 }
