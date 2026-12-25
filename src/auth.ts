@@ -152,10 +152,34 @@ export function followHub(deps: Pick<AuthDeps, "config">): MiddlewareHandler<Aut
  */
 export function requireSession(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
   const cookies = cookieOptions(deps.config);
+  const phoneClientId = `phone:${deps.config.oidc.clientId}`;
   return async (c, next) => {
+    const api = c.req.path.startsWith(API_PREFIX);
+    const bearer = api ? bearerToken(c.req.header("authorization")) : undefined;
+    if (bearer !== undefined) {
+      if (!bearer) return c.json({ error: "sign_in_required" }, 401);
+      const introspected = await deps.hub.introspect(bearer);
+      if (introspected.outcome === "unavailable") {
+        c.header("retry-after", "5");
+        return c.json({ error: "hub_unavailable" }, 503);
+      }
+      if (introspected.outcome !== "active" || introspected.clientId !== phoneClientId) {
+        return c.json({ error: "sign_in_required" }, 401);
+      }
+      const user = await deps.sessions.resolveUser(
+        introspected.sub,
+        introspected.username,
+        localeFrom(c.req.header("accept-language")),
+      );
+      await deps.onSignIn?.({ sub: user.sub, username: user.username });
+      c.set("user", user);
+      c.set("session", "");
+      await next();
+      return;
+    }
+
     const cookie = getCookie(c, SESSION_COOKIE);
     const current = await deps.sessions.currentUser(cookie);
-    const api = c.req.path.startsWith(API_PREFIX);
 
     if (current.status === "signed-in") {
       c.set("user", current.user);
@@ -173,6 +197,12 @@ export function requireSession(deps: AuthDeps): MiddlewareHandler<AuthEnv> {
     if (c.req.method !== "GET") return c.text("sign in required", 401);
     return startSignIn(c);
   };
+}
+
+function bearerToken(header: string | undefined): string | undefined {
+  if (!header) return undefined;
+  const match = /^Bearer(?:\s+(.*))?$/i.exec(header);
+  return match ? (match[1] ?? "").trim() : undefined;
 }
 
 function startSignIn(c: Context) {

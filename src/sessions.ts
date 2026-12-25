@@ -30,6 +30,8 @@ export interface Sessions {
   signedIn(cookie: string | undefined, tokens: HubTokens, locale?: string | null): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
+  /** Creates or updates a User from a verified Hub identity (e.g. Bearer token introspection). */
+  resolveUser(sub: string, username: string, locale?: string | null): Promise<User>;
   /**
    * Erases the User (User Deletion), in one transaction: their People record,
    * every session, settings, tasks, and their unshared calendars with all
@@ -55,25 +57,37 @@ export interface User {
 
 /** `defaultTimeZone`: where new Users start (the Admin's `DEFAULT_TIMEZONE`). */
 export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn, defaultTimeZone: string): Sessions {
+  async function upsertUser(
+    executor: Pick<NodePgDatabase, "insert">,
+    sub: string,
+    username: string,
+    locale: string | null,
+    now: Date,
+  ): Promise<User> {
+    const [row] = await executor
+      .insert(users)
+      .values({ sub, username, timeZone: defaultTimeZone, locale, createdAt: now })
+      .onConflictDoUpdate({
+        target: users.sub,
+        // A User from before time zones gets the default now; anyone
+        // else keeps theirs.
+        set: {
+          username,
+          timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})`,
+          locale: sql`coalesce(${locale}, ${users.locale})`,
+        },
+      })
+      .returning({ sub: users.sub, username: users.username, timeZone: users.timeZone });
+    return { sub: row!.sub, username: row!.username, timeZone: row!.timeZone ?? defaultTimeZone };
+  }
+
   return {
     async signedIn(current, tokens, locale = null) {
       const now = clock.now();
       const cookie = randomBytes(32).toString("base64url");
       const dropped: string[] = [];
       const kept = await db.transaction(async (tx) => {
-        await tx
-          .insert(users)
-          .values({ sub: tokens.sub, username: tokens.username, timeZone: defaultTimeZone, locale, createdAt: now })
-          .onConflictDoUpdate({
-            target: users.sub,
-            // A User from before time zones gets the default now; anyone
-            // else keeps theirs.
-            set: {
-              username: tokens.username,
-              timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})`,
-              locale: sql`coalesce(${locale}, ${users.locale})`,
-            },
-          });
+        await upsertUser(tx, tokens.sub, tokens.username, locale, now);
         if (current) {
           const [had] = await tx.select().from(sessions).where(eq(sessions.id, sessionId(current))).for("update");
           if (had) dropped.push(had.refreshToken);
@@ -142,6 +156,10 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
           .where(eq(sessions.id, id));
         return { status: "signed-in", user };
       });
+    },
+
+    async resolveUser(sub, username, locale = null) {
+      return upsertUser(db, sub, username, locale, clock.now());
     },
 
     async eraseUser(sub) {
