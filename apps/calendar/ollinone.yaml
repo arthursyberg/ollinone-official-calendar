@@ -1,0 +1,40 @@
+# Calendar's App Package. The web image below is a placeholder, replaced with
+# the published image pinned by digest at release time (see scripts/check-package.sh and
+# OllinOne docs/app-package.md). Never change `id`; never lower `dataVersion`.
+id: fyi.ollinone.calendar
+name: Calendar
+version: 0.2.2
+license: MIT
+author: OllinOne
+description: A shared calendar for everyone in your household.
+icon: icon.svg
+category: Productivity
+dataVersion: 2
+
+images:
+  - name: web
+    image: "{{IMAGE}}"
+    web: true
+
+web:
+  address: calendar
+  port: 8080
+  healthCheck: /healthz
+
+needs:
+  databases:
+    - name: main
+      engine: postgres
+
+settings:
+  - key: DEFAULT_TIMEZONE
+    label: Time zone for new Users
+    type: string
+    default: UTC
+
+oidc:
+  redirectPaths:
+    - /auth/callback
+
+notices:
+  endpoint: /ollinone/notices
