@@ -1,0 +1,58 @@
+# Calendar's App Package. The web image below is a placeholder, replaced with
+# the published image pinned by digest at release time (see scripts/check-package.sh and
+# OllinOne docs/app-package.md). Never change `id`; never lower `dataVersion`.
+id: fyi.ollinone.calendar
+name: Calendar
+version: 0.1.0
+license: MIT
+author: OllinOne
+description: Calendars, invitations, booking pages and reminders for everyone on your Hub.
+icon: icon.svg
+category: Productivity
+dataVersion: 1
+
+images:
+  - name: web
+    image: "{{IMAGE}}"
+    web: true
+
+web:
+  address: calendar
+  port: 8080
+  healthCheck: /healthz
+
+needs:
+  databases:
+    - name: main
+      engine: postgres
+  secrets:
+    # OLLINONE_SECRET_APP_KEY: seeds the session-signing and Web Push keys.
+    - name: app-key
+
+settings:
+  - key: SMTP_HOST
+    label: Mail server, to email guests and bookers outside the Hub
+    type: string
+  - key: SMTP_PORT
+    label: Mail server port
+    type: number
+  - key: SMTP_USERNAME
+    label: Mail account
+    type: string
+  - key: SMTP_PASSWORD
+    label: Mail account password
+    type: secret
+  - key: SMTP_FROM
+    label: Address mail is sent from
+    type: string
+  - key: DEFAULT_TIMEZONE
+    label: Time zone for new Users
+    type: string
+    default: UTC
+
+oidc:
+  redirectPaths:
+    - /auth/callback
+
+notices:
+  endpoint: /ollinone/notices
