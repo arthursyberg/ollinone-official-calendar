@@ -81,8 +81,8 @@ function background(p: Page): Promise<string> {
 /** Walking every view and dialog takes a while on a busy machine. */
 const WALK_TIMEOUT_MS = 180_000;
 
-const LIGHT = "rgb(244, 238, 230)";
-const DARK = "rgb(23, 19, 16)";
+const LIGHT = "rgb(238, 240, 243)";
+const DARK = "rgb(13, 16, 21)";
 
 test("dark mode follows the device, and Settings can override it on this device", async () => {
   const p = await newPage({ context: { colorScheme: "dark" } });

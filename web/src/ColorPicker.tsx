@@ -3,7 +3,7 @@ import { CALENDAR_COLORS } from "./api.ts";
 import { t, type MessageKey } from "./i18n.ts";
 
 /** The names of Calendar's colors, in `CALENDAR_COLORS` order. */
-const NAMES = ["terracotta", "sage", "honey", "denim", "plum", "rose", "teal", "olive"] as const;
+const NAMES = ["cobalt", "sage", "honey", "denim", "plum", "rose", "teal", "olive"] as const;
 
 /** A color's name for people: one of Calendar's by name, any other by its code. */
 export function colorName(color: string): string {
