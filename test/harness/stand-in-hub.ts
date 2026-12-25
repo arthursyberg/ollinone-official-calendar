@@ -413,7 +413,9 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     const auth = clientAuth(c.req.header("authorization"), form);
     hub.introspectRequests.push({ ...form, client_auth: auth.method });
     const app = auth.clientId ? apps.get(auth.clientId) : undefined;
-    if (!app || app.clientSecret !== auth.secret) return c.json({ error: "invalid_client" }, 401);
+    if (auth.method !== "client_secret_basic" || !app || app.clientSecret !== auth.secret) {
+      return c.json({ error: "invalid_client" }, 401);
+    }
 
     const access = accessTokens.get(form.token ?? "");
     const user = access ? users.get(access.sub) : undefined;
