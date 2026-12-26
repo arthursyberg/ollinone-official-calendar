@@ -1067,7 +1067,7 @@ kbd {
 
 .quick-add-preview dl {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 6px 14px;
   margin: 0 0 12px;
 }
@@ -1080,6 +1080,8 @@ kbd {
 
 .quick-add-preview dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 540;
 }
 
@@ -1097,6 +1099,7 @@ kbd {
 
 .quick-add-preview .buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
 }
@@ -1180,7 +1183,7 @@ kbd {
 
 .search-result {
   display: grid;
-  grid-template-columns: 10px 1fr;
+  grid-template-columns: 10px minmax(0, 1fr);
   grid-template-areas: "dot title" ". when" ". where";
   column-gap: 10px;
   width: 100%;
@@ -1205,11 +1208,15 @@ kbd {
 
 .search-title {
   grid-area: title;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 
 .search-when {
   grid-area: when;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-2);
   font-weight: 500;
   font-size: 12.5px;
@@ -1217,6 +1224,8 @@ kbd {
 
 .search-location {
   grid-area: where;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-3);
   font-weight: 500;
   font-size: 12.5px;
@@ -2047,7 +2056,9 @@ dialog {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-3);
+  max-width: calc(100vw - 24px);
   max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
   overflow: auto;
 }
 
@@ -2174,6 +2185,7 @@ dialog legend {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 4px -28px -22px;
@@ -2230,15 +2242,15 @@ dialog legend {
 /* The event dialog: a big title, then rows with icons. */
 
 .event-dialog {
-  width: 600px;
+  width: min(600px, calc(100vw - 24px));
 }
 
 .calendar-dialog {
-  width: 480px;
+  width: min(480px, calc(100vw - 24px));
 }
 
 .settings-dialog {
-  width: 560px;
+  width: min(560px, calc(100vw - 24px));
 }
 
 .event-dialog > form {
@@ -2554,6 +2566,7 @@ details.more-fields > .field-body {
 .autocomplete {
   position: relative;
   flex: 1;
+  min-width: 0;
 }
 
 .suggestions {
@@ -2599,7 +2612,7 @@ details.more-fields > .field-body {
 /* Event details (read-only, and invitations) */
 
 .event-details {
-  width: 520px;
+  width: min(520px, calc(100vw - 24px));
 }
 
 .event-details .dialog-body {
@@ -2846,7 +2859,7 @@ details.more-fields > .field-body {
 /* Scope and shortcuts */
 
 .scope-dialog {
-  width: 400px;
+  width: min(400px, calc(100vw - 24px));
 }
 
 .scope-dialog .choices {
@@ -2874,7 +2887,7 @@ details.more-fields > .field-body {
 }
 
 .shortcuts-dialog {
-  width: 460px;
+  width: min(460px, calc(100vw - 24px));
 }
 
 .shortcuts-dialog dl {
@@ -2933,29 +2946,36 @@ details.more-fields > .field-body {
 .find-time-grid {
   border: 1px solid var(--line);
   border-radius: var(--r);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .find-time-heads {
   display: flex;
+  min-width: 100%;
+  width: max-content;
   border-bottom: 1px solid var(--line);
   background: var(--surface-2);
 }
 
 .find-time-heads > * {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 110px;
+  min-width: 110px;
   padding: 10px 12px;
   font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .find-time-heads > .find-time-gutter,
 .find-time-body > .find-time-gutter {
   flex: 0 0 62px;
+  min-width: 62px;
 }
 
 .find-time-body {
   display: flex;
+  min-width: 100%;
+  width: max-content;
   max-height: 340px;
   overflow-y: auto;
 }
@@ -2975,8 +2995,8 @@ details.more-fields > .field-body {
 
 .find-time-column {
   position: relative;
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 110px;
+  min-width: 110px;
   border-left: 1px solid var(--line);
 }
 
@@ -3042,8 +3062,10 @@ details.more-fields > .field-body {
   bottom: 28px;
   transform: translateX(-50%);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  max-width: calc(100vw - 24px);
   padding: 6px 6px 6px 18px;
   border-radius: var(--r-sm);
   background: var(--ink);
@@ -3059,6 +3081,8 @@ details.more-fields > .field-body {
 
 .status-bar span {
   margin-right: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .status-bar button {
@@ -3095,7 +3119,7 @@ details.more-fields > .field-body {
 
 /* Confirmations inside a dialog. */
 dialog[role="alertdialog"] {
-  width: 420px;
+  width: min(420px, calc(100vw - 24px));
 }
 
 dialog[role="alertdialog"][open] {
@@ -3126,6 +3150,10 @@ dialog[role="alertdialog"] p {
   .top {
     flex-wrap: wrap;
     row-gap: 8px;
+  }
+
+  .top-tools {
+    margin-left: auto;
   }
 }
 
@@ -3243,6 +3271,94 @@ dialog[role="alertdialog"] p {
     right: 8px;
     width: auto;
     max-width: calc(100vw - 16px);
+    max-height: min(60dvh, calc(100dvh - 70px));
+  }
+}
+
+@media (max-width: 640px) {
+  dialog {
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+
+  .event-dialog,
+  .calendar-dialog,
+  .settings-dialog,
+  .event-details,
+  .scope-dialog,
+  .shortcuts-dialog,
+  .find-time-dialog,
+  dialog[role="alertdialog"] {
+    width: calc(100vw - 16px);
+  }
+
+  dialog > form,
+  dialog > .dialog-body,
+  dialog[role="alertdialog"][open] {
+    padding: 18px 16px 16px;
+  }
+
+  .event-dialog > form {
+    padding-top: 16px;
+  }
+
+  .actions {
+    margin: 4px -16px -16px;
+    padding: 12px 16px;
+  }
+
+  .sharing {
+    padding: 14px 16px 16px;
+  }
+
+  .field-row {
+    gap: 10px;
+  }
+
+  details.more-fields > .field-body {
+    padding-left: 0;
+  }
+
+  .time-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .row {
+    flex-direction: column;
+  }
+
+  .kinds,
+  .weekdays,
+  .rsvp [role="group"],
+  .shares li,
+  .share-add,
+  .guest-add,
+  .theme-choice {
+    flex-wrap: wrap;
+  }
+
+  .autocomplete {
+    flex: 1 1 160px;
+  }
+
+  .guest-name,
+  .share-name,
+  .details-title h2,
+  .event-details .details-line {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .guest-message,
+  .proposal {
+    margin-left: 0;
+    padding-left: 10px;
+  }
+
+  .status-bar {
+    bottom: 12px;
+    max-width: calc(100vw - 16px);
+    padding: 6px 8px 6px 12px;
   }
 }
 
@@ -3336,5 +3452,28 @@ dialog[role="alertdialog"] p {
     margin: 0 0 6px;
     padding: 4px 10px;
     font-size: 12px;
+  }
+
+  dialog {
+    max-height: calc(100dvh - 16px);
+  }
+
+  dialog > form,
+  dialog > .dialog-body,
+  dialog[role="alertdialog"][open] {
+    padding: 14px 18px 14px;
+  }
+
+  .actions {
+    margin: 4px -18px -14px;
+    padding: 10px 18px;
+  }
+
+  .find-time-body {
+    max-height: 200px;
+  }
+
+  .status-bar {
+    bottom: 10px;
   }
 }
