@@ -17,6 +17,7 @@ import {
 } from "./dates.ts";
 import { t } from "./i18n.ts";
 import { layoutDay } from "./layout.ts";
+import type { DragPreview } from "./eventDrag.ts";
 import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 
 const HOUR_PX = 52;
@@ -26,6 +27,7 @@ const FALLBACK_COLOR = "#c4553b";
 const SNAP_MINUTES = 15;
 const CLICK_MINUTES = 60;
 const DRAG_THRESHOLD_PX = 4;
+const TOUCH_TAP_SLOP_PX = 8;
 
 interface Props {
   /** The day columns, in order (one for the day view, the week's shown days, or the custom view's). */
@@ -45,6 +47,10 @@ interface Props {
   taskProps?: TaskProps;
   /** Starts dragging an event (see eventDrag.ts); the caller ignores events the User can't edit. */
   onEventPointerDown(e: ReactPointerEvent<HTMLElement>, occurrence: Occurrence): void;
+  /** The `occurrenceKey` of an event picked up by touch long press. */
+  pickedUp?: string | null;
+  /** Preview times while a touch-dragged event is held, so its origin button stays mounted. */
+  preview?: DragPreview | null;
 }
 
 interface Draft {
@@ -53,6 +59,15 @@ interface Draft {
   start: number;
   end: number;
   startY: number;
+  moved: boolean;
+}
+
+interface TouchTap {
+  pointerId: number;
+  day: Date;
+  anchor: number;
+  x: number;
+  y: number;
   moved: boolean;
 }
 
@@ -65,9 +80,10 @@ interface Draft {
  * hours. All-day events, and timed ones of 24 hours or more, sit in a row
  * of bars above the grid.
  */
-export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen, taskProps, onEventPointerDown }: Props) {
+export function WeekView({ days, label, settings, timeZone, now, occurrences, calendars, onCreate, onOpen, taskProps, onEventPointerDown, pickedUp, preview }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const touchTap = useRef<TouchTap | null>(null);
 
   useEffect(() => {
     // Start an hour before the working day rather than at midnight.
@@ -95,13 +111,24 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
 
   function onPointerDown(e: ReactPointerEvent<HTMLElement>, day: Date) {
     if (e.button !== 0 || (e.target as HTMLElement).closest("[data-event]")) return;
+    const anchor = Math.min(minutesAt(e, Math.floor), MINUTES_PER_DAY - SNAP_MINUTES);
+    if (e.pointerType === "touch") {
+      touchTap.current = { pointerId: e.pointerId, day, anchor, x: e.clientX, y: e.clientY, moved: false };
+      return;
+    }
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const anchor = Math.min(minutesAt(e, Math.floor), MINUTES_PER_DAY - SNAP_MINUTES);
     setDraft({ date: isoDate(day), anchor, start: anchor, end: anchor + SNAP_MINUTES, startY: e.clientY, moved: false });
   }
 
   function onPointerMove(e: ReactPointerEvent<HTMLElement>) {
+    if (e.pointerType === "touch") {
+      const tap = touchTap.current;
+      if (tap && tap.pointerId === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TOUCH_TAP_SLOP_PX) {
+        tap.moved = true;
+      }
+      return;
+    }
     if (!draft) return;
     const at = minutesAt(e, Math.round);
     const moved = draft.moved || Math.abs(e.clientY - draft.startY) > DRAG_THRESHOLD_PX;
@@ -110,11 +137,26 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
     setDraft({ ...draft, start, end, moved });
   }
 
-  function onPointerUp(day: Date) {
+  function onPointerUp(e: ReactPointerEvent<HTMLElement>, day: Date) {
+    if (e.pointerType === "touch") {
+      const tap = touchTap.current;
+      if (!tap || tap.pointerId !== e.pointerId) return;
+      touchTap.current = null;
+      if (!tap.moved) {
+        const end = Math.min(MINUTES_PER_DAY, tap.anchor + CLICK_MINUTES);
+        onCreate(atMinutes(tap.day, tap.anchor), atMinutes(tap.day, end));
+      }
+      return;
+    }
     if (!draft) return;
     const end = draft.moved ? draft.end : Math.min(MINUTES_PER_DAY, draft.anchor + CLICK_MINUTES);
     setDraft(null);
     onCreate(atMinutes(day, draft.start), atMinutes(day, end));
+  }
+
+  function onPointerCancel(e: ReactPointerEvent<HTMLElement>) {
+    if (touchTap.current?.pointerId === e.pointerId) touchTap.current = null;
+    setDraft(null);
   }
 
   return (
@@ -166,6 +208,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   type="button"
                   data-event
                   data-occurrence-key={editable ? occurrenceKey(o) : undefined}
+                  data-picked-up={pickedUp === occurrenceKey(o) ? "" : undefined}
                   aria-describedby={editable ? "event-keys-help" : undefined}
                   className="all-day-event"
                   data-response={o.invitation?.response}
@@ -218,8 +261,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                 data-time-grid
                 onPointerDown={(e) => onPointerDown(e, day)}
                 onPointerMove={onPointerMove}
-                onPointerUp={() => onPointerUp(day)}
-                onPointerCancel={() => setDraft(null)}
+                onPointerUp={(e) => onPointerUp(e, day)}
+                onPointerCancel={onPointerCancel}
               >
                 {offHours(day, settings).map(([top, bottom]) => (
                   <div key={top} className="off-hours" aria-hidden style={{ top: pct(top), height: pct(bottom - top) }} />
@@ -230,11 +273,13 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   const time = t("event.range", { start: formatTime(item.start), end: formatTime(item.end) });
                   const editable = canEditOccurrence(o, calendars);
                   const short = item.bottom - item.top < SHORT_MINUTES;
+                  const isGhost = preview?.key === occurrenceKey(o);
                   const place = {
                     top: pct(item.top),
                     height: pct(Math.max(item.bottom - item.top, SNAP_MINUTES)),
                     left: `calc(${(column / columns) * 100}% + 2px)`,
                     width: `calc(${(100 * span) / columns}% - ${column + span === columns ? 8 : 4}px)`,
+                    ...(isGhost ? { opacity: 0.3 } : {}),
                     ...colorOf(o),
                   };
                   if (o.busyOnly) {
@@ -252,6 +297,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                       type="button"
                       data-event
                       data-occurrence-key={editable ? occurrenceKey(o) : undefined}
+                      data-picked-up={pickedUp === occurrenceKey(o) ? "" : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
                       className={short ? "event short" : "event"}
                       data-response={o.invitation?.response}
@@ -271,6 +317,34 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   );
                 })}
                 {today === date && <div className="now-line" aria-hidden style={{ top: pct(minutesInto(day, now)) }} />}
+                {preview &&
+                  (() => {
+                    const orig = timed.find((o) => occurrenceKey(o) === preview.key);
+                    if (!orig) return null;
+                    const pStart = new Date(preview.start);
+                    const pEnd = new Date(preview.end);
+                    if (!(pStart < addDays(day, 1) && pEnd > day)) return null;
+                    const top = minutesInto(day, pStart);
+                    const bottom = minutesInto(day, pEnd);
+                    return (
+                      <div
+                        className={bottom - top < SHORT_MINUTES ? "event short" : "event"}
+                        data-preview
+                        data-picked-up
+                        aria-hidden="true"
+                        style={{
+                          top: pct(top),
+                          height: pct(Math.max(bottom - top, SNAP_MINUTES)),
+                          left: "2px",
+                          width: "calc(100% - 8px)",
+                          ...colorOf(orig),
+                        }}
+                      >
+                        <span className="event-title">{orig.title || t("event.noTitle")}</span>{" "}
+                        <span className="event-time">{t("event.range", { start: formatTime(pStart), end: formatTime(pEnd) })}</span>
+                      </div>
+                    );
+                  })()}
                 {draft?.date === date && (
                   <div className="draft" aria-hidden style={{ top: pct(draft.start), height: pct(draft.end - draft.start) }}>
                     {formatTime(atMinutes(day, draft.start))} – {formatTime(atMinutes(day, draft.end))}
