@@ -25,6 +25,8 @@ export function SearchBox({ calendars, onPick }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+  const wasMobileOpenRef = useRef(false);
 
   async function search() {
     const q = query.trim();
@@ -42,10 +44,20 @@ export function SearchBox({ calendars, onPick }: Props) {
     latest.current++;
     setFound(null);
     if (mobileOpen) {
+      restoreFocusRef.current = restoreFocus;
       setMobileOpen(false);
-      if (restoreFocus) requestAnimationFrame(() => toggleRef.current?.focus());
     }
   }
+
+  useEffect(() => {
+    if (mobileOpen && !wasMobileOpenRef.current) {
+      inputRef.current?.focus();
+    } else if (!mobileOpen && wasMobileOpenRef.current && restoreFocusRef.current) {
+      restoreFocusRef.current = false;
+      toggleRef.current?.focus();
+    }
+    wasMobileOpenRef.current = mobileOpen;
+  }, [mobileOpen]);
 
   // A click elsewhere closes the results (and mobile search bar).
   useEffect(() => {
@@ -77,7 +89,6 @@ export function SearchBox({ calendars, onPick }: Props) {
         aria-expanded={mobileOpen}
         onClick={() => {
           setMobileOpen(true);
-          requestAnimationFrame(() => inputRef.current?.focus());
         }}
       >
         <Icon name="search" />
