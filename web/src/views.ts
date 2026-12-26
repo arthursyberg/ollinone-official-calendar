@@ -12,8 +12,8 @@ export type ViewKind = (typeof VIEWS)[number];
 /** How far ahead the agenda looks. */
 export const AGENDA_DAYS = 30;
 
-export function parseView(value: string | null): ViewKind {
-  return VIEWS.includes(value as ViewKind) ? (value as ViewKind) : "week";
+export function parseView(value: string | null, fallback: ViewKind = "week"): ViewKind {
+  return VIEWS.includes(value as ViewKind) ? (value as ViewKind) : fallback;
 }
 
 export interface ViewRange {

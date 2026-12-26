@@ -55,10 +55,32 @@ afterEach(async () => {
 });
 
 async function seedBusyCalendar() {
+  await ok(ana, "PATCH", "/settings", { secondTimeZone: "America/New_York" });
   await ok(ana, "POST", "/calendars", { name: "Very Long Household Shared Calendar Name" });
-  for (let i = 1; i <= 6; i++) {
-    const startHour = String(i + 7).padStart(2, "0");
-    const endHour = String(i + 8).padStart(2, "0");
+  await ok(ana, "POST", "/events", {
+    title: "Multi-Day Household Trip With Very Long Event Title",
+    start: "2026-06-15",
+    end: "2026-06-18",
+    allDay: true,
+    timeZone: ZONE,
+  });
+  await ok(ana, "POST", "/events", {
+    title: "Overlapping Event Alpha With Long Title",
+    start: "2026-06-16T09:00:00+02:00",
+    end: "2026-06-16T10:30:00+02:00",
+    timeZone: ZONE,
+    location: "Conference Room Down The Hall",
+  });
+  await ok(ana, "POST", "/events", {
+    title: "Overlapping Event Beta With Long Title",
+    start: "2026-06-16T09:30:00+02:00",
+    end: "2026-06-16T11:00:00+02:00",
+    timeZone: ZONE,
+    location: "Room B",
+  });
+  for (let i = 1; i <= 4; i++) {
+    const startHour = String(i + 11).padStart(2, "0");
+    const endHour = String(i + 12).padStart(2, "0");
     await ok(ana, "POST", "/events", {
       title: `Long Event Title Number ${i} With Extra Words`,
       start: `2026-06-16T${startHour}:00:00+02:00`,
@@ -241,4 +263,210 @@ test("server-written error pages and offline notice fit on a phone", async () =>
   expect(mainBox).not.toBeNull();
   expect(mainBox!.x + mainBox!.width).toBeLessThanOrEqual(phone.width + 0.5);
   await fresh.context.close();
+});
+
+test("an address that names a view opens that view at every size; narrow screens default to day", async () => {
+  for (const size of [SCREEN_SIZES[0], SCREEN_SIZES[3]]) {
+    const p = await openAtSize(size, "date=2026-06-16");
+    const defaultCols = await p.locator("[data-view] [data-date]").count();
+    expect(defaultCols, `${size.name} default view`).toBe(size.width < 768 ? 1 : 7);
+
+    for (const view of VIEWS) {
+      await p.goto(`${calendar.config.appUrl}/?view=${view}&date=2026-06-16`);
+      await p.locator("[data-view]").waitFor();
+      if (view === "day") expect(await p.locator(".week [data-date]").count()).toBe(1);
+      else if (view === "week") expect(await p.locator(".week [data-date]").count()).toBe(7);
+      else if (view === "custom") expect(await p.locator(".week [data-date]").count()).toBe(4);
+      else expect(await p.locator(`.${view}[data-view]`).count()).toBe(1);
+    }
+    await p.context().close();
+    page = undefined;
+  }
+});
+
+test("week and custom views scroll inside their frame with sticky headers and hour gutters", async () => {
+  await seedBusyCalendar();
+  for (const size of SCREEN_SIZES) {
+    const p = await openAtSize(size, "view=week&date=2026-06-16");
+    if (size.width < 1024) {
+      for (const view of ["week", "custom"] as const) {
+        await p.goto(`${calendar.config.appUrl}/?view=${view}&date=2026-06-16`);
+        await p.locator('.day[data-date="2026-06-16"] [data-event]').first().waitFor();
+        await expectNoHorizontalPageScroll(p, `${size.name} ${view}`);
+
+        const metrics = await p.evaluate<{
+          scrollWidth: number;
+          clientWidth: number;
+          dayWidth: number;
+          overlapWidths: number[];
+        }>(`(() => {
+          const week = document.querySelector(".week");
+          const day = document.querySelector('.day[data-date="2026-06-16"]');
+          const overlaps = [...day.querySelectorAll('[data-event]')].filter(el => el.textContent?.includes("Overlapping Event"));
+          return {
+            scrollWidth: week.scrollWidth,
+            clientWidth: week.clientWidth,
+            dayWidth: day.getBoundingClientRect().width,
+            overlapWidths: overlaps.map(el => el.getBoundingClientRect().width),
+          };
+        })()`);
+
+        expect(metrics.scrollWidth, `${size.name} ${view} scrolls inside frame`).toBeGreaterThan(metrics.clientWidth);
+        expect(metrics.dayWidth, `${size.name} ${view} day width`).toBeGreaterThanOrEqual(110);
+        expect(metrics.overlapWidths.length).toBe(2);
+        for (const w of metrics.overlapWidths) {
+          expect(w, `${size.name} ${view} overlapping event width`).toBeGreaterThanOrEqual(45);
+        }
+
+        // Scroll horizontally and vertically inside .week and verify sticky headers & both time zone gutters stay visible.
+        const sticky = await p.evaluate<{
+          weekTop: number;
+          weekLeft: number;
+          headTop: number;
+          gutterLefts: number[];
+        }>(`(() => {
+          const week = document.querySelector(".week");
+          week.scrollLeft = 180;
+          week.scrollTop = 200;
+          const wr = week.getBoundingClientRect();
+          const hr = document.querySelector(".week-head").getBoundingClientRect();
+          const gutters = [...document.querySelectorAll(".week-grid .gutter")].map(g => g.getBoundingClientRect().left);
+          return { weekTop: wr.top, weekLeft: wr.left, headTop: hr.top, gutterLefts: gutters };
+        })()`);
+
+        expect(sticky.headTop, `${size.name} ${view} sticky head`).toBeGreaterThanOrEqual(sticky.weekTop - 1);
+        expect(sticky.headTop, `${size.name} ${view} sticky head`).toBeLessThanOrEqual(sticky.weekTop + 2);
+        expect(sticky.gutterLefts.length).toBe(2);
+        for (const left of sticky.gutterLefts) {
+          expect(left, `${size.name} ${view} sticky gutter`).toBeGreaterThanOrEqual(sticky.weekLeft - 1);
+        }
+      }
+    } else {
+      const dims = await p.evaluate<{ scrollWidth: number; clientWidth: number }>(
+        "({ scrollWidth: document.querySelector('.week').scrollWidth, clientWidth: document.querySelector('.week').clientWidth })",
+      );
+      expect(dims.scrollWidth, `${size.name} week fits without horizontal scroll`).toBeLessThanOrEqual(dims.clientWidth);
+    }
+    await p.context().close();
+    page = undefined;
+  }
+});
+
+test("month view shows day activity at every size and opens a day in one tap", async () => {
+  await seedBusyCalendar();
+  for (const size of SCREEN_SIZES) {
+    const p = await openAtSize(size, "view=month&date=2026-06-16");
+    const cell = p.locator('.month-cell[data-date="2026-06-16"]');
+    await cell.locator(".chip").first().waitFor();
+    await expectNoHorizontalPageScroll(p, `${size.name} month`);
+
+    // At least one event chip is visible inside the cell (not clipped to 0 height on 568×320).
+    const chipBox = await cell.locator(".chip").first().boundingBox();
+    const cellBox = await cell.boundingBox();
+    expect(chipBox).not.toBeNull();
+    expect(cellBox).not.toBeNull();
+    expect(chipBox!.height, `${size.name} month chip height`).toBeGreaterThanOrEqual(16);
+    expect(chipBox!.y + chipBox!.height, `${size.name} month chip inside cell`).toBeLessThanOrEqual(cellBox!.y + cellBox!.height + 1);
+
+    const dateBtn = cell.locator(".month-date");
+    const dateBox = await dateBtn.boundingBox();
+    expect(dateBox).not.toBeNull();
+    if (size.width < 768) {
+      expect(dateBox!.height, `${size.name} month-date tap height`).toBeGreaterThanOrEqual(32);
+      expect(dateBox!.width, `${size.name} month-date tap width`).toBeGreaterThanOrEqual(32);
+    }
+
+    // One tap/click on the date opens Day view showing the day's events and tasks.
+    if (size.hasTouch) await dateBtn.tap();
+    else await dateBtn.click();
+    await p.locator('.day[data-date="2026-06-16"]').waitFor();
+    expect(await p.locator(".week [data-date]").count()).toBe(1);
+    await p.getByText("Overlapping Event Alpha With Long Title").first().waitFor();
+
+    await p.context().close();
+    page = undefined;
+  }
+});
+
+test("year view lays out months cleanly at every size and opens a busy day in one tap", async () => {
+  await seedBusyCalendar();
+  for (const size of SCREEN_SIZES) {
+    const p = await openAtSize(size, "view=year&date=2026-06-16");
+    const dayBtn = p.locator('.year [data-date="2026-06-16"]');
+    await dayBtn.waitFor();
+    await expectNoHorizontalPageScroll(p, `${size.name} year`);
+
+    const layout = await p.evaluate<{
+      monthsFit: boolean;
+      firstRowCount: number;
+      overlaps: boolean;
+    }>(`(() => {
+      const boxes = [...document.querySelectorAll(".year-month")].map(el => el.getBoundingClientRect());
+      const monthsFit = boxes.every(b => b.left >= -0.5 && b.right <= window.innerWidth + 0.5);
+      const firstTop = boxes[0]?.top ?? 0;
+      const firstRow = boxes.filter(b => Math.abs(b.top - firstTop) < 5);
+      let overlaps = false;
+      for (let i = 1; i < firstRow.length; i++) {
+        if (firstRow[i].left < firstRow[i - 1].right - 0.5) overlaps = true;
+      }
+      return { monthsFit, firstRowCount: firstRow.length, overlaps };
+    })()`);
+
+    expect(layout.monthsFit, `${size.name} year months fit`).toBe(true);
+    expect(layout.overlaps, `${size.name} year months do not overlap`).toBe(false);
+    if (size.width >= 1280) expect(layout.firstRowCount).toBe(4);
+
+    const btnBox = await dayBtn.boundingBox();
+    expect(btnBox).not.toBeNull();
+    if (size.width < 768) {
+      expect(btnBox!.width, `${size.name} year day button width`).toBeGreaterThanOrEqual(32);
+      expect(btnBox!.height, `${size.name} year day button height`).toBeGreaterThanOrEqual(32);
+    }
+    expect(await dayBtn.evaluate((el) => el.classList.contains("busy"))).toBe(true);
+
+    if (size.hasTouch) await dayBtn.tap();
+    else await dayBtn.click();
+    await p.locator('.day[data-date="2026-06-16"]').waitFor();
+    await p.getByText("Overlapping Event Alpha With Long Title").first().waitFor();
+
+    await p.context().close();
+    page = undefined;
+  }
+});
+
+test("agenda view keeps events, tasks and long titles readable and tappable at every size", async () => {
+  await seedBusyCalendar();
+  for (const size of SCREEN_SIZES) {
+    const p = await openAtSize(size, "view=agenda&date=2026-06-16");
+    await p.locator(".agenda-event").first().waitFor();
+    await expectNoHorizontalPageScroll(p, `${size.name} agenda`);
+
+    const metrics = await p.evaluate<{
+      titleWidths: number[];
+      eventHeights: number[];
+      allInside: boolean;
+    }>(`(() => {
+      const titles = [...document.querySelectorAll(".agenda-title")].map(el => el.getBoundingClientRect());
+      const events = [...document.querySelectorAll(".agenda-event")].map(el => el.getBoundingClientRect());
+      const tasks = [...document.querySelectorAll(".agenda-task")].map(el => el.getBoundingClientRect());
+      const allInside = [...events, ...tasks].every(r => r.left >= -0.5 && r.right <= window.innerWidth + 0.5);
+      return {
+        titleWidths: titles.map(r => r.width),
+        eventHeights: events.map(r => r.height),
+        allInside,
+      };
+    })()`);
+
+    expect(metrics.allInside, `${size.name} agenda items fit`).toBe(true);
+    expect(metrics.titleWidths.length).toBeGreaterThan(0);
+    for (const w of metrics.titleWidths) {
+      expect(w, `${size.name} agenda title width`).toBeGreaterThanOrEqual(140);
+    }
+    for (const h of metrics.eventHeights) {
+      expect(h, `${size.name} agenda event tap height`).toBeGreaterThanOrEqual(40);
+    }
+
+    await p.context().close();
+    page = undefined;
+  }
 });

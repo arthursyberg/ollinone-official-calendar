@@ -1436,6 +1436,21 @@ kbd {
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.week:focus-visible {
+  box-shadow: inset var(--focus);
+  outline: none;
+}
+
+.week-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  width: 100%;
+  background: var(--surface);
 }
 
 .week-head,
@@ -1595,12 +1610,29 @@ kbd {
   border-color: transparent;
 }
 
+.week-head .gutter.zone {
+  position: sticky;
+  left: 0;
+  z-index: 11;
+  background: var(--surface);
+}
+
+.week-head .gutter.zone + .gutter.zone {
+  left: var(--gutter-w, 64px);
+  z-index: 10;
+}
+
+.all-day .all-day-label {
+  position: sticky;
+  left: 0;
+  z-index: 11;
+  background: var(--surface-2);
+}
+
 .week-body {
   position: relative;
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .week-body:focus-visible {
@@ -1615,7 +1647,18 @@ kbd {
 }
 
 .week-grid .gutter {
+  position: sticky;
+  left: 0;
+  z-index: 10;
   background: var(--surface);
+}
+
+.week-grid .gutter.second {
+  z-index: 11;
+}
+
+.week-grid .gutter.second + .gutter {
+  left: var(--gutter-w, 64px);
 }
 
 .hour-label {
@@ -3127,6 +3170,12 @@ dialog[role="alertdialog"] p {
     flex-wrap: wrap;
     row-gap: 8px;
   }
+
+  .year {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 20px;
+    padding: 20px 24px 28px;
+  }
 }
 
 @media (max-width: 1023px) {
@@ -3178,6 +3227,22 @@ dialog[role="alertdialog"] p {
 
   .title-block h1 {
     font-size: 22px;
+  }
+
+  .week {
+    --day-min: 132px;
+  }
+
+  .week-sticky,
+  .week-grid {
+    width: max-content;
+    min-width: 100%;
+  }
+
+  .year {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 18px;
+    padding: 14px 16px 24px;
   }
 }
 
@@ -3244,6 +3309,98 @@ dialog[role="alertdialog"] p {
     width: auto;
     max-width: calc(100vw - 16px);
   }
+
+  .week {
+    --gutter-w: 52px;
+    --day-min: 124px;
+  }
+
+  .gutter.zone {
+    padding: 0 6px 8px 0;
+    font-size: 10px;
+  }
+
+  .hour-label {
+    right: 6px;
+    font-size: 10px;
+  }
+
+  .all-day-label {
+    padding-right: 6px;
+    font-size: 9.5px;
+  }
+
+  .day-head {
+    padding: 8px 8px 6px;
+  }
+
+  .day-head .date {
+    font-size: 20px;
+    min-width: 30px;
+    height: 30px;
+  }
+
+  .month {
+    overflow-y: auto;
+    grid-template-rows: auto !important;
+    grid-auto-rows: minmax(108px, 1fr);
+  }
+
+  .month-date {
+    min-width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+
+  .more {
+    height: 28px;
+  }
+
+  .year .day-button {
+    width: 100%;
+    min-width: 32px;
+    height: 34px;
+    font-size: 13px;
+  }
+
+  .agenda {
+    padding: 12px 12px 24px;
+  }
+
+  .agenda-day {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 0;
+  }
+
+  .agenda-day h2 {
+    position: static;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .agenda-day h2 .big {
+    font-size: 22px;
+  }
+
+  .agenda-event {
+    grid-template-columns: 12px 1fr;
+    grid-template-areas: "dot title" ". time" ". where";
+    column-gap: 10px;
+    row-gap: 2px;
+    min-height: 44px;
+    padding: 10px;
+  }
+
+  .agenda-task {
+    padding: 8px 10px;
+    min-height: 40px;
+  }
+
+  .agenda-task .task-open {
+    white-space: normal;
+  }
 }
 
 @media (max-width: 520px) {
@@ -3296,6 +3453,32 @@ dialog[role="alertdialog"] p {
     width: 32px;
     height: 32px;
   }
+
+  .month-head {
+    padding: 6px 2px;
+    font-size: 10.5px;
+    text-align: center;
+  }
+
+  .month-cell {
+    padding: 3px 2px;
+  }
+
+  .chip {
+    padding: 2px 4px;
+    gap: 3px;
+    font-size: 11px;
+  }
+
+  .chip-time {
+    display: none;
+  }
+
+  .year {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 10px 10px 20px;
+  }
 }
 
 @media (max-height: 420px) {
@@ -3336,5 +3519,11 @@ dialog[role="alertdialog"] p {
     margin: 0 0 6px;
     padding: 4px 10px;
     font-size: 12px;
+  }
+
+  .month {
+    overflow-y: auto;
+    grid-template-rows: auto !important;
+    grid-auto-rows: minmax(108px, 1fr);
   }
 }
