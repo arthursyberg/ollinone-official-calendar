@@ -1030,6 +1030,7 @@ kbd {
   border-radius: var(--r-xl);
   box-shadow: var(--shadow-2);
   overflow: hidden;
+  isolation: isolate;
 }
 
 .offline {
@@ -1376,6 +1377,8 @@ kbd {
 
 .event.dragging,
 .event[data-preview],
+.all-day-event[data-preview],
+.chip[data-preview],
 .event[data-picked-up] {
   box-shadow: inset 3px 0 0 var(--edge), var(--shadow-3);
   opacity: 0.95;
@@ -1508,7 +1511,10 @@ kbd {
   overscroll-behavior: contain;
 }
 
-.week:focus-visible {
+.week:focus-visible,
+.month:focus-visible,
+.year:focus-visible,
+.agenda:focus-visible {
   box-shadow: inset var(--focus);
   outline: none;
 }
@@ -1516,7 +1522,7 @@ kbd {
 .week-sticky {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 40;
   width: 100%;
   background: var(--surface);
 }
@@ -1686,19 +1692,19 @@ kbd {
 .week-head .gutter.zone {
   position: sticky;
   left: 0;
-  z-index: 11;
+  z-index: 36;
   background: var(--surface);
 }
 
 .week-head .gutter.zone + .gutter.zone {
   left: var(--gutter-w, 64px);
-  z-index: 10;
+  z-index: 35;
 }
 
 .all-day .all-day-label {
   position: sticky;
   left: 0;
-  z-index: 11;
+  z-index: 35;
   background: var(--surface-2);
 }
 
@@ -1722,12 +1728,12 @@ kbd {
 .week-grid .gutter {
   position: sticky;
   left: 0;
-  z-index: 10;
+  z-index: 35;
   background: var(--surface);
 }
 
 .week-grid .gutter.second {
-  z-index: 11;
+  z-index: 36;
 }
 
 .week-grid .gutter.second + .gutter {
@@ -2402,6 +2408,11 @@ dialog legend {
 
 .title-input:focus {
   border-bottom-color: var(--accent) !important;
+}
+
+.title-input:focus-visible {
+  border-radius: var(--r-xs) !important;
+  box-shadow: var(--focus) !important;
 }
 
 .field-row {
@@ -3345,6 +3356,44 @@ dialog[role="alertdialog"] p {
   }
 }
 
+@media (max-width: 1023px), (pointer: coarse) {
+  .month-date {
+    min-width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+  }
+
+  .more {
+    height: 28px;
+  }
+
+  .year .day-button {
+    width: 100%;
+    min-width: 32px;
+    height: 34px;
+    font-size: 13px;
+  }
+}
+
+@media (pointer: coarse) {
+  .calendar-actions button.icon,
+  .side-head button.icon,
+  .mini-head button.icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .mini-month .day-button {
+    width: 32px;
+    height: 32px;
+  }
+
+  .day-tasks .task input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+  }
+}
+
 @media (max-width: 767px) {
   .views {
     display: none;
@@ -3527,29 +3576,6 @@ dialog[role="alertdialog"] p {
     height: 30px;
   }
 
-  .month {
-    overflow-y: auto;
-    grid-template-rows: auto !important;
-    grid-auto-rows: minmax(108px, 1fr);
-  }
-
-  .month-date {
-    min-width: 32px;
-    height: 32px;
-    flex-shrink: 0;
-  }
-
-  .more {
-    height: 28px;
-  }
-
-  .year .day-button {
-    width: 100%;
-    min-width: 32px;
-    height: 34px;
-    font-size: 13px;
-  }
-
   .agenda {
     padding: 12px 12px 24px;
   }
@@ -3630,13 +3656,7 @@ dialog[role="alertdialog"] p {
     margin-right: 2px;
   }
 
-  .nav button.icon {
-    width: 30px;
-    height: 30px;
-  }
-
-  .top button.icon,
-  .top-tools button.icon {
+  .top button.icon {
     width: 32px;
     height: 32px;
   }
@@ -3685,14 +3705,12 @@ dialog[role="alertdialog"] p {
   }
 
   .top button.icon,
-  .nav button.icon,
   .view-select,
   .nav .today-button {
     height: 30px;
   }
 
-  .top button.icon,
-  .nav button.icon {
+  .top button.icon {
     width: 30px;
   }
 
@@ -3706,12 +3724,6 @@ dialog[role="alertdialog"] p {
     margin: 0 0 6px;
     padding: 4px 10px;
     font-size: 12px;
-  }
-
-  .month {
-    overflow-y: auto;
-    grid-template-rows: auto !important;
-    grid-auto-rows: minmax(108px, 1fr);
   }
 
   dialog {
@@ -3735,5 +3747,13 @@ dialog[role="alertdialog"] p {
 
   .status-bar {
     bottom: 10px;
+  }
+}
+
+@media (max-width: 640px), (max-height: 420px) {
+  .month {
+    overflow-y: auto;
+    grid-template-rows: auto !important;
+    grid-auto-rows: minmax(108px, 1fr);
   }
 }

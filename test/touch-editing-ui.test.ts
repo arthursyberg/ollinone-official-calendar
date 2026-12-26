@@ -6,7 +6,7 @@ import { createTestDatabase } from "./harness/postgres.ts";
 import { launchChromium, openPage } from "./harness/real-browser.ts";
 import { signIn } from "./harness/sign-in.ts";
 import { startStandInHub, type StandInHub } from "./harness/stand-in-hub.ts";
-import { api, eventCreator } from "./harness/people.ts";
+import { api, eventCreator, ok } from "./harness/people.ts";
 
 // Touch editing in a real browser (`hasTouch: true`):
 // - swiping on an event or empty slot scrolls without moving or creating
@@ -43,7 +43,7 @@ beforeEach(async () => {
   hub.addUser("ana");
   ana = calendar.browser();
   await signIn(calendar, hub, ana, "ana");
-  await ana.json("PATCH", `${calendar.config.appUrl}/api/me`, { timeZone: ZONE });
+  await ok(ana, "PATCH", "/me", { timeZone: ZONE });
   ({ page } = await openPage(chromium, calendar, {
     signedIn: ana,
     timezoneId: ZONE,
@@ -148,6 +148,7 @@ test("a swipe starting on an event or an empty slot scrolls, and changes or crea
   const initialScroll = await scroller.evaluate((el) => el.scrollTop);
 
   // Swipe up starting on the event: should scroll down, not move or open the event.
+  await eventBlock("Review").scrollIntoViewIfNeeded();
   const block = (await eventBlock("Review").boundingBox())!;
   const startOnEvent = { x: block.x + block.width / 2, y: block.y + block.height / 2 };
   await touchStart(startOnEvent.x, startOnEvent.y);
@@ -214,6 +215,32 @@ test("after a long press an event shows it is picked up and can be moved to anot
   expect(await readEvent(id)).toMatchObject({ end: "2026-06-18T12:45:00.000Z" });
   await eventually(() => eventBlock("Review").getAttribute("data-picked-up")).toBeNull();
   expect(await page.getByRole("dialog").count()).toBe(0);
+});
+
+test("after a long press an all-day event shows a preview in the all-day row and moves to another day", async () => {
+  const { id } = await createEvent(ana, { title: "Offsite", allDay: true, start: "2026-06-16", end: "2026-06-17" });
+  await openWeek();
+  const bar = eventBlock("Offsite");
+  await bar.waitFor();
+
+  const barBox = (await bar.boundingBox())!;
+  const from = { x: barBox.x + barBox.width / 2, y: barBox.y + barBox.height / 2 };
+  const to = { x: await centerX("2026-06-18"), y: from.y };
+
+  await touchStart(from.x, from.y);
+  await eventually(() => bar.getAttribute("data-picked-up")).toBe("");
+  await touchMove(to.x, to.y, 12, from);
+
+  const preview = page.locator(".all-day [data-preview]");
+  await preview.waitFor({ state: "visible" });
+  const previewBox = (await preview.boundingBox())!;
+  const targetDayBox = (await day("2026-06-18").boundingBox())!;
+  expect(previewBox.x + previewBox.width / 2).toBeGreaterThanOrEqual(targetDayBox.x);
+  expect(previewBox.x + previewBox.width / 2).toBeLessThanOrEqual(targetDayBox.x + targetDayBox.width);
+
+  await touchEnd();
+  await eventually(async () => (await readEvent(id))?.start).toBe("2026-06-18");
+  expect(await readEvent(id)).toMatchObject({ end: "2026-06-19" });
 });
 
 test("after a long press on its bottom edge an event can be resized", async () => {

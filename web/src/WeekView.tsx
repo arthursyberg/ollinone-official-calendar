@@ -99,8 +99,10 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
   const first = days[0]!;
   const hours = Array.from({ length: 23 }, (_, i) => atMinutes(first, (i + 1) * 60));
   // All-day events and timed ones of a day or more go in the all-day row.
+  const dayKeys = days.map(isoDate);
   const timed = occurrences.filter((o) => !isBanner(o));
-  const bars = allDayBars(occurrences.filter(isBanner), days.map(isoDate));
+  const banners = occurrences.filter(isBanner);
+  const bars = allDayBars(banners, dayKeys);
   const lines = Math.max(1, ...bars.map((b) => b.line + 1));
 
   function minutesAt(e: ReactPointerEvent<HTMLElement>, round: (n: number) => number): number {
@@ -197,10 +199,11 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           // Each bar is a cell of the row, holding the event.
           const place = { gridColumn: `${first + gutters + 1} / ${last + gutters + 2}`, gridRow: line + 1 };
           const color = colorOf(o);
+          const barStyle = preview?.key === occurrenceKey(o) ? { ...color, opacity: 0.3 } : color;
           return (
             <div key={occurrenceKey(o)} role="gridcell" className="all-day-cell" style={place}>
               {o.busyOnly ? (
-                <div data-event role="img" className="all-day-event busy" aria-label={t("event.busyAt", { when })} style={color}>
+                <div data-event role="img" className="all-day-event busy" aria-label={t("event.busyAt", { when })} style={barStyle}>
                   {t("event.busy")}
                 </div>
               ) : (
@@ -214,7 +217,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
                   data-response={o.invitation?.response}
                   data-kind={o.kind}
                   aria-label={[title, when, o.location, kindNote(o), invitationNote(o)].filter(Boolean).join(", ")}
-                  style={color}
+                  style={barStyle}
                   onClick={() => onOpen(o)}
                   onPointerDown={(e) => onEventPointerDown(e, o)}
                 >
@@ -224,6 +227,26 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
             </div>
           );
         })}
+        {preview &&
+          (() => {
+            const origBar = bars.find((b) => occurrenceKey(b.occurrence) === preview.key);
+            const orig = origBar?.occurrence ?? banners.find((o) => occurrenceKey(o) === preview.key);
+            if (!orig) return null;
+            const target = allDayBars([{ ...orig, start: preview.start, end: preview.end }], dayKeys)[0];
+            if (!target) return null;
+            const place = {
+              gridColumn: `${target.first + gutters + 1} / ${target.last + gutters + 2}`,
+              gridRow: (origBar?.line ?? target.line) + 1,
+              pointerEvents: "none" as const,
+            };
+            return (
+              <div className="all-day-cell" aria-hidden="true" style={place}>
+                <div className="all-day-event" data-preview data-picked-up style={colorOf(orig)}>
+                  {orig.title || t("event.noTitle")}
+                </div>
+              </div>
+            );
+          })()}
       </div>
       </div>
       <div className="week-body" role="rowgroup">

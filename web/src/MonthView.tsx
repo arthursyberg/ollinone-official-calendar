@@ -56,6 +56,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
       role="grid"
       aria-label={formatDate(month, { month: "long", year: "numeric" })}
       data-view
+      tabIndex={-1}
       style={{ gridTemplateRows: `auto repeat(${weeks.length}, 1fr)` }}
     >
       <div className="month-row" role="row" style={{ gridTemplateColumns: `repeat(${perWeek}, minmax(0, 1fr))` }}>

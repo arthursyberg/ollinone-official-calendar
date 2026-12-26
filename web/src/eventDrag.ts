@@ -21,6 +21,11 @@ import { addDaysToIso, MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.
  * All-day events and other bars (see `isBanner`) move by whole days only,
  * wherever they are; all-day ones keep their `YYYY-MM-DD` dates.
  *
+ * On touch, a short tap opens the event and moving immediately scrolls
+ * the view; holding for 400 ms (within 8 px) picks the event up
+ * (`pickedUp` holds its `occurrenceKey` so the view keeps the origin
+ * element mounted while rendering `preview` at the target).
+ *
  * The keyboard does the same: an editable event element carries
  * `data-occurrence-key` (`occurrenceKey`), and with it focused the arrow keys move it (Up/Down
  * 15 minutes in a time column, a week elsewhere; Left/Right a day) and
@@ -76,6 +81,13 @@ export function useEventDrag({ onCommit, editable }: Options) {
   /** The event moved with the keyboard, which keeps focus wherever it is drawn. */
   const focused = useRef<string | null>(null);
 
+  function clearTimer() {
+    if (gesture.current?.timer) {
+      clearTimeout(gesture.current.timer);
+      gesture.current.timer = null;
+    }
+  }
+
   /** Commits new times; their preview stays until the caller has saved and reloaded, unless a newer one replaced it. */
   const save = useCallback((occurrence: Occurrence, next: DragPreview) => {
     latestPreview.current = next;
@@ -100,7 +112,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
       e.preventDefault();
       e.stopPropagation();
     }
-    if (gesture.current?.timer) clearTimeout(gesture.current.timer);
+    clearTimer();
     const pointerId = e.pointerId;
     const captureTarget = (e.currentTarget as HTMLElement).closest<HTMLElement>("[data-view]");
     const timer = touch
@@ -150,7 +162,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
       if (!g || e.pointerId !== g.pointerId) return;
       if (g.touch && !g.dragging) {
         if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > TOUCH_CANCEL_PX) {
-          if (g.timer) clearTimeout(g.timer);
+          clearTimer();
           gesture.current = null;
         }
         return;
@@ -164,7 +176,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
     function onUp(e: PointerEvent) {
       const g = gesture.current;
       if (g && e.pointerId !== g.pointerId) return;
-      if (g?.timer) clearTimeout(g.timer);
+      clearTimer();
       gesture.current = null;
       setPickedUp(null);
       if (!g?.dragging) return;
@@ -221,7 +233,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
     }
 
     function onCancel() {
-      if (gesture.current?.timer) clearTimeout(gesture.current.timer);
+      clearTimer();
       gesture.current = null;
       setPickedUp(null);
       setPreview(null);
@@ -243,7 +255,7 @@ export function useEventDrag({ onCommit, editable }: Options) {
     window.addEventListener("click", onClick, true);
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      if (gesture.current?.timer) clearTimeout(gesture.current.timer);
+      clearTimer();
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);

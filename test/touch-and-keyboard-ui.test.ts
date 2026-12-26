@@ -231,10 +231,9 @@ async function expectFocusVisible(p: Page) {
                 style.boxShadow !== "none" &&
                 style.boxShadow !== "rgb(0, 0, 0) 0px 0px 0px 0px" &&
                 style.boxShadow.includes("4px");
-              const isTitleInput = el.classList.contains("title-input");
               const rect = host.getBoundingClientRect();
               return {
-                ok: (hasOutline || hasFocusRing || isTitleInput) && rect.width > 0 && rect.height > 0,
+                ok: (hasOutline || hasFocusRing) && rect.width > 0 && rect.height > 0,
                 tag: el.tagName,
                 type: el.getAttribute("type") || "",
                 cls: String(el.className),
@@ -415,4 +414,17 @@ test("keyboard alone at 1280px: sign in, add event, invite + answer, edit one of
   await tabTo(page, firstResult);
   await page.keyboard.press("Enter");
   await page.getByRole("dialog", { name: "Edit event" }).waitFor({ state: "visible" });
+
+  // Deleting an event in Month view returns focus to the view root when the opener disappears.
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Edit event" }).waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Month", exact: true }).click();
+  await page.locator(".month[data-view]").waitFor();
+  await page.getByRole("main").getByRole("button", { name: /^Dentist,/ }).focus();
+  await page.keyboard.press("Enter");
+  const editDentistInMonth = page.getByRole("dialog", { name: "Edit event" });
+  await editDentistInMonth.waitFor({ state: "visible" });
+  await editDentistInMonth.getByRole("button", { name: "Delete" }).click();
+  await editDentistInMonth.waitFor({ state: "detached" });
+  await eventually(() => page!.evaluate<boolean>('Boolean(document.activeElement?.matches("[data-view]"))')).toBe(true);
 });

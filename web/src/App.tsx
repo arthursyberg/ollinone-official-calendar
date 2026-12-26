@@ -81,9 +81,10 @@ function knownGuests(guests: QuickAddDraft["guests"]): string[] {
 }
 
 /**
- * The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of
- * today, in the User's zone, without them). The date stays `YYYY-MM-DD`
- * so a change of zone keeps the same day.
+ * The view and date shown, from `?view=…&date=YYYY-MM-DD` (defaulting to
+ * `"day"` on narrow viewports under 768 px and `"week"` otherwise, and
+ * today in the User's zone). The date stays `YYYY-MM-DD` so a change of
+ * zone keeps the same day.
  */
 function placeFromUrl(): { view: ViewKind; date: string } {
   const params = new URLSearchParams(window.location.search);
@@ -293,8 +294,11 @@ export function App({ boot }: { boot: Boot }) {
       await api.deleteEvent(dialog.event.id);
       record(undoable.deleted(dialog.event));
     }
-    setDialog(null);
-    await reload();
+    try {
+      await reload();
+    } finally {
+      setDialog(null);
+    }
   }
 
   /** Creates a quick add draft and shows the day it lands on. */
@@ -450,6 +454,12 @@ export function App({ boot }: { boot: Boot }) {
     setSidebarOpen(false);
   }
 
+  /** Runs a sidebar action, closing the drawer on narrow viewports without returning focus to the menu button. */
+  function fromSidebar<T>(action: () => T): T {
+    if (sidebarOpen) closeSidebar(false);
+    return action();
+  }
+
   useEffect(() => {
     if (sidebarOpen && !wasSidebarOpenRef.current) {
       closeSidebarButtonRef.current?.focus();
@@ -496,10 +506,7 @@ export function App({ boot }: { boot: Boot }) {
         <button
           type="button"
           className="primary create-button"
-          onClick={() => {
-            if (sidebarOpen) closeSidebar(false);
-            createFromKeyboard();
-          }}
+          onClick={() => fromSidebar(createFromKeyboard)}
           disabled={!settings}
         >
           <Icon name="plus" size={18} />
@@ -507,50 +514,29 @@ export function App({ boot }: { boot: Boot }) {
           <kbd aria-hidden>C</kbd>
         </button>
         <QuickAdd
-          onAdd={(draft) => {
-            if (sidebarOpen) closeSidebar(false);
-            return quickAdd(draft);
-          }}
-          onMore={(draft) => {
-            if (sidebarOpen) closeSidebar(false);
-            quickAddMore(draft);
-          }}
+          onAdd={(draft) => fromSidebar(() => quickAdd(draft))}
+          onMore={(draft) => fromSidebar(() => quickAddMore(draft))}
         />
         {settings && (
           <MiniMonth
             date={date}
             weekStart={settings.weekStart}
             today={now}
-            onPick={(d) => {
-              if (sidebarOpen) closeSidebar(false);
-              goTo(d);
-            }}
+            onPick={(d) => fromSidebar(() => goTo(d))}
           />
         )}
         <CalendarList
           calendars={calendarList}
           onToggle={toggleCalendar}
           onMove={moveCalendar}
-          onSettings={(calendar) => {
-            if (sidebarOpen) closeSidebar(false);
-            setCalendarDialog({ kind: "edit", calendar });
-          }}
-          onNew={() => {
-            if (sidebarOpen) closeSidebar(false);
-            setCalendarDialog({ kind: "new" });
-          }}
+          onSettings={(calendar) => fromSidebar(() => setCalendarDialog({ kind: "edit", calendar }))}
+          onNew={() => fromSidebar(() => setCalendarDialog({ kind: "new" }))}
         />
         <TaskList
           tasks={allTasks}
           onToggle={toggleTask}
-          onOpen={(task) => {
-            if (sidebarOpen) closeSidebar(false);
-            openTask(task);
-          }}
-          onNew={() => {
-            if (sidebarOpen) closeSidebar(false);
-            setTaskDialog({ kind: "new", dueDate: null });
-          }}
+          onOpen={(task) => fromSidebar(() => openTask(task))}
+          onNew={() => fromSidebar(() => setTaskDialog({ kind: "new", dueDate: null }))}
         />
         <div className="side-foot">
           <span className="who">
@@ -562,10 +548,7 @@ export function App({ boot }: { boot: Boot }) {
             className="icon"
             aria-label={t("nav.shortcuts")}
             title={t("nav.shortcuts")}
-            onClick={() => {
-              if (sidebarOpen) closeSidebar(false);
-              setShortcutsOpen(true);
-            }}
+            onClick={() => fromSidebar(() => setShortcutsOpen(true))}
           >
             <Icon name="keyboard" />
           </button>

@@ -189,6 +189,20 @@ for (const size of SCREEN_SIZES) {
       expect(await menu.getAttribute("aria-expanded")).toBe("true");
     }
 
+    if (size.hasTouch) {
+      for (const selector of [".side-head button.icon", ".mini-head button.icon", ".mini-month .day-button", ".calendar-actions button.icon"]) {
+        const box = await p.locator(`aside#sidebar ${selector}`).first().boundingBox();
+        expect(box, `${size.name} ${selector} box`).not.toBeNull();
+        expect(box!.width, `${size.name} ${selector} width`).toBeGreaterThanOrEqual(32);
+        expect(box!.height, `${size.name} ${selector} height`).toBeGreaterThanOrEqual(32);
+      }
+    } else if (size.width >= 1280) {
+      const actionBox = await p.locator("aside#sidebar .calendar-actions button.icon").first().boundingBox();
+      expect(actionBox).not.toBeNull();
+      expect(actionBox!.width).toBe(24);
+      expect(actionBox!.height).toBe(24);
+    }
+
     for (const box of await visibleControlBoxes(p, "aside#sidebar")) {
       expect(box.left, `${size.name} sidebar "${box.label}" left`).toBeGreaterThanOrEqual(-0.5);
       expect(box.right, `${size.name} sidebar "${box.label}" right`).toBeLessThanOrEqual(size.width + 0.5);
@@ -343,6 +357,38 @@ test("week and custom views scroll inside their frame with sticky headers and ho
         for (const left of sticky.gutterLefts) {
           expect(left, `${size.name} ${view} sticky gutter`).toBeGreaterThanOrEqual(sticky.weekLeft - 1);
         }
+
+        // Scroll a focused event behind the sticky header and verify the sticky header stays on top.
+        const focusedEvent = p.locator('.day[data-date="2026-06-16"] [data-event]').first();
+        await focusedEvent.focus();
+        const stickyCheck = await p.evaluate<{ stickyZ: number; eventZ: number; overlapsSticky: boolean; hitSticky: boolean }>(`(() => {
+          const week = document.querySelector(".week");
+          const ev = document.querySelector('.day[data-date="2026-06-16"] [data-event]');
+          const sticky = document.querySelector(".week-sticky");
+          week.scrollLeft = 0;
+          week.scrollTop = ev.offsetTop;
+          const sr = sticky.getBoundingClientRect();
+          const er = ev.getBoundingClientRect();
+          const overlapsSticky = er.top < sr.bottom;
+          const el = overlapsSticky ? document.elementFromPoint(er.left + er.width / 2, sr.bottom - 4) : null;
+          return {
+            stickyZ: Number(getComputedStyle(sticky).zIndex),
+            eventZ: Number(getComputedStyle(ev).zIndex),
+            overlapsSticky,
+            hitSticky: Boolean(el?.closest(".week-sticky")),
+          };
+        })()`);
+        expect(stickyCheck.stickyZ, `${size.name} ${view} sticky z-index`).toBeGreaterThan(stickyCheck.eventZ);
+        if (stickyCheck.overlapsSticky) {
+          expect(stickyCheck.hitSticky, `${size.name} ${view} sticky header above focused event`).toBe(true);
+        }
+
+        if (size.hasTouch) {
+          const taskBox = await p.locator('.day-tasks .task input[type="checkbox"]').first().boundingBox();
+          expect(taskBox, `${size.name} ${view} day-task checkbox box`).not.toBeNull();
+          expect(taskBox!.width, `${size.name} ${view} day-task checkbox width`).toBeGreaterThanOrEqual(18);
+          expect(taskBox!.height, `${size.name} ${view} day-task checkbox height`).toBeGreaterThanOrEqual(18);
+        }
       }
     } else {
       const dims = await p.evaluate<{ scrollWidth: number; clientWidth: number }>(
@@ -374,9 +420,14 @@ test("month view shows day activity at every size and opens a day in one tap", a
     const dateBtn = cell.locator(".month-date");
     const dateBox = await dateBtn.boundingBox();
     expect(dateBox).not.toBeNull();
-    if (size.width < 768) {
+    if (size.width < 1024 || size.hasTouch) {
       expect(dateBox!.height, `${size.name} month-date tap height`).toBeGreaterThanOrEqual(32);
       expect(dateBox!.width, `${size.name} month-date tap width`).toBeGreaterThanOrEqual(32);
+      if (size.height >= 768) {
+        const moreBox = await cell.locator(".more").boundingBox();
+        expect(moreBox).not.toBeNull();
+        expect(moreBox!.height, `${size.name} month .more tap height`).toBeGreaterThanOrEqual(28);
+      }
     }
 
     // One tap/click on the date opens Day view showing the day's events and tasks.
@@ -421,9 +472,12 @@ test("year view lays out months cleanly at every size and opens a busy day in on
 
     const btnBox = await dayBtn.boundingBox();
     expect(btnBox).not.toBeNull();
-    if (size.width < 768) {
+    if (size.width < 1024 || size.hasTouch) {
       expect(btnBox!.width, `${size.name} year day button width`).toBeGreaterThanOrEqual(32);
-      expect(btnBox!.height, `${size.name} year day button height`).toBeGreaterThanOrEqual(32);
+      expect(btnBox!.height, `${size.name} year day button height`).toBeGreaterThanOrEqual(34);
+    } else {
+      expect(btnBox!.width, `${size.name} year day button desktop width`).toBe(28);
+      expect(btnBox!.height, `${size.name} year day button desktop height`).toBe(28);
     }
     expect(await dayBtn.evaluate((el) => el.classList.contains("busy"))).toBe(true);
 
@@ -501,6 +555,8 @@ async function seedDialogsData() {
     start: "2026-06-16T16:00:00+02:00",
     end: "2026-06-16T17:00:00+02:00",
   });
+  const shared = await ok(ben, "POST", "/calendars", { name: "Family", description: "Household shared plans" });
+  await ok(ben, "POST", `/calendars/${shared.id}/shares`, { username: "ana", role: "viewer" });
   await ok(ben, "POST", "/events", {
     title: "Planning",
     start: "2026-06-16T14:00:00+02:00",
@@ -641,6 +697,24 @@ for (const size of SCREEN_SIZES) {
     await confirm.waitFor({ state: "detached" });
     await p.keyboard.press("Escape");
     await calDialog.waitFor({ state: "detached" });
+
+    // 6b. SharedCalendarDialog + Leave alertdialog (in sidebar)
+    await openSidebarIfClosed(p);
+    await p.getByRole("button", { name: "Settings for Family" }).click();
+    const sharedCalDialog = p.getByRole("dialog", { name: "Calendar settings" });
+    await sharedCalDialog.waitFor();
+    await expectInsideWindow(p, sharedCalDialog, size, `${size.name} SharedCalendarDialog`);
+    if (size.width >= 1280) {
+      await expect.poll(async () => (await sharedCalDialog.boundingBox())!.width).toBeCloseTo(480, 0);
+    }
+    await sharedCalDialog.getByRole("button", { name: "Leave" }).click();
+    const leaveConfirm = p.getByRole("alertdialog");
+    await leaveConfirm.waitFor();
+    await expectInsideWindow(p, leaveConfirm, size, `${size.name} SharedCalendarDialog leave alertdialog`);
+    await p.keyboard.press("Escape");
+    await leaveConfirm.waitFor({ state: "detached" });
+    await p.keyboard.press("Escape");
+    await sharedCalDialog.waitFor({ state: "detached" });
 
     // 7. TaskDialog (in sidebar)
     await openSidebarIfClosed(p);
