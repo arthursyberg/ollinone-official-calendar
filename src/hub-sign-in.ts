@@ -22,8 +22,6 @@ export interface HubSignIn {
   renew(refreshToken: string): Promise<RenewResult>;
   /** Asks the Hub to drop a refresh token Calendar no longer uses. Throws if the Hub can't be reached. */
   revoke(refreshToken: string): Promise<void>;
-  /** Introspects a Bearer access token against the Hub's introspection endpoint. */
-  introspect(token: string): Promise<IntrospectResult>;
 }
 
 export interface PendingSignIn {
@@ -46,11 +44,6 @@ export type RenewResult =
   /** The Hub said `invalid_grant`: the session is over (Restricted, deleted, signed out). */
   | { outcome: "refused" }
   /** Any other error or no answer: try again later, the session stands. */
-  | { outcome: "unavailable" };
-
-export type IntrospectResult =
-  | { outcome: "active"; sub: string; username: string; clientId: string | undefined }
-  | { outcome: "inactive" }
   | { outcome: "unavailable" };
 
 export class SignInFailed extends Error {}
@@ -178,20 +171,6 @@ export function createHubSignIn(config: Config, clock: Clock): HubSignIn {
       const as = await hub();
       const res = await oauth.revocationRequest(as, client(), clientAuth, refreshToken, options);
       await oauth.processRevocationResponse(res);
-    },
-
-    async introspect(token) {
-      try {
-        const as = await hub();
-        const res = await oauth.introspectionRequest(as, client(), clientAuth, token, options);
-        const result = await oauth.processIntrospectionResponse(as, client(), res);
-        if (!result.active || !result.sub) return { outcome: "inactive" };
-        const username = String(result.preferred_username ?? result.username ?? result.sub);
-        return { outcome: "active", sub: result.sub, username, clientId: result.client_id };
-      } catch (error) {
-        if (error instanceof oauth.ResponseBodyError) return { outcome: "inactive" };
-        return { outcome: "unavailable" };
-      }
     },
   };
 }
