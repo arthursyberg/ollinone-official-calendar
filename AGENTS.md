@@ -1,6 +1,6 @@
 # Calendar (OllinOne App)
 
-TypeScript App for OllinOne Hubs: a warm, shared calendar for one household, on a computer (no phone layout). Node 24, Hono, Drizzle on PostgreSQL. Nothing reaches outside the household: no email, no push notifications or reminders, no public booking or RSVP pages; everyone it knows is a User of the Hub. The contract it must keep is OllinOne's `docs/app-package.md`.
+TypeScript App for OllinOne Hubs: a warm, shared calendar for one household, working in a browser on any screen. Node 24, Hono, Drizzle on PostgreSQL. Nothing reaches outside the household: no email, no push notifications or reminders, no public booking or RSVP pages; everyone it knows is a User of the Hub. The contract it must keep is OllinOne's `docs/app-package.md`.
 
 ## Commands
 
@@ -63,7 +63,7 @@ Package, release and tests:
 
 - Every calendar or event route decides access through `access`/`eventAccess`/`levelOf`; anything that returns occurrences or events to someone other than the owner goes through `eventAccess` (busy blocks: `busyOnly: true`, blank details).
 - Any new way of changing or deleting an event must, inside its write transaction, run `declineForAbsences` for out of office, and pass `{ occurrence, scope }` for a repeating event from the browser.
-- Household only: don't add email, push, public pages or guests outside the Hub. Calendar is for a computer: no phone layout.
+- Household only: don't add email, push, public pages or guests outside the Hub. Any screen: one responsive web app that works from 320 px to 3840 px, with touch alone or mouse and keyboard.
 - Anything added to events must decide what a "following" split and a duplicate copy (`src/series.ts` header). New event columns count as busy-block changes in live updates unless added to the trigger's detail columns (`src/live.ts` header).
 - Anything a User owns cascades from `users`; anything others keep that credits them is `ON DELETE SET NULL` and shows as "deleted user". User erasure passes shared calendars on.
 

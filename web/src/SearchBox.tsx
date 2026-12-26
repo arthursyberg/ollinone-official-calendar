@@ -20,8 +20,11 @@ type Found = { query: string; results: Occurrence[] } | { query: string; error: 
 export function SearchBox({ calendars, onPick }: Props) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<Found | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const latest = useRef(0);
   const root = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   async function search() {
     const q = query.trim();
@@ -35,23 +38,50 @@ export function SearchBox({ calendars, onPick }: Props) {
     }
   }
 
-  function close() {
+  function close(restoreFocus = false) {
     latest.current++;
     setFound(null);
+    if (mobileOpen) {
+      setMobileOpen(false);
+      if (restoreFocus) requestAnimationFrame(() => toggleRef.current?.focus());
+    }
   }
 
-  // A click elsewhere closes the results.
+  // A click elsewhere closes the results (and mobile search bar).
   useEffect(() => {
-    if (!found) return;
+    if (!found && !mobileOpen) return;
     function onPointerDown(e: PointerEvent) {
-      if (!root.current?.contains(e.target as Node)) close();
+      if (!root.current?.contains(e.target as Node)) close(false);
     }
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [found]);
+  }, [found, mobileOpen]);
 
   return (
-    <div className="search" ref={root} onKeyDown={(e) => e.key === "Escape" && found && (e.preventDefault(), close())}>
+    <div
+      className={mobileOpen ? "search open" : "search"}
+      ref={root}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && (found || mobileOpen)) {
+          e.preventDefault();
+          close(true);
+        }
+      }}
+    >
+      <button
+        ref={toggleRef}
+        type="button"
+        className="icon search-toggle"
+        aria-label={t("search.label")}
+        title={t("search.label")}
+        aria-expanded={mobileOpen}
+        onClick={() => {
+          setMobileOpen(true);
+          requestAnimationFrame(() => inputRef.current?.focus());
+        }}
+      >
+        <Icon name="search" />
+      </button>
       <form
         role="search"
         onSubmit={(e) => {
@@ -61,8 +91,25 @@ export function SearchBox({ calendars, onPick }: Props) {
       >
         <div className="search-field">
           <Icon name="search" size={16} />
-          <input type="search" aria-label={t("search.label")} placeholder={t("search.placeholder")} value={query} maxLength={200} onChange={(e) => setQuery(e.target.value)} />
+          <input
+            ref={inputRef}
+            type="search"
+            aria-label={t("search.label")}
+            placeholder={t("search.placeholder")}
+            value={query}
+            maxLength={200}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </div>
+        <button
+          type="button"
+          className="icon search-close"
+          aria-label={t("dialog.close")}
+          title={t("dialog.close")}
+          onClick={() => close(true)}
+        >
+          <Icon name="close" />
+        </button>
       </form>
       {found && (
         <section className="search-results" role="region" aria-label={t("search.results")}>

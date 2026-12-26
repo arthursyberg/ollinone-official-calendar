@@ -14,7 +14,8 @@ const STYLE = `
 @media (prefers-color-scheme: dark) { :root { --bg: #0d1015; --card: #151a21; --ink: #e8ecf2; --ink-2: #aab3c1; --line: #313a47; --accent: #8d9dff; --on-accent: #0b0f2a; } }
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--ink); font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-main { width: min(440px, 100%); padding: 34px 32px 28px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px rgb(16 24 40 / 6%); }
+main { width: min(440px, 100%); padding: 34px 32px 28px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 1px 2px rgb(16 24 40 / 6%); overflow-wrap: break-word; }
+@media (max-width: 480px) { body { padding: 16px; } main { padding: 24px 20px; } }
 .mark { position: relative; width: 34px; height: 36px; margin-bottom: 20px; border-radius: 5px; background: linear-gradient(var(--accent) 0 11px, var(--ink) 11px); }
 .mark svg { display: none; }
 .mark::before, .mark::after { content: ""; position: absolute; top: -3px; width: 3px; height: 8px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--card); }
