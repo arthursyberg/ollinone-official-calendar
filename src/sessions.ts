@@ -30,8 +30,6 @@ export interface Sessions {
   signedIn(cookie: string | undefined, tokens: HubTokens, locale?: string | null): Promise<string>;
   /** The User behind a session cookie, renewing with the Hub if needed. */
   currentUser(cookie: string | undefined): Promise<CurrentUser>;
-  /** Creates or updates a User from a verified Hub identity (e.g. Bearer token introspection). */
-  resolveUser(sub: string, username: string, locale?: string | null): Promise<User>;
   /**
    * Erases the User (User Deletion), in one transaction: their People record,
    * every session, settings, tasks, and their unshared calendars with all
@@ -63,8 +61,8 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
     username: string,
     locale: string | null,
     now: Date,
-  ): Promise<User> {
-    const [row] = await executor
+  ): Promise<void> {
+    await executor
       .insert(users)
       .values({ sub, username, timeZone: defaultTimeZone, locale, createdAt: now })
       .onConflictDoUpdate({
@@ -76,9 +74,7 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
           timeZone: sql`coalesce(${users.timeZone}, ${defaultTimeZone})`,
           locale: sql`coalesce(${locale}, ${users.locale})`,
         },
-      })
-      .returning({ sub: users.sub, username: users.username, timeZone: users.timeZone });
-    return { sub: row!.sub, username: row!.username, timeZone: row!.timeZone ?? defaultTimeZone };
+      });
   }
 
   return {
@@ -156,10 +152,6 @@ export function createSessions(db: NodePgDatabase, clock: Clock, hub: HubSignIn,
           .where(eq(sessions.id, id));
         return { status: "signed-in", user };
       });
-    },
-
-    async resolveUser(sub, username, locale = null) {
-      return upsertUser(db, sub, username, locale, clock.now());
     },
 
     async eraseUser(sub) {

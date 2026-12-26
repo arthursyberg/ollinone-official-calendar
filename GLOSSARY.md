@@ -1,19 +1,11 @@
 # Calendar
 
-A warm, shared household calendar for OllinOne Hubs, spanning the desktop web app and the mobile **Sister App**.
+A warm, shared household calendar for OllinOne Hubs, used in a web browser.
 
 ## Language
 
-**Sister App**:
-The native mobile client for **Calendar** targeting iOS and Android, connected to a household's OllinOne Hub via **Pairing**.
-_Avoid_: Companion app, mobile web, wrapper
-
-**Pairing**:
-Connecting a **Sister App** to a household's OllinOne Hub by scanning the Hub's `ollinone://pair` QR code (or entering the Hub address) and signing in through the system browser sheet.
-_Avoid_: Mobile login, device registration, linking
-
 **Cover**:
-The deep cobalt (`#141A45` light / `#10153A` dark) structural surface used for the pairing screen and the calendar drawer/sidebar, carrying light-on-cobalt ink and **Marker** highlights.
+The deep cobalt (`#141A45` light / `#10153A` dark) structural surface used for the calendar sidebar, carrying light-on-cobalt ink and **Marker** highlights.
 _Avoid_: Dark sidebar, navy panel, theme header
 
 **Studio Paper**:

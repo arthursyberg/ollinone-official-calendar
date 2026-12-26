@@ -85,8 +85,6 @@ export interface StandInHub {
   authorizeRequests: URLSearchParams[];
   /** What Apps sent to the token endpoint (form fields plus `client_auth`), oldest first. */
   tokenRequests: Record<string, string>[];
-  /** What Apps sent to the introspection endpoint (form fields plus `client_auth`), oldest first. */
-  introspectRequests: Record<string, string>[];
   /** What browsers sent to end-session, oldest first. */
   endSessionRequests: URLSearchParams[];
   /** How many times the discovery document was fetched. */
@@ -94,10 +92,6 @@ export interface StandInHub {
 
   /** Signs and POSTs a Notice to an App, the way the Hub delivers one. */
   sendNotice(app: NoticeTarget, notice?: Partial<Notice>, options?: SendNoticeOptions): Promise<Response>;
-  /** Issues a Sister App access/refresh token pair for `sub` (defaults to `phone:${manifest.id}`). */
-  issuePhoneToken(sub: string, options?: { clientId?: string }): { accessToken: string; refreshToken: string };
-  /** Revokes an access or refresh token (and any access tokens tied to it). */
-  revokeToken(token: string): void;
   stop(): Promise<void>;
 }
 
@@ -164,8 +158,6 @@ interface RefreshToken {
 interface AccessToken {
   sub: string;
   clientId: string;
-  /** The App allowed to introspect this token; defaults to `clientId`. */
-  appId?: string;
   expiresAt: number;
   refreshToken: string | undefined;
 }
@@ -212,7 +204,6 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     discoveryDown: false,
     authorizeRequests: [],
     tokenRequests: [],
-    introspectRequests: [],
     endSessionRequests: [],
     discoveryRequests: 0,
 
@@ -270,28 +261,6 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (signature !== null) headers["ollinone-signature"] = signature;
       return fetch(`${app.url}${manifest.notices.endpoint}`, { method: "POST", headers, body: sent });
-    },
-
-    issuePhoneToken(sub, options = {}) {
-      const clientId = options.clientId ?? `phone:${manifest.id}`;
-      const refreshToken = token();
-      refreshTokens.set(refreshToken, { sub, clientId, scope: ["openid", "profile", "offline_access"] });
-      const accessToken = token();
-      accessTokens.set(accessToken, {
-        sub,
-        clientId,
-        appId: manifest.id,
-        expiresAt: now() + ACCESS_TOKEN_MS,
-        refreshToken,
-      });
-      return { accessToken, refreshToken };
-    },
-
-    revokeToken(tok) {
-      accessTokens.delete(tok);
-      if (refreshTokens.delete(tok)) {
-        for (const [id, t] of accessTokens) if (t.refreshToken === tok) accessTokens.delete(id);
-      }
     },
 
     async stop() {
@@ -406,36 +375,6 @@ export async function startStandInHub(options: { clock?: TestClock } = {}): Prom
     }
 
     return c.json({ error: "unsupported_grant_type" }, 400);
-  });
-
-  internalFace.post("/oidc/oauth/introspect", async (c) => {
-    const form = Object.fromEntries(new URLSearchParams(await c.req.text()));
-    const auth = clientAuth(c.req.header("authorization"), form);
-    hub.introspectRequests.push({ ...form, client_auth: auth.method });
-    const app = auth.clientId ? apps.get(auth.clientId) : undefined;
-    if (auth.method !== "client_secret_basic" || !app || app.clientSecret !== auth.secret) {
-      return c.json({ error: "invalid_client" }, 401);
-    }
-
-    const access = accessTokens.get(form.token ?? "");
-    const user = access ? users.get(access.sub) : undefined;
-    if (
-      !access ||
-      (access.appId ?? access.clientId) !== app.clientId ||
-      access.expiresAt <= now() ||
-      !user ||
-      user.restricted
-    ) {
-      return c.json({ active: false });
-    }
-    return c.json({
-      active: true,
-      sub: access.sub,
-      client_id: access.clientId,
-      preferred_username: user.username,
-      name: user.username,
-      exp: Math.floor(access.expiresAt / 1000),
-    });
   });
 
   internalFace.post("/oidc/revoke", async (c) => {
