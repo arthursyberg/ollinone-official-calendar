@@ -29,7 +29,7 @@ export function AgendaView({ start, end, now, occurrences, calendars, onOpen, ta
   }
 
   return (
-    <div className="agenda" data-view>
+    <div className="agenda" data-view tabIndex={-1}>
       {days.length === 0 && <p className="empty">{t("agenda.empty")}</p>}
       {days.map(({ day, events, tasks }) => (
         <section

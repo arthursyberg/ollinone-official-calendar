@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AgendaView } from "./AgendaView.tsx";
 import {
   api,
@@ -81,14 +81,16 @@ function knownGuests(guests: QuickAddDraft["guests"]): string[] {
 }
 
 /**
- * The view and date shown, from `?view=…&date=YYYY-MM-DD` (the week of
- * today, in the User's zone, without them). The date stays `YYYY-MM-DD`
- * so a change of zone keeps the same day.
+ * The view and date shown, from `?view=…&date=YYYY-MM-DD` (defaulting to
+ * `"day"` on narrow viewports under 768 px and `"week"` otherwise, and
+ * today in the User's zone). The date stays `YYYY-MM-DD` so a change of
+ * zone keeps the same day.
  */
 function placeFromUrl(): { view: ViewKind; date: string } {
   const params = new URLSearchParams(window.location.search);
   const date = params.get("date");
-  return { view: parseView(params.get("view")), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
+  const fallback: ViewKind = window.matchMedia("(max-width: 767px)").matches ? "day" : "week";
+  return { view: parseView(params.get("view"), fallback), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
 }
 
 export function App({ boot }: { boot: Boot }) {
@@ -106,6 +108,13 @@ export function App({ boot }: { boot: Boot }) {
   const [settings, setSettings] = useState<ViewSettings | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeSidebarButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreSidebarFocusRef = useRef(false);
+  const wasSidebarOpenRef = useRef(false);
+  const dialogOpenerRef = useRef<HTMLElement | null>(null);
+  const wasDialogOpenRef = useRef(false);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   useEffect(() => applyTheme(theme), [theme]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
@@ -285,8 +294,11 @@ export function App({ boot }: { boot: Boot }) {
       await api.deleteEvent(dialog.event.id);
       record(undoable.deleted(dialog.event));
     }
-    setDialog(null);
-    await reload();
+    try {
+      await reload();
+    } finally {
+      setDialog(null);
+    }
   }
 
   /** Creates a quick add draft and shows the day it lands on. */
@@ -411,14 +423,67 @@ export function App({ boot }: { boot: Boot }) {
     if (canEditOccurrence(occurrence, calendars)) drag.onEventPointerDown(e, occurrence);
   };
   const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
+  const visibleOccurrences = drag.pickedUp ? shown : withPreview(shown, drag.preview);
   const period = settings ? periodName(view, settings) : "";
 
   const nextLabel = t("nav.next", { period });
   const previousLabel = t("nav.previous", { period });
+  const anyDialogOpen = Boolean(dialog || calendarDialog || taskDialog || details || settingsOpen || shortcutsOpen || scopeQuestion);
+  if (!wasDialogOpenRef.current && anyDialogOpen) {
+    const active = document.activeElement;
+    dialogOpenerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+
+  useEffect(() => {
+    if (!anyDialogOpen && wasDialogOpenRef.current) {
+      const opener = dialogOpenerRef.current;
+      dialogOpenerRef.current = null;
+      if (opener?.isConnected && opener.getClientRects().length > 0) opener.focus();
+      else document.querySelector<HTMLElement>("[data-view]")?.focus();
+    }
+    wasDialogOpenRef.current = anyDialogOpen;
+  }, [anyDialogOpen]);
+
+  function openSidebar() {
+    restoreSidebarFocusRef.current = false;
+    setSidebarOpen(true);
+  }
+
+  function closeSidebar(restoreFocus = true) {
+    restoreSidebarFocusRef.current = restoreFocus;
+    setSidebarOpen(false);
+  }
+
+  /** Runs a sidebar action, closing the drawer on narrow viewports without returning focus to the menu button. */
+  function fromSidebar<T>(action: () => T): T {
+    if (sidebarOpen) closeSidebar(false);
+    return action();
+  }
+
+  useEffect(() => {
+    if (sidebarOpen && !wasSidebarOpenRef.current) {
+      closeSidebarButtonRef.current?.focus();
+    } else if (!sidebarOpen && wasSidebarOpenRef.current && restoreSidebarFocusRef.current) {
+      menuButtonRef.current?.focus();
+    }
+    wasSidebarOpenRef.current = sidebarOpen;
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    if (!sidebarOpen || anyDialogOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSidebar(true);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen, anyDialogOpen]);
 
   return (
     <div className="app" data-live={live}>
-      <aside id="sidebar" className="sidebar">
+      <aside id="sidebar" className={sidebarOpen ? "sidebar open" : "sidebar"}>
         <div className="brand">
           <span className="brand-mark" aria-hidden>
             <Icon name="home" size={20} />
@@ -427,34 +492,83 @@ export function App({ boot }: { boot: Boot }) {
             <span className="brand-name">{t("app.title")}</span>
             <span className="brand-greeting">{greeting(now, boot.user.username)}</span>
           </span>
+          <button
+            ref={closeSidebarButtonRef}
+            type="button"
+            className="icon sidebar-close"
+            aria-label={t("nav.closeMenu")}
+            title={t("nav.closeMenu")}
+            onClick={() => closeSidebar(true)}
+          >
+            <Icon name="close" />
+          </button>
         </div>
-        <button type="button" className="primary create-button" onClick={createFromKeyboard} disabled={!settings}>
+        <button
+          type="button"
+          className="primary create-button"
+          onClick={() => fromSidebar(createFromKeyboard)}
+          disabled={!settings}
+        >
           <Icon name="plus" size={18} />
           {t("nav.create")}
           <kbd aria-hidden>C</kbd>
         </button>
-        <QuickAdd onAdd={quickAdd} onMore={quickAddMore} />
-        {settings && <MiniMonth date={date} weekStart={settings.weekStart} today={now} onPick={(d) => goTo(d)} />}
+        <QuickAdd
+          onAdd={(draft) => fromSidebar(() => quickAdd(draft))}
+          onMore={(draft) => fromSidebar(() => quickAddMore(draft))}
+        />
+        {settings && (
+          <MiniMonth
+            date={date}
+            weekStart={settings.weekStart}
+            today={now}
+            onPick={(d) => fromSidebar(() => goTo(d))}
+          />
+        )}
         <CalendarList
           calendars={calendarList}
           onToggle={toggleCalendar}
           onMove={moveCalendar}
-          onSettings={(calendar) => setCalendarDialog({ kind: "edit", calendar })}
-          onNew={() => setCalendarDialog({ kind: "new" })}
+          onSettings={(calendar) => fromSidebar(() => setCalendarDialog({ kind: "edit", calendar }))}
+          onNew={() => fromSidebar(() => setCalendarDialog({ kind: "new" }))}
         />
-        <TaskList tasks={allTasks} onToggle={toggleTask} onOpen={openTask} onNew={() => setTaskDialog({ kind: "new", dueDate: null })} />
+        <TaskList
+          tasks={allTasks}
+          onToggle={toggleTask}
+          onOpen={(task) => fromSidebar(() => openTask(task))}
+          onNew={() => fromSidebar(() => setTaskDialog({ kind: "new", dueDate: null }))}
+        />
         <div className="side-foot">
           <span className="who">
             <Avatar name={boot.user.username} />
             <span className="username">{boot.user.username}</span>
           </span>
-          <button type="button" className="icon" aria-label={t("nav.shortcuts")} title={t("nav.shortcuts")} onClick={() => setShortcutsOpen(true)}>
+          <button
+            type="button"
+            className="icon"
+            aria-label={t("nav.shortcuts")}
+            title={t("nav.shortcuts")}
+            onClick={() => fromSidebar(() => setShortcutsOpen(true))}
+          >
             <Icon name="keyboard" />
           </button>
         </div>
       </aside>
+      {sidebarOpen && <div className="sidebar-backdrop" aria-hidden="true" onClick={() => closeSidebar(true)} />}
       <div className="main">
         <header className="top">
+          <button
+            ref={menuButtonRef}
+            type="button"
+            className="icon menu-button"
+            aria-label={t("nav.menu")}
+            title={t("nav.menu")}
+            aria-expanded={sidebarOpen}
+            aria-controls="sidebar"
+            onClick={openSidebar}
+          >
+            <Icon name="menu" />
+          </button>
           <div className="nav">
             <button type="button" className="today-button" onClick={() => goTo(new Date())}>
               {t("nav.today")}
@@ -470,15 +584,39 @@ export function App({ boot }: { boot: Boot }) {
             <h1>{range ? viewTitle(view, date, range) : ""}</h1>
           </div>
           {settings && (
-            <div className="views" role="group" aria-label={t("nav.views")}>
-              {VIEWS.map((v) => (
-                <button key={v} type="button" aria-pressed={v === view} title={t("nav.viewKey", { key: VIEW_KEY_OF[v].toUpperCase() })} onClick={() => goTo(date, v)}>
-                  {viewName(v, settings)}
-                </button>
-              ))}
-            </div>
+            <>
+              <div className="views" role="group" aria-label={t("nav.views")}>
+                {VIEWS.map((v) => (
+                  <button key={v} type="button" aria-pressed={v === view} title={t("nav.viewKey", { key: VIEW_KEY_OF[v].toUpperCase() })} onClick={() => goTo(date, v)}>
+                    {viewName(v, settings)}
+                  </button>
+                ))}
+              </div>
+              <select
+                className="view-select"
+                aria-label={t("nav.views")}
+                value={view}
+                onChange={(e) => goTo(date, e.target.value as ViewKind)}
+              >
+                {VIEWS.map((v) => (
+                  <option key={v} value={v}>
+                    {viewName(v, settings)}
+                  </option>
+                ))}
+              </select>
+            </>
           )}
           <div className="top-tools">
+            <button
+              type="button"
+              className="icon mobile-create-button"
+              aria-label={t("nav.create")}
+              title={t("nav.create")}
+              disabled={!settings}
+              onClick={createFromKeyboard}
+            >
+              <Icon name="plus" />
+            </button>
             <SearchBox calendars={calendars} onPick={showFound} />
             <button type="button" className="icon" aria-label={t("nav.settings")} title={t("nav.settings")} onClick={() => setSettingsOpen(true)} disabled={!settings}>
               <Icon name="settings" />
@@ -500,12 +638,14 @@ export function App({ boot }: { boot: Boot }) {
               settings={settings}
               timeZone={timeZone}
               now={now}
-              occurrences={withPreview(shown, drag.preview)}
+              occurrences={visibleOccurrences}
               calendars={calendars}
               onCreate={create}
               onOpen={open}
               taskProps={taskProps}
               onEventPointerDown={startDrag}
+              pickedUp={drag.pickedUp}
+              preview={drag.pickedUp ? drag.preview : null}
             />
           )}
           {settings && range && view === "month" && (
@@ -514,13 +654,15 @@ export function App({ boot }: { boot: Boot }) {
               month={date}
               settings={settings}
               now={now}
-              occurrences={withPreview(shown, drag.preview)}
+              occurrences={visibleOccurrences}
               calendars={calendars}
               onOpenDay={openDay}
               onOpen={open}
               onCreate={create}
               taskProps={taskProps}
               onEventPointerDown={startDrag}
+              pickedUp={drag.pickedUp}
+              preview={drag.pickedUp ? drag.preview : null}
             />
           )}
           {settings && view === "year" && (

@@ -27,7 +27,7 @@ export function YearView({ year, settings, now, occurrences, onOpenDay }: Props)
   }, [occurrences]);
 
   return (
-    <div className="year" data-view aria-label={formatYear(dateOn(year, 0, 1))} role="region">
+    <div className="year" data-view tabIndex={-1} aria-label={formatYear(dateOn(year, 0, 1))} role="region">
       {Array.from({ length: 12 }, (_, m) => {
         const month = dateOn(year, m, 1);
         return (
