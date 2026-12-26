@@ -435,13 +435,21 @@ export function App({ boot }: { boot: Boot }) {
   }
 
   useEffect(() => {
-    if (!anyDialogOpen && wasDialogOpenRef.current) {
+    const wasOpen = wasDialogOpenRef.current;
+    wasDialogOpenRef.current = anyDialogOpen;
+    if (!anyDialogOpen && wasOpen) {
       const opener = dialogOpenerRef.current;
       dialogOpenerRef.current = null;
-      if (opener?.isConnected && opener.getClientRects().length > 0) opener.focus();
-      else document.querySelector<HTMLElement>("[data-view]")?.focus();
+      const restore = () => {
+        if (opener?.isConnected && opener.getClientRects().length > 0) opener.focus();
+        else document.querySelector<HTMLElement>("[data-view]")?.focus();
+      };
+      restore();
+      const raf = requestAnimationFrame(() => {
+        if (document.activeElement === document.body) restore();
+      });
+      return () => cancelAnimationFrame(raf);
     }
-    wasDialogOpenRef.current = anyDialogOpen;
   }, [anyDialogOpen]);
 
   function openSidebar() {
