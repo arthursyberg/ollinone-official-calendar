@@ -28,15 +28,18 @@ export function CalendarList({ calendars, onToggle, onMove, onSettings, onNew }:
     const i = calendars.indexOf(cal);
     return (
       <li key={cal.id} className="calendar-row" style={{ "--c": cal.color } as CSSProperties}>
-        <label className="calendar-toggle" title={cal.description || undefined}>
+        <label className="calendar-toggle">
           <input type="checkbox" aria-label={cal.name} checked={!cal.hidden} onChange={(e) => onToggle(cal, e.target.checked)} />
-          <span className="calendar-name">{cal.name}</span>
-          {cal.role !== "owner" && (
-            <span className="calendar-owner" title={t("calendars.sharedBy", { name: personName(cal.owner) })}>
-              <Avatar name={personName(cal.owner)} size="small" />
-              <span className="visually-hidden">{personName(cal.owner)}</span>
-            </span>
-          )}
+          <span className="calendar-label">
+            <span className="calendar-name">{cal.name}</span>
+            {cal.description && <span className="calendar-description">{cal.description}</span>}
+            {cal.role !== "owner" && (
+              <span className="calendar-owner">
+                <Avatar name={personName(cal.owner)} size="small" />
+                <span>{t("calendars.sharedBy", { name: personName(cal.owner) })}</span>
+              </span>
+            )}
+          </span>
         </label>
         <span className="calendar-actions">
           <button type="button" className="icon small" aria-label={t("calendars.moveUp", { name: cal.name })} disabled={i === 0} onClick={() => onMove(cal, -1)}>

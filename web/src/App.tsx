@@ -112,6 +112,8 @@ export function App({ boot }: { boot: Boot }) {
   const closeSidebarButtonRef = useRef<HTMLButtonElement>(null);
   const restoreSidebarFocusRef = useRef(false);
   const wasSidebarOpenRef = useRef(false);
+  const dialogOpenerRef = useRef<HTMLElement | null>(null);
+  const wasDialogOpenRef = useRef(false);
   const [theme, setTheme] = useState<Theme>(savedTheme);
   useEffect(() => applyTheme(theme), [theme]);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
@@ -423,6 +425,20 @@ export function App({ boot }: { boot: Boot }) {
   const nextLabel = t("nav.next", { period });
   const previousLabel = t("nav.previous", { period });
   const anyDialogOpen = Boolean(dialog || calendarDialog || taskDialog || details || settingsOpen || shortcutsOpen || scopeQuestion);
+  if (!wasDialogOpenRef.current && anyDialogOpen) {
+    const active = document.activeElement;
+    dialogOpenerRef.current = active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+
+  useEffect(() => {
+    if (!anyDialogOpen && wasDialogOpenRef.current) {
+      const opener = dialogOpenerRef.current;
+      dialogOpenerRef.current = null;
+      if (opener?.isConnected && opener.getClientRects().length > 0) opener.focus();
+      else document.querySelector<HTMLElement>("[data-view]")?.focus();
+    }
+    wasDialogOpenRef.current = anyDialogOpen;
+  }, [anyDialogOpen]);
 
   function openSidebar() {
     restoreSidebarFocusRef.current = false;
