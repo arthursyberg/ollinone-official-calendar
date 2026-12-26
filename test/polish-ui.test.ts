@@ -184,8 +184,10 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   }
 
   // Search results, and none found.
-  const search = p.getByRole("searchbox");
+  const searchToggle = p.getByRole("button", { name: named("Search events") });
   for (const query of ["Review", "nothing-matches"]) {
+    if (await searchToggle.isVisible()) await searchToggle.click();
+    const search = p.getByRole("searchbox");
     await search.fill(query);
     await search.press("Enter");
     const results = p.getByRole("region", { name: named("Search results") });
@@ -195,10 +197,30 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
     await search.press("Escape");
     await results.waitFor({ state: "detached" });
   }
-  await search.fill("");
-  await search.blur();
+  const search = p.getByRole("searchbox");
+  if (await search.isVisible()) {
+    await search.fill("");
+    await search.blur();
+  }
+
+  async function ensureSidebar() {
+    const sidebar = p.locator("aside#sidebar");
+    if (!(await sidebar.isVisible())) {
+      await p.getByRole("button", { name: named("Menu") }).click();
+      await expect.poll(() => sidebar.isVisible()).toBe(true);
+    }
+  }
+
+  async function closeSidebarIfMobile() {
+    const closeBtn = p.getByRole("button", { name: named("Close menu") });
+    if (await closeBtn.isVisible()) {
+      await closeBtn.click();
+      await expect.poll(() => p.locator("aside#sidebar").isVisible()).toBe(false);
+    }
+  }
 
   // The quick add preview.
+  await ensureSidebar();
   const quick = p.getByRole("textbox", { name: named("Quick add") });
   await quick.fill("Lunch Fri 1pm weekly");
   const preview = p.getByRole("region", { name: named("Quick add preview") });
@@ -206,7 +228,8 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
   await check("quick add preview");
   await quick.press("Escape");
   await preview.waitFor({ state: "detached" });
-  await quick.blur();
+  if (await quick.isVisible()) await quick.blur();
+  await closeSidebarIfMobile();
 
   await dialog("New event", () => p.keyboard.press("c"), async (d) => {
     // Out of office and focus time show fields of their own.
@@ -240,9 +263,18 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
     await check("propose a new time form");
   });
   await dialog("Settings", () => p.getByRole("button", { name: named("Settings") }).click());
-  await dialog("Keyboard shortcuts", () => p.getByRole("button", { name: named("Keyboard shortcuts") }).click());
-  await dialog("New calendar", () => p.getByRole("button", { name: named("New calendar") }).click());
-  await dialog("Calendar settings", () => p.getByRole("button", { name: named("Settings for Work") }).click(), async (d) => {
+  await dialog("Keyboard shortcuts", async () => {
+    await ensureSidebar();
+    await p.getByRole("button", { name: named("Keyboard shortcuts") }).click();
+  });
+  await dialog("New calendar", async () => {
+    await ensureSidebar();
+    await p.getByRole("button", { name: named("New calendar") }).click();
+  });
+  await dialog("Calendar settings", async () => {
+    await ensureSidebar();
+    await p.getByRole("button", { name: named("Settings for Work") }).click();
+  }, async (d) => {
     await d.getByRole("button", { name: named("Delete") }).click();
     const confirm = p.getByRole("alertdialog");
     await confirm.waitFor();
@@ -250,7 +282,10 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
     await p.keyboard.press("Escape");
     await confirm.waitFor({ state: "detached" });
   });
-  await dialog("Calendar settings", () => p.getByRole("button", { name: named("Settings for Ben's") }).click(), async (d) => {
+  await dialog("Calendar settings", async () => {
+    await ensureSidebar();
+    await p.getByRole("button", { name: named("Settings for Ben's") }).click();
+  }, async (d) => {
     await d.getByRole("button", { name: named("Leave") }).click();
     const confirm = p.getByRole("alertdialog");
     await confirm.waitFor();
@@ -258,8 +293,15 @@ async function everywhere(p: Page, check: (where: string) => Promise<void>) {
     await p.keyboard.press("Escape");
     await confirm.waitFor({ state: "detached" });
   });
-  await dialog("New to-do", () => p.getByRole("button", { name: named("Add a to-do") }).click());
-  await dialog("Edit to-do", () => p.getByRole("complementary").getByRole("button", { name: /^Call bank/ }).click());
+  await dialog("New to-do", async () => {
+    await ensureSidebar();
+    await p.getByRole("button", { name: named("Add a to-do") }).click();
+  });
+  await dialog("Edit to-do", async () => {
+    await ensureSidebar();
+    await p.getByRole("complementary").getByRole("button", { name: /^Call bank/ }).click();
+  });
+  await closeSidebarIfMobile();
   // The status bar, after moving an event with the keyboard.
   await event("Review").focus();
   await p.keyboard.press("ArrowDown");
@@ -287,6 +329,16 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(found).toEqual([]);
   }, WALK_TIMEOUT_MS);
 }
+
+test("every view and dialog passes automated accessibility checks at 320px", async () => {
+  await seed();
+  const p = await newPage({ context: { viewport: { width: 320, height: 568 }, hasTouch: true } });
+  const found: string[] = [];
+  await everywhere(p, async (where) => {
+    for (const v of await axeViolations(p)) found.push(`${where}: ${v}`);
+  });
+  expect(found).toEqual([]);
+}, WALK_TIMEOUT_MS);
 
 test("every string on every view and dialog comes from the catalog", async () => {
   await seed();
