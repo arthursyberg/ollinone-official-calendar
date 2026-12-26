@@ -417,6 +417,7 @@ export function App({ boot }: { boot: Boot }) {
     if (canEditOccurrence(occurrence, calendars)) drag.onEventPointerDown(e, occurrence);
   };
   const create = (start: Date, end: Date) => setDialog({ kind: "new", start, end });
+  const visibleOccurrences = drag.pickedUp ? shown : withPreview(shown, drag.preview);
   const period = settings ? periodName(view, settings) : "";
 
   const nextLabel = t("nav.next", { period });
@@ -638,12 +639,14 @@ export function App({ boot }: { boot: Boot }) {
               settings={settings}
               timeZone={timeZone}
               now={now}
-              occurrences={withPreview(shown, drag.preview)}
+              occurrences={visibleOccurrences}
               calendars={calendars}
               onCreate={create}
               onOpen={open}
               taskProps={taskProps}
               onEventPointerDown={startDrag}
+              pickedUp={drag.pickedUp}
+              preview={drag.pickedUp ? drag.preview : null}
             />
           )}
           {settings && range && view === "month" && (
@@ -652,13 +655,15 @@ export function App({ boot }: { boot: Boot }) {
               month={date}
               settings={settings}
               now={now}
-              occurrences={withPreview(shown, drag.preview)}
+              occurrences={visibleOccurrences}
               calendars={calendars}
               onOpenDay={openDay}
               onOpen={open}
               onCreate={create}
               taskProps={taskProps}
               onEventPointerDown={startDrag}
+              pickedUp={drag.pickedUp}
+              preview={drag.pickedUp ? drag.preview : null}
             />
           )}
           {settings && view === "year" && (

@@ -3,6 +3,7 @@ import { canEditOccurrence, invitationNote, kindNote, occurrenceKey, type Calend
 import { byStart, occursOn } from "./all-day.ts";
 import { atMinutes, dayOfWeek, formatDate, formatDay, formatTime, isoDate, monthOf, weekdayName } from "./dates.ts";
 import { t } from "./i18n.ts";
+import type { DragPreview } from "./eventDrag.ts";
 import { DayTasks, type TaskProps } from "./TaskItem.tsx";
 import { hhmmMinutes } from "./WeekView.tsx";
 
@@ -25,6 +26,10 @@ interface Props {
   taskProps?: TaskProps;
   /** Starts dragging an event to another day (see eventDrag.ts). */
   onEventPointerDown(e: ReactPointerEvent<HTMLElement>, occurrence: Occurrence): void;
+  /** The `occurrenceKey` of an event picked up by touch long press. */
+  pickedUp?: string | null;
+  /** Preview times while a touch-dragged event is held, so its origin button stays mounted. */
+  preview?: DragPreview | null;
 }
 
 /**
@@ -33,7 +38,7 @@ interface Props {
  * at the start of the working day. Drag an event to another day to move it
  * there, keeping its times.
  */
-export function MonthView({ days, month, settings, now, occurrences, calendars, onOpenDay, onOpen, onCreate, taskProps, onEventPointerDown }: Props) {
+export function MonthView({ days, month, settings, now, occurrences, calendars, onOpenDay, onOpen, onCreate, taskProps, onEventPointerDown, pickedUp, preview }: Props) {
   const perWeek = settings.showWeekends ? 7 : 5;
   const weeks: Date[][] = [];
   for (let i = 0; i < days.length; i += perWeek) weeks.push(days.slice(i, i + perWeek));
@@ -94,6 +99,7 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                       className={banner ? "chip all-day-chip" : "chip"}
                       style={{ "--c": calendars.get(o.calendarId)?.color ?? "#c4553b" } as CSSProperties}
                       data-occurrence-key={editable ? occurrenceKey(o) : undefined}
+                      data-picked-up={pickedUp === occurrenceKey(o) ? "" : undefined}
                       aria-describedby={editable ? "event-keys-help" : undefined}
                       data-response={o.invitation?.response}
                       data-kind={o.kind}
@@ -113,6 +119,23 @@ export function MonthView({ days, month, settings, now, occurrences, calendars, 
                     {t("month.more", { count: events.length - shown.length })}
                   </button>
                 )}
+                {preview &&
+                  (() => {
+                    const orig = sorted.find((o) => occurrenceKey(o) === preview.key);
+                    if (!orig || !occursOn({ ...orig, start: preview.start, end: preview.end }, day)) return null;
+                    return (
+                      <div
+                        className="chip"
+                        data-preview
+                        data-picked-up
+                        aria-hidden="true"
+                        style={{ "--c": calendars.get(orig.calendarId)?.color ?? "#c4553b" } as CSSProperties}
+                      >
+                        <span className="swatch" aria-hidden />
+                        <span className="chip-title">{orig.title || t("event.noTitle")}</span>
+                      </div>
+                    );
+                  })()}
               </div>
             );
           })}

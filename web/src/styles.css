@@ -1272,7 +1272,6 @@ kbd {
   line-height: 1.25;
   white-space: normal;
   cursor: pointer;
-  touch-action: none;
   transition:
     background 0.12s,
     box-shadow 0.12s;
@@ -1347,9 +1346,19 @@ kbd {
 }
 
 .event.dragging,
-.event[data-preview] {
+.event[data-preview],
+.event[data-picked-up] {
   box-shadow: inset 3px 0 0 var(--edge), var(--shadow-3);
   opacity: 0.95;
+  z-index: 30 !important;
+}
+
+.event[data-picked-up],
+.all-day-event[data-picked-up],
+.chip[data-picked-up] {
+  touch-action: none;
+  box-shadow: inset 3px 0 0 var(--edge), 0 0 0 2px var(--edge), var(--shadow-3);
+  transform: scale(1.015);
   z-index: 30 !important;
 }
 
@@ -1378,6 +1387,16 @@ kbd {
 
 .event:hover .resize-handle::after {
   opacity: 0.5;
+}
+
+@media (pointer: coarse) {
+  .event:not(.short) .resize-handle {
+    height: 14px;
+  }
+
+  .resize-handle::after {
+    opacity: 0.5;
+  }
 }
 
 /* Invitations: unanswered is an outline, maybe is striped, declined fades. */
@@ -1611,7 +1630,6 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  touch-action: none;
 }
 
 .all-day-event:hover:not(:disabled) {
@@ -1869,7 +1887,6 @@ kbd {
   font-size: 12.5px;
   font-weight: 550;
   text-align: left;
-  touch-action: none;
 }
 
 .chip:hover:not(:disabled) {

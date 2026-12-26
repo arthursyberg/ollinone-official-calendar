@@ -30,6 +30,8 @@ import { addDaysToIso, MINUTES_PER_DAY, parseIsoDate, shiftWall } from "./dates.
 
 export const SNAP_MINUTES = 15;
 const THRESHOLD_PX = 4;
+const LONG_PRESS_MS = 400;
+const TOUCH_CANCEL_PX = 8;
 
 /** New times, as occurrences carry them: instants, or dates for all-day events. */
 export interface DragPreview {
@@ -47,6 +49,10 @@ interface Gesture {
   x: number;
   y: number;
   dragging: boolean;
+  touch: boolean;
+  pointerId: number;
+  captureTarget: HTMLElement | null;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
 interface Options {
@@ -58,6 +64,7 @@ interface Options {
 
 export function useEventDrag({ onCommit, editable }: Options) {
   const [preview, setPreview] = useState<DragPreview | null>(null);
+  const [pickedUp, setPickedUp] = useState<string | null>(null);
   const latestPreview = useRef<DragPreview | null>(null);
   latestPreview.current = preview;
   const gesture = useRef<Gesture | null>(null);
@@ -87,16 +94,41 @@ export function useEventDrag({ onCommit, editable }: Options) {
     if (e.button !== 0) return;
     const cell = dayAt(e.clientX, e.clientY);
     if (!cell) return;
-    e.preventDefault();
-    e.stopPropagation();
+    const touch = e.pointerType === "touch";
+    const mode = (e.target as HTMLElement).closest("[data-resize]") ? "resize" : "move";
+    if (!touch) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    if (gesture.current?.timer) clearTimeout(gesture.current.timer);
+    const pointerId = e.pointerId;
+    const captureTarget = (e.currentTarget as HTMLElement).closest<HTMLElement>("[data-view]");
+    const timer = touch
+      ? setTimeout(() => {
+          const g = gesture.current;
+          if (!g || g.pointerId !== pointerId) return;
+          g.dragging = true;
+          g.timer = null;
+          try {
+            g.captureTarget?.setPointerCapture(pointerId);
+          } catch {
+            // Pointer already ended.
+          }
+          setPickedUp(occurrenceKey(occurrence));
+        }, LONG_PRESS_MS)
+      : null;
     gesture.current = {
       occurrence,
-      mode: (e.target as HTMLElement).closest("[data-resize]") ? "resize" : "move",
+      mode,
       originDate: cell.date,
       originMinutes: cell.minutes,
       x: e.clientX,
       y: e.clientY,
       dragging: false,
+      touch,
+      pointerId,
+      captureTarget,
+      timer,
     };
   }, []);
 
@@ -115,7 +147,14 @@ export function useEventDrag({ onCommit, editable }: Options) {
 
     function onMove(e: PointerEvent) {
       const g = gesture.current;
-      if (!g) return;
+      if (!g || e.pointerId !== g.pointerId) return;
+      if (g.touch && !g.dragging) {
+        if (Math.hypot(e.clientX - g.x, e.clientY - g.y) > TOUCH_CANCEL_PX) {
+          if (g.timer) clearTimeout(g.timer);
+          gesture.current = null;
+        }
+        return;
+      }
       if (!g.dragging && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= THRESHOLD_PX) return;
       g.dragging = true;
       const next = newTimes(g, e.clientX, e.clientY);
@@ -124,7 +163,10 @@ export function useEventDrag({ onCommit, editable }: Options) {
 
     function onUp(e: PointerEvent) {
       const g = gesture.current;
+      if (g && e.pointerId !== g.pointerId) return;
+      if (g?.timer) clearTimeout(g.timer);
       gesture.current = null;
+      setPickedUp(null);
       if (!g?.dragging) return;
       // The click that follows a drag isn't a click on the event. If none
       // comes (the event moved away from under the pointer), the next
@@ -136,6 +178,14 @@ export function useEventDrag({ onCommit, editable }: Options) {
         return;
       }
       save(g.occurrence, next);
+    }
+
+    function onTouchMove(e: TouchEvent) {
+      if (gesture.current?.touch && gesture.current.dragging) e.preventDefault();
+    }
+
+    function onContextMenu(e: MouseEvent) {
+      if (gesture.current?.touch) e.preventDefault();
     }
 
     function onAnyPointerDown() {
@@ -171,7 +221,9 @@ export function useEventDrag({ onCommit, editable }: Options) {
     }
 
     function onCancel() {
+      if (gesture.current?.timer) clearTimeout(gesture.current.timer);
       gesture.current = null;
+      setPickedUp(null);
       setPreview(null);
     }
 
@@ -186,21 +238,26 @@ export function useEventDrag({ onCommit, editable }: Options) {
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
     window.addEventListener("pointerdown", onAnyPointerDown, true);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("click", onClick, true);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      if (gesture.current?.timer) clearTimeout(gesture.current.timer);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("pointerdown", onAnyPointerDown, true);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("click", onClick, true);
     };
   }, []);
 
 
 
-  return { preview, onEventPointerDown };
+  return { preview, pickedUp, onEventPointerDown };
 }
 
 /** The occurrences with the one being dragged at its preview times. */
