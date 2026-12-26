@@ -13,6 +13,8 @@ export const en = {
   "nav.previous": "Previous {period}",
   "nav.next": "Next {period}",
   "nav.views": "View",
+  "nav.menu": "Menu",
+  "nav.closeMenu": "Close menu",
   "nav.timeZone": "Time zone",
   "nav.settings": "Settings",
   "nav.shortcuts": "Keyboard shortcuts",
