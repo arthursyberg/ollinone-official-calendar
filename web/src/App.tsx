@@ -88,7 +88,8 @@ function knownGuests(guests: QuickAddDraft["guests"]): string[] {
 function placeFromUrl(): { view: ViewKind; date: string } {
   const params = new URLSearchParams(window.location.search);
   const date = params.get("date");
-  return { view: parseView(params.get("view")), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
+  const fallback: ViewKind = window.matchMedia("(max-width: 767px)").matches ? "day" : "week";
+  return { view: parseView(params.get("view"), fallback), date: date && parseIsoDate(date) ? date : isoDate(new Date()) };
 }
 
 export function App({ boot }: { boot: Boot }) {

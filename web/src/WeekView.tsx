@@ -77,7 +77,7 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
 
   const second = settings.secondTimeZone;
   const gutters = second ? 2 : 1;
-  const columns = { gridTemplateColumns: `repeat(${gutters}, 64px) repeat(${days.length}, minmax(0, 1fr))` };
+  const columns = { gridTemplateColumns: `repeat(${gutters}, var(--gutter-w, 64px)) repeat(${days.length}, minmax(var(--day-min, 0px), 1fr))` };
   const today = isoDate(now);
   const colorOf = (o: Occurrence) => ({ "--c": calendars.get(o.calendarId)?.color ?? FALLBACK_COLOR }) as CSSProperties;
   const first = days[0]!;
@@ -118,8 +118,9 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
   }
 
   return (
-    <div className="week" role="grid" aria-label={label} data-view>
-      <div className="week-head" role="row" style={columns}>
+    <div className="week" ref={scroller} role="grid" aria-label={label} data-view tabIndex={0}>
+      <div className="week-sticky">
+        <div className="week-head" role="row" style={columns}>
         {second && <div className="gutter zone">{zoneAbbreviation(first, second)}</div>}
         <div className="gutter zone">{second && zoneAbbreviation(first, timeZone)}</div>
         {days.map((day) => (
@@ -181,7 +182,8 @@ export function WeekView({ days, label, settings, timeZone, now, occurrences, ca
           );
         })}
       </div>
-      <div className="week-body" ref={scroller} role="rowgroup" tabIndex={0}>
+      </div>
+      <div className="week-body" role="rowgroup">
         <div className="week-grid" role="row" style={{ ...columns, height: 24 * HOUR_PX, "--hour": `${HOUR_PX}px` } as CSSProperties}>
           {second && (
             <div className="gutter second" role="rowheader" aria-label={second}>
