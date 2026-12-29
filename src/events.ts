@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { declineAwayGuests, declineInvitationsWhileAway, EVENT_KINDS, type EventKind } from "./away.ts";
 import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
@@ -76,6 +76,8 @@ export interface Events {
   remove(user: User, id: string, target?: OccurrenceTarget): Promise<"deleted" | "not-found" | "forbidden">;
   /** What the User may see in the range; events they may only see as busy come as busy blocks (see `busyBlock`). */
   occurrences(user: User, range: OccurrenceRange): Promise<Occurrence[]>;
+  /** All events the User may read or edit (never busy-only events or unshared calendars). */
+  list(user: User): Promise<Event[]>;
 }
 
 export const SHOW_AS = ["busy", "free"] as const;
@@ -612,6 +614,33 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         if (level === "edit" || level === "read") return [o];
         return level === "busy" && o.showAs === "busy" ? [busyBlock(o)] : [];
       });
+    },
+
+    async list(user) {
+      const roles = await calendars.roles(user);
+      const invitations = await invitationsOf(db, user.sub);
+      if (roles.size === 0 && invitations.size === 0) return [];
+      const visibleTo = [
+        ...(roles.size > 0 ? [inArray(events.calendarId, [...roles.keys()])] : []),
+        ...(invitations.size > 0 ? [inArray(events.id, [...invitations.keys()])] : []),
+      ];
+      const rows = await db
+        .select()
+        .from(events)
+        .where(or(...visibleTo))
+        .orderBy(asc(events.startsAt), asc(events.id));
+      const exceptions = await exceptionsOf(rows.filter((r) => r.rrule).map((r) => r.id));
+      const out: Event[] = [];
+      for (const row of rows) {
+        const role = roles.get(row.calendarId) ?? null;
+        const guest = invitations.get(row.id) ?? null;
+        const level = levelOf(role, guest, row.visibility as Event["visibility"]);
+        if (!level || level === "busy") continue;
+        const master = toMaster(row);
+        const event = master.rrule ? { ...master, exceptions: exceptions.get(row.id) ?? [] } : master;
+        out.push(await present(user, event, row, level, guest));
+      }
+      return out;
     },
   };
   return self;
