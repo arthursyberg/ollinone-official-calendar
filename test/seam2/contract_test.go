@@ -287,5 +287,6 @@ func TestRestoringCalendarErasesDeletedUsersAgain(t *testing.T) {
 	restoreCalendar(t, admin, backupID)
 	waitForDeletionConfirmed(t, admin, deletion.ID)
 
+	signInToCalendar(t, admin)
 	wantEventHiddenFromAdmin(t, admin, eventID, title)
 }
