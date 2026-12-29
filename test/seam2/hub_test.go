@@ -25,7 +25,19 @@ const calendarURL = "https://calendar." + harness.Domain
 // App Package, with its first Admin "ana" signed in.
 func calendarHub(t *testing.T, opts ...harness.Option) (*harness.Hub, *harness.Client) {
 	t.Helper()
-	opts = append([]harness.Option{harness.WithCommunitySource(calendarSource(t))}, opts...)
+	return startCalendarHub(t, harness.WithCommunitySource(calendarSource(t)), opts...)
+}
+
+// officialCalendarHub starts a real Hub whose Official Source offers
+// Calendar's App Package, with its first Admin "ana" signed in.
+func officialCalendarHub(t *testing.T, opts ...harness.Option) (*harness.Hub, *harness.Client) {
+	t.Helper()
+	return startCalendarHub(t, harness.WithOfficialSource(calendarSource(t)), opts...)
+}
+
+func startCalendarHub(t *testing.T, source harness.Option, opts ...harness.Option) (*harness.Hub, *harness.Client) {
+	t.Helper()
+	opts = append([]harness.Option{source}, opts...)
 	hub := harness.Start(t, opts...)
 	// Registered after the harness's own cleanup, so it runs first, while
 	// Calendar's container is still there; the harness logs only the Hub's
@@ -65,6 +77,65 @@ func installCalendar(t *testing.T, admin *harness.Client) *harness.Response {
 func uninstallCalendar(t *testing.T, admin *harness.Client) *harness.Response {
 	t.Helper()
 	return admin.WithTimeout(2*time.Minute).Do(http.MethodDelete, "/api/v1/apps/"+calendarID, nil)
+}
+
+func takeBackup(t *testing.T, admin *harness.Client) string {
+	t.Helper()
+	r := admin.WithTimeout(5*time.Minute).Post("/api/v1/backups", nil)
+	wantStatus(t, "taking a backup", r, http.StatusCreated)
+	var out struct {
+		Backup struct {
+			ID string `json:"id"`
+		} `json:"backup"`
+	}
+	r.JSON(t, &out)
+	if out.Backup.ID == "" {
+		t.Fatalf("backup response had no id: %s", r.Body)
+	}
+	return out.Backup.ID
+}
+
+func restoreCalendar(t *testing.T, admin *harness.Client, backupID string) {
+	t.Helper()
+	r := admin.WithTimeout(5*time.Minute).Post("/api/v1/backups/"+backupID+"/restore", map[string]string{"app": calendarID})
+	wantStatus(t, "restoring Calendar from backup", r, http.StatusNoContent)
+}
+
+func waitForDeletionConfirmed(t *testing.T, admin *harness.Client, deletionID string) {
+	t.Helper()
+	eventually(t, 2*time.Minute, "Calendar confirming User Deletion", func() string {
+		r := admin.Get("/api/v1/user-deletions")
+		wantStatus(t, "listing User Deletions", r, http.StatusOK)
+		var list struct {
+			Deletions []struct {
+				ID       string `json:"id"`
+				Complete bool   `json:"complete"`
+				Apps     []struct {
+					ID          string     `json:"id"`
+					Attempts    int        `json:"attempts"`
+					LastError   string     `json:"lastError"`
+					ConfirmedAt *time.Time `json:"confirmedAt"`
+				} `json:"apps"`
+			} `json:"deletions"`
+		}
+		r.JSON(t, &list)
+		for _, d := range list.Deletions {
+			if d.ID != deletionID {
+				continue
+			}
+			for _, a := range d.Apps {
+				if a.ID != calendarID {
+					continue
+				}
+				if a.ConfirmedAt != nil && d.Complete {
+					return ""
+				}
+				return fmt.Sprintf("not confirmed yet (attempts %d, last error %q)", a.Attempts, a.LastError)
+			}
+			return "Calendar is not among the deletion's Apps"
+		}
+		return "the deletion is not listed"
+	})
 }
 
 // setUpAdmin creates the Hub's first Admin, with the second factor every
