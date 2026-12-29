@@ -136,7 +136,7 @@ export function createApp(config: Config, deps: AppDeps): Hono<AuthEnv> {
     if (shell === null) deps.log("web/dist is missing (run npm run build); serving the plain home page");
     return c.html(shell ?? homePage(username));
   });
-  app.route("/api/me", meRoutes({ db }));
+  app.route("/api/me", meRoutes({ db, clock: deps.clock, calendars, events, tasks, settings }));
   app.route("/api/calendars", calendarRoutes({ calendars }));
   app.route("/api/calendars", shareRoutes({ calendars }));
   const people = createPeople(db);

@@ -265,3 +265,59 @@ test("autocomplete finds Users known to Calendar by the start of their username"
   expect(JSON.parse((await api(ana.browser, "GET", "/people?q=")).body).people).toEqual([]);
   expect(JSON.parse((await api(ana.browser, "GET", "/people?q=%25")).body).people).toEqual([]);
 });
+
+test("revoking a share on one calendar leaves unrelated calendars, shares, preferences and events unchanged", async () => {
+  const ana = await signedIn(calendar, hub, "ana");
+  const ben = await signedIn(calendar, hub, "ben");
+  const cy = await signedIn(calendar, hub, "cy");
+
+  const work = await createCalendar(ana.browser, { name: "Work", color: "#0b8043" });
+  const family = await createCalendar(ana.browser, { name: "Family", color: "#3d56d6" });
+  const personal = await createCalendar(ana.browser, { name: "Personal", color: "#9b6a9c" });
+  const bensOwn = (await calendars(ben.browser)).find((c) => c.isDefault && c.role === "owner")!;
+
+  const workEvent = await newEvent(ana.browser, work.id, { title: "Work Sync" });
+  const familyEvent = await newEvent(ana.browser, family.id, { title: "Dinner" });
+  const personalEvent = await newEvent(ana.browser, personal.id, { title: "Dentist" });
+  const benEvent = await newEvent(ben.browser, bensOwn.id, { title: "Ben's Run" });
+
+  await share(ana.browser, work.id, "ben", "editor");
+  await share(ana.browser, work.id, "cy", "viewer");
+  await share(ana.browser, family.id, "ben", "viewer");
+
+  // Ben customizes his preference on Family.
+  const prefRes = await api(ben.browser, "PATCH", `/calendars/${family.id}`, { color: "#d50000", hidden: true });
+  expect(prefRes.status).toBe(200);
+
+  // Revoke Ben's share on Work.
+  const revoke = await api(ana.browser, "DELETE", `/calendars/${work.id}/shares/${ben.sub}`);
+  expect(revoke.status).toBe(204);
+
+  // Ben loses access to Work and its events.
+  const benCals = await calendars(ben.browser);
+  expect(benCals.map((c) => c.id)).toEqual([bensOwn.id, family.id]);
+  expect((await api(ben.browser, "GET", `/events/${workEvent.id}`)).status).toBe(404);
+  expect((await api(ben.browser, "PATCH", `/calendars/${work.id}`, { hidden: true })).status).toBe(404);
+
+  // Family (share, role, preference, events) is unchanged for Ben.
+  const benFamily = benCals.find((c) => c.id === family.id)!;
+  expect(benFamily).toMatchObject({ id: family.id, name: "Family", role: "viewer", color: "#d50000", hidden: true });
+  expect(JSON.parse((await api(ana.browser, "GET", `/calendars/${family.id}/shares`)).body)).toEqual({
+    shares: [{ sub: ben.sub, username: "ben", role: "viewer" }],
+  });
+  expect((await occurrences(ben.browser)).map((o) => o.title).sort()).toEqual(["Ben's Run", "Dinner"]);
+
+  // Ben's own calendar and event are unchanged.
+  expect((await api(ben.browser, "GET", `/events/${benEvent.id}`)).status).toBe(200);
+
+  // Work's remaining share for Cy and Ana's events on Work, Family, and Personal are unchanged.
+  expect(JSON.parse((await api(ana.browser, "GET", `/calendars/${work.id}/shares`)).body)).toEqual({
+    shares: [{ sub: cy.sub, username: "cy", role: "viewer" }],
+  });
+  expect((await occurrences(cy.browser)).map((o) => o.title)).toEqual(["Work Sync"]);
+  expect(JSON.parse((await api(ana.browser, "GET", `/calendars/${personal.id}/shares`)).body)).toEqual({ shares: [] });
+  expect((await occurrences(ana.browser)).map((o) => o.title).sort()).toEqual(["Dentist", "Dinner", "Work Sync"]);
+  expect((await api(ana.browser, "GET", `/events/${workEvent.id}`)).status).toBe(200);
+  expect((await api(ana.browser, "GET", `/events/${familyEvent.id}`)).status).toBe(200);
+  expect((await api(ana.browser, "GET", `/events/${personalEvent.id}`)).status).toBe(200);
+});
