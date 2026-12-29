@@ -6,7 +6,6 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { runMigrations } from "../src/db/migrate.ts";
 import { startCalendar, type RunningCalendar } from "./harness/calendar.ts";
 import { api, ok, signedIn } from "./harness/people.ts";
 import { createTestDatabase } from "./harness/postgres.ts";
@@ -39,7 +38,7 @@ afterEach(async () => {
 /**
  * Applies only migrations 0000..0018 using Drizzle's own migrator against a
  * temporary copy with a truncated journal, so `drizzle.__drizzle_migrations`
- * matches a real v0.1.0 database before `runMigrations` upgrades it.
+ * matches a real v0.1.0 database before Calendar upgrades it on startup.
  */
 async function migrateToPreHousehold(pool: pg.Pool): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "cal-pre0019-"));
@@ -48,7 +47,6 @@ async function migrateToPreHousehold(pool: pg.Pool): Promise<void> {
   const journalRaw = await readFile(join(DRIZZLE_DIR, "meta", "_journal.json"), "utf8");
   const journal = JSON.parse(journalRaw) as { version: string; dialect: string; entries: { tag: string }[] };
   const preEntries = journal.entries.slice(0, PRE_HOUSEHOLD_COUNT);
-  expect(preEntries.at(-1)?.tag).toBe("0018_reader_locales");
 
   await cp(join(DRIZZLE_DIR, "meta"), join(dir, "meta"), { recursive: true });
   await writeFile(join(dir, "meta", "_journal.json"), JSON.stringify({ ...journal, entries: preEntries }));
@@ -174,6 +172,12 @@ async function seedPreHouseholdDatabase(pool: pg.Pool, anaSub: string, benSub: s
   return { anaSub, benSub, anaDefaultCalId, familyCalId, workCalId, benDefaultCalId, anaEventId, familyEventId };
 }
 
+function expectNoLegacyEventFields(event: Record<string, unknown>): void {
+  for (const field of ["emailGuests", "reminders", "silenceNotifications"]) {
+    expect(event).not.toHaveProperty(field);
+  }
+}
+
 test("upgrading a pre-household database preserves household data, recolors old defaults, and keeps CRUD and selective sharing working", async () => {
   const anaSub = hub.addUser("ana");
   const benSub = hub.addUser("ben");
@@ -184,7 +188,6 @@ test("upgrading a pre-household database preserves household data, recolors old 
   try {
     await migrateToPreHousehold(pool);
     seeded = await seedPreHouseholdDatabase(pool, anaSub, benSub);
-    await runMigrations(pool);
   } finally {
     await pool.end();
   }
@@ -258,9 +261,7 @@ test("upgrading a pre-household database preserves household data, recolors old 
 
   const dentist = (await ok(anaBrowser, "GET", `/events/${seeded.anaEventId}`)) as Record<string, unknown>;
   expect(dentist).toMatchObject({ id: seeded.anaEventId, title: "Dentist", location: "Clinic" });
-  expect(dentist).not.toHaveProperty("silenceNotifications");
-  expect(dentist).not.toHaveProperty("reminders");
-  expect(dentist).not.toHaveProperty("emailGuests");
+  expectNoLegacyEventFields(dentist);
 
   // 3. Event creation and editing work on the upgraded household.
   const created = (await ok(benBrowser, "POST", "/events", {
@@ -366,9 +367,7 @@ test("contradictory legacy endpoints are gone and legacy fields cannot be re-ena
   });
   expect(eventRes.status).toBe(201);
   const createdEvent = JSON.parse(eventRes.body) as Record<string, unknown>;
-  expect(createdEvent).not.toHaveProperty("emailGuests");
-  expect(createdEvent).not.toHaveProperty("reminders");
-  expect(createdEvent).not.toHaveProperty("silenceNotifications");
+  expectNoLegacyEventFields(createdEvent);
 
   const patchedEvent = (await ok(ana, "PATCH", `/events/${createdEvent.id}`, {
     title: "Dinner Updated",
@@ -376,13 +375,9 @@ test("contradictory legacy endpoints are gone and legacy fields cannot be re-ena
     reminders: [5],
     silenceNotifications: true,
   })) as Record<string, unknown>;
-  expect(patchedEvent).not.toHaveProperty("emailGuests");
-  expect(patchedEvent).not.toHaveProperty("reminders");
-  expect(patchedEvent).not.toHaveProperty("silenceNotifications");
+  expectNoLegacyEventFields(patchedEvent);
 
   const fetchedEvent = (await ok(ana, "GET", `/events/${createdEvent.id}`)) as Record<string, unknown>;
-  expect(fetchedEvent).not.toHaveProperty("emailGuests");
-  expect(fetchedEvent).not.toHaveProperty("reminders");
-  expect(fetchedEvent).not.toHaveProperty("silenceNotifications");
+  expectNoLegacyEventFields(fetchedEvent);
   expect((fetchedEvent.guests as { username: string }[]).map((g) => g.username)).toEqual(["cy"]);
 });

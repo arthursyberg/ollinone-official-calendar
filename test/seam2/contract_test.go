@@ -136,17 +136,7 @@ func TestUninstallAndReinstallKeepTheUsersData(t *testing.T) {
 	wantStatus(t, "installing Calendar", installCalendar(t, admin), http.StatusCreated)
 	bo := inviteUser(t, hub, admin, "bo")
 	signInToCalendar(t, bo)
-	created := bo.DoURL(http.MethodPost, calendarURL+"/api/events", map[string]any{
-		"title":    "Kept across reinstall",
-		"start":    "2026-06-16T09:00:00Z",
-		"end":      "2026-06-16T10:00:00Z",
-		"timeZone": "UTC",
-	})
-	wantStatus(t, "bo creating an event", created, http.StatusCreated)
-	var event struct {
-		ID string `json:"id"`
-	}
-	created.JSON(t, &event)
+	eventID := createPersonalEvent(t, bo, "Kept across reinstall")
 
 	wantStatus(t, "uninstalling Calendar", uninstallCalendar(t, admin), http.StatusNoContent)
 
@@ -179,7 +169,7 @@ func TestUninstallAndReinstallKeepTheUsersData(t *testing.T) {
 	if who.Username != "bo" {
 		t.Fatalf("/api/me says %+v, want bo", who)
 	}
-	found := again.DoURL(http.MethodGet, calendarURL+"/api/events/"+event.ID, nil)
+	found := again.DoURL(http.MethodGet, calendarURL+"/api/events/"+eventID, nil)
 	wantStatus(t, "bo's event after reinstalling", found, http.StatusOK)
 	var after struct {
 		Title string `json:"title"`
@@ -240,17 +230,7 @@ func TestOfficialCalendarShopInstallPersonalExportAndAdminIsolation(t *testing.T
 	signInToCalendar(t, admin)
 
 	const title = "Bo's private appointment"
-	created := bo.DoURL(http.MethodPost, calendarURL+"/api/events", map[string]any{
-		"title":    title,
-		"start":    "2026-06-16T09:00:00Z",
-		"end":      "2026-06-16T10:00:00Z",
-		"timeZone": "UTC",
-	})
-	wantStatus(t, "bo creating a personal event", created, http.StatusCreated)
-	var event struct {
-		ID string `json:"id"`
-	}
-	created.JSON(t, &event)
+	eventID := createPersonalEvent(t, bo, title)
 
 	boExport := bo.DoURL(http.MethodGet, calendarURL+"/api/me/export", nil)
 	wantStatus(t, "bo's /api/me/export", boExport, http.StatusOK)
@@ -259,7 +239,7 @@ func TestOfficialCalendarShopInstallPersonalExportAndAdminIsolation(t *testing.T
 	}
 
 	// Admin isolation: ana (the Hub Admin) has no special access to bo's personal data.
-	wantStatus(t, "Admin reading bo's event", admin.DoURL(http.MethodGet, calendarURL+"/api/events/"+event.ID, nil), http.StatusNotFound)
+	wantEventHiddenFromAdmin(t, admin, eventID, title)
 
 	anaCals := admin.DoURL(http.MethodGet, calendarURL+"/api/calendars", nil)
 	wantStatus(t, "Admin's /api/calendars", anaCals, http.StatusOK)
@@ -267,15 +247,9 @@ func TestOfficialCalendarShopInstallPersonalExportAndAdminIsolation(t *testing.T
 		t.Fatalf("Admin's /api/calendars leaked bo's data:\n%s", anaCals.Body)
 	}
 
-	anaOcc := admin.DoURL(http.MethodGet, calendarURL+"/api/occurrences?start=2026-06-16T00:00:00Z&end=2026-06-17T00:00:00Z&timeZone=UTC", nil)
-	wantStatus(t, "Admin's /api/occurrences", anaOcc, http.StatusOK)
-	if strings.Contains(string(anaOcc.Body), title) || strings.Contains(string(anaOcc.Body), event.ID) {
-		t.Fatalf("Admin's /api/occurrences leaked bo's event:\n%s", anaOcc.Body)
-	}
-
 	anaExport := admin.DoURL(http.MethodGet, calendarURL+"/api/me/export", nil)
 	wantStatus(t, "Admin's /api/me/export", anaExport, http.StatusOK)
-	if strings.Contains(string(anaExport.Body), title) || strings.Contains(string(anaExport.Body), event.ID) {
+	if strings.Contains(string(anaExport.Body), title) || strings.Contains(string(anaExport.Body), eventID) {
 		t.Fatalf("Admin's /api/me/export leaked bo's event:\n%s", anaExport.Body)
 	}
 }
@@ -293,17 +267,7 @@ func TestRestoringCalendarErasesDeletedUsersAgain(t *testing.T) {
 	signInToCalendar(t, admin)
 
 	const title = "Bo's backed-up event"
-	created := bo.DoURL(http.MethodPost, calendarURL+"/api/events", map[string]any{
-		"title":    title,
-		"start":    "2026-06-16T09:00:00Z",
-		"end":      "2026-06-16T10:00:00Z",
-		"timeZone": "UTC",
-	})
-	wantStatus(t, "bo creating a personal event", created, http.StatusCreated)
-	var event struct {
-		ID string `json:"id"`
-	}
-	created.JSON(t, &event)
+	eventID := createPersonalEvent(t, bo, title)
 
 	backupID := takeBackup(t, admin)
 
@@ -316,17 +280,12 @@ func TestRestoringCalendarErasesDeletedUsersAgain(t *testing.T) {
 
 	waitForDeletionConfirmed(t, admin, deletion.ID)
 	wantStatus(t, "deleted bo's /api/me", me(bo), http.StatusUnauthorized)
-	wantStatus(t, "Admin reading deleted bo's event", admin.DoURL(http.MethodGet, calendarURL+"/api/events/"+event.ID, nil), http.StatusNotFound)
+	wantEventHiddenFromAdmin(t, admin, eventID, title)
 
 	// Restoring the backup from before bo's deletion must re-erase bo and
 	// confirm the deletion again without exposing bo's data.
 	restoreCalendar(t, admin, backupID)
 	waitForDeletionConfirmed(t, admin, deletion.ID)
 
-	wantStatus(t, "Admin reading erased bo's event after restore", admin.DoURL(http.MethodGet, calendarURL+"/api/events/"+event.ID, nil), http.StatusNotFound)
-	anaOcc := admin.DoURL(http.MethodGet, calendarURL+"/api/occurrences?start=2026-06-16T00:00:00Z&end=2026-06-17T00:00:00Z&timeZone=UTC", nil)
-	wantStatus(t, "Admin's /api/occurrences after restore", anaOcc, http.StatusOK)
-	if strings.Contains(string(anaOcc.Body), title) || strings.Contains(string(anaOcc.Body), event.ID) {
-		t.Fatalf("Admin's /api/occurrences after restore leaked bo's event:\n%s", anaOcc.Body)
-	}
+	wantEventHiddenFromAdmin(t, admin, eventID, title)
 }

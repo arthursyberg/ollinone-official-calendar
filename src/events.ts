@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, or, type SQL } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { declineAwayGuests, declineInvitationsWhileAway, EVENT_KINDS, type EventKind } from "./away.ts";
 import { eventAccess, isUuid, type Calendars } from "./calendars.ts";
@@ -332,6 +332,22 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     return found;
   }
 
+  async function loadVisibleEvents(user: User, options?: { where?: SQL; orderBy?: SQL[] }) {
+    const roles = await calendars.roles(user);
+    const invitations = await invitationsOf(db, user.sub);
+    if (roles.size === 0 && invitations.size === 0) return null;
+    // The User's calendars' events, and those they're invited to.
+    const visibleTo = [
+      ...(roles.size > 0 ? [inArray(events.calendarId, [...roles.keys()])] : []),
+      ...(invitations.size > 0 ? [inArray(events.id, [...invitations.keys()])] : []),
+    ];
+    const condition = options?.where ? and(or(...visibleTo), options.where) : or(...visibleTo);
+    const query = db.select().from(events).where(condition);
+    const rows = options?.orderBy ? await query.orderBy(...options.orderBy) : await query;
+    const exceptions = await exceptionsOf(rows.filter((r) => r.rrule).map((r) => r.id));
+    return { roles, invitations, rows, exceptions };
+  }
+
   /**
    * The event's row, the User's calendar role and their invitation; null
    * if they can't see it at all (neither through its calendar nor as a
@@ -574,9 +590,6 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     },
 
     async occurrences(user, range) {
-      const roles = await calendars.roles(user);
-      const invitations = await invitationsOf(db, user.sub);
-      if (roles.size === 0 && invitations.size === 0) return [];
       // All-day events are stored at 00:00 UTC, but their dates begin up to
       // 14 hours earlier or 12 later in the viewer's zone: fetch a day
       // either side and let expansion decide. A repeating event is fetched
@@ -590,16 +603,9 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
         ),
         isNotNull(events.rrule),
       );
-      // The User's calendars' events, and those they're invited to.
-      const visibleTo = [
-        ...(roles.size > 0 ? [inArray(events.calendarId, [...roles.keys()])] : []),
-        ...(invitations.size > 0 ? [inArray(events.id, [...invitations.keys()])] : []),
-      ];
-      const rows = await db
-        .select()
-        .from(events)
-        .where(and(or(...visibleTo), inRange));
-      const exceptions = await exceptionsOf(rows.filter((r) => r.rrule).map((r) => r.id));
+      const loaded = await loadVisibleEvents(user, { where: inRange });
+      if (!loaded) return [];
+      const { roles, invitations, rows, exceptions } = loaded;
       const shown = rows.map((row) => ({ ...toMaster(row), exceptions: exceptions.get(row.id) ?? [] }));
       // Invitations show on the guest's own default calendar.
       const home = invitations.size > 0 ? (await calendars.defaultFor(user))?.id : undefined;
@@ -617,19 +623,9 @@ export function createEvents(db: NodePgDatabase, clock: Clock, calendars: Calend
     },
 
     async list(user) {
-      const roles = await calendars.roles(user);
-      const invitations = await invitationsOf(db, user.sub);
-      if (roles.size === 0 && invitations.size === 0) return [];
-      const visibleTo = [
-        ...(roles.size > 0 ? [inArray(events.calendarId, [...roles.keys()])] : []),
-        ...(invitations.size > 0 ? [inArray(events.id, [...invitations.keys()])] : []),
-      ];
-      const rows = await db
-        .select()
-        .from(events)
-        .where(or(...visibleTo))
-        .orderBy(asc(events.startsAt), asc(events.id));
-      const exceptions = await exceptionsOf(rows.filter((r) => r.rrule).map((r) => r.id));
+      const loaded = await loadVisibleEvents(user, { orderBy: [asc(events.startsAt), asc(events.id)] });
+      if (!loaded) return [];
+      const { roles, invitations, rows, exceptions } = loaded;
       const out: Event[] = [];
       for (const row of rows) {
         const role = roles.get(row.calendarId) ?? null;

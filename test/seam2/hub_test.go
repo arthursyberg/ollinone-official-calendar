@@ -272,6 +272,34 @@ func me(c *harness.Client) *harness.Response {
 	return c.DoURL(http.MethodGet, calendarURL+"/api/me", nil)
 }
 
+func createPersonalEvent(t *testing.T, c *harness.Client, title string) string {
+	t.Helper()
+	created := c.DoURL(http.MethodPost, calendarURL+"/api/events", map[string]any{
+		"title":    title,
+		"start":    "2026-06-16T09:00:00Z",
+		"end":      "2026-06-16T10:00:00Z",
+		"timeZone": "UTC",
+	})
+	wantStatus(t, "creating a personal event", created, http.StatusCreated)
+	var event struct {
+		ID string `json:"id"`
+	}
+	created.JSON(t, &event)
+	return event.ID
+}
+
+func wantEventHiddenFromAdmin(t *testing.T, admin *harness.Client, eventID, title string) {
+	t.Helper()
+	wantStatus(t, "Admin reading another user's event",
+		admin.DoURL(http.MethodGet, calendarURL+"/api/events/"+eventID, nil), http.StatusNotFound)
+	anaOcc := admin.DoURL(http.MethodGet,
+		calendarURL+"/api/occurrences?start=2026-06-16T00:00:00Z&end=2026-06-17T00:00:00Z&timeZone=UTC", nil)
+	wantStatus(t, "Admin's /api/occurrences", anaOcc, http.StatusOK)
+	if strings.Contains(string(anaOcc.Body), title) || strings.Contains(string(anaOcc.Body), eventID) {
+		t.Fatalf("Admin's /api/occurrences leaked event %s (%s):\n%s", eventID, title, anaOcc.Body)
+	}
+}
+
 func errorCode(t *testing.T, r *harness.Response) string {
 	t.Helper()
 	var body struct {
