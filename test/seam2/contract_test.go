@@ -3,7 +3,6 @@
 package seam2
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -124,39 +123,7 @@ func TestCalendarVerifiesAndConfirmsARealUserDeletionNotice(t *testing.T) {
 	}
 	del.JSON(t, &deletion)
 
-	eventually(t, 2*time.Minute, "Calendar confirming bo's User Deletion", func() string {
-		r := admin.Get("/api/v1/user-deletions")
-		wantStatus(t, "listing User Deletions", r, http.StatusOK)
-		var list struct {
-			Deletions []struct {
-				ID       string `json:"id"`
-				Complete bool   `json:"complete"`
-				Apps     []struct {
-					ID          string     `json:"id"`
-					Attempts    int        `json:"attempts"`
-					LastError   string     `json:"lastError"`
-					ConfirmedAt *time.Time `json:"confirmedAt"`
-				} `json:"apps"`
-			} `json:"deletions"`
-		}
-		r.JSON(t, &list)
-		for _, d := range list.Deletions {
-			if d.ID != deletion.ID {
-				continue
-			}
-			for _, a := range d.Apps {
-				if a.ID != calendarID {
-					continue
-				}
-				if a.ConfirmedAt != nil && d.Complete {
-					return ""
-				}
-				return fmt.Sprintf("not confirmed yet (attempts %d, last error %q)", a.Attempts, a.LastError)
-			}
-			return "Calendar is not among the deletion's Apps"
-		}
-		return "the deletion is not listed"
-	})
+	waitForDeletionConfirmed(t, admin, deletion.ID)
 
 	wantStatus(t, "deleted bo's /api/me", me(bo), http.StatusUnauthorized)
 }
@@ -169,17 +136,7 @@ func TestUninstallAndReinstallKeepTheUsersData(t *testing.T) {
 	wantStatus(t, "installing Calendar", installCalendar(t, admin), http.StatusCreated)
 	bo := inviteUser(t, hub, admin, "bo")
 	signInToCalendar(t, bo)
-	created := bo.DoURL(http.MethodPost, calendarURL+"/api/events", map[string]any{
-		"title":    "Kept across reinstall",
-		"start":    "2026-06-16T09:00:00Z",
-		"end":      "2026-06-16T10:00:00Z",
-		"timeZone": "UTC",
-	})
-	wantStatus(t, "bo creating an event", created, http.StatusCreated)
-	var event struct {
-		ID string `json:"id"`
-	}
-	created.JSON(t, &event)
+	eventID := createPersonalEvent(t, bo, "Kept across reinstall")
 
 	wantStatus(t, "uninstalling Calendar", uninstallCalendar(t, admin), http.StatusNoContent)
 
@@ -212,7 +169,7 @@ func TestUninstallAndReinstallKeepTheUsersData(t *testing.T) {
 	if who.Username != "bo" {
 		t.Fatalf("/api/me says %+v, want bo", who)
 	}
-	found := again.DoURL(http.MethodGet, calendarURL+"/api/events/"+event.ID, nil)
+	found := again.DoURL(http.MethodGet, calendarURL+"/api/events/"+eventID, nil)
 	wantStatus(t, "bo's event after reinstalling", found, http.StatusOK)
 	var after struct {
 		Title string `json:"title"`
@@ -238,4 +195,98 @@ func keptData(t *testing.T, admin *harness.Client) []keptApp {
 	}
 	r.JSON(t, &out)
 	return out.KeptData
+}
+
+func TestOfficialCalendarShopInstallPersonalExportAndAdminIsolation(t *testing.T) {
+	t.Parallel()
+	hub, admin := officialCalendarHub(t)
+
+	shop := admin.Get("/api/v1/shop")
+	wantStatus(t, "listing the Shop", shop, http.StatusOK)
+	var listing struct {
+		Apps []struct {
+			ID         string `json:"id"`
+			Source     string `json:"source"`
+			Unreviewed bool   `json:"unreviewed"`
+		} `json:"apps"`
+	}
+	shop.JSON(t, &listing)
+	var found bool
+	for _, app := range listing.Apps {
+		if app.ID == calendarID {
+			found = true
+			if app.Source != "official" || app.Unreviewed {
+				t.Fatalf("Calendar in Shop = %+v, want source official and unreviewed false", app)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("Calendar (%s) not listed in Shop: %+v", calendarID, listing.Apps)
+	}
+
+	wantStatus(t, "installing Official Calendar", installCalendar(t, admin), http.StatusCreated)
+	bo := inviteUser(t, hub, admin, "bo")
+	signInToCalendar(t, bo)
+	signInToCalendar(t, admin)
+
+	const title = "Bo's private appointment"
+	eventID := createPersonalEvent(t, bo, title)
+
+	boExport := bo.DoURL(http.MethodGet, calendarURL+"/api/me/export", nil)
+	wantStatus(t, "bo's /api/me/export", boExport, http.StatusOK)
+	if !strings.Contains(string(boExport.Body), title) {
+		t.Fatalf("bo's export does not contain %q:\n%s", title, boExport.Body)
+	}
+
+	// Admin isolation: ana (the Hub Admin) has no special access to bo's personal data.
+	wantEventHiddenFromAdmin(t, admin, eventID, title)
+
+	anaCals := admin.DoURL(http.MethodGet, calendarURL+"/api/calendars", nil)
+	wantStatus(t, "Admin's /api/calendars", anaCals, http.StatusOK)
+	if strings.Contains(string(anaCals.Body), title) || strings.Contains(string(anaCals.Body), `"bo"`) {
+		t.Fatalf("Admin's /api/calendars leaked bo's data:\n%s", anaCals.Body)
+	}
+
+	anaExport := admin.DoURL(http.MethodGet, calendarURL+"/api/me/export", nil)
+	wantStatus(t, "Admin's /api/me/export", anaExport, http.StatusOK)
+	if strings.Contains(string(anaExport.Body), title) || strings.Contains(string(anaExport.Body), eventID) {
+		t.Fatalf("Admin's /api/me/export leaked bo's event:\n%s", anaExport.Body)
+	}
+}
+
+func TestRestoringCalendarErasesDeletedUsersAgain(t *testing.T) {
+	t.Parallel()
+	hub, admin := officialCalendarHub(t,
+		harness.WithEnv("OLLINONE_USER_DELETION_GRACE", "2s"),
+		harness.WithEnv("OLLINONE_CHECK_INTERVAL", "1s"),
+		harness.WithEnv("OLLINONE_NOTICE_RETRY_MIN", "1s"),
+	)
+	wantStatus(t, "installing Official Calendar", installCalendar(t, admin), http.StatusCreated)
+	bo := inviteUser(t, hub, admin, "bo")
+	signInToCalendar(t, bo)
+	signInToCalendar(t, admin)
+
+	const title = "Bo's backed-up event"
+	eventID := createPersonalEvent(t, bo, title)
+
+	backupID := takeBackup(t, admin)
+
+	del := admin.Do(http.MethodDelete, "/api/v1/users/bo", nil)
+	wantStatus(t, "deleting bo", del, http.StatusAccepted)
+	var deletion struct {
+		ID string `json:"id"`
+	}
+	del.JSON(t, &deletion)
+
+	waitForDeletionConfirmed(t, admin, deletion.ID)
+	wantStatus(t, "deleted bo's /api/me", me(bo), http.StatusUnauthorized)
+	wantEventHiddenFromAdmin(t, admin, eventID, title)
+
+	// Restoring the backup from before bo's deletion must re-erase bo and
+	// confirm the deletion again without exposing bo's data.
+	restoreCalendar(t, admin, backupID)
+	waitForDeletionConfirmed(t, admin, deletion.ID)
+
+	signInToCalendar(t, admin)
+	wantEventHiddenFromAdmin(t, admin, eventID, title)
 }
